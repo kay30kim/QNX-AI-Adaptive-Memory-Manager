@@ -1015,7 +1015,7 @@ int main(int argc, char **argv) {
     if (arm_process_events() == -1) { perror("memgov: process events"); return 1; }
 
     {
-        char buf[1024];
+        static char buf[LINE_CAP];          /* the config with all its rules can be long */
         jbuf j;
         record_begin(&j, buf, sizeof buf, "event", now);
         jb(&j, ",\"kind\":\"start\",\"pid\":%d,\"version\":%d,\"dry_run\":%s,\"interval_ms\":%u,\"total\":%llu,\"page_size\":%ld",
