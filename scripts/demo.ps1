@@ -35,8 +35,11 @@ $studioArgs = @('battery', '--host', $HostAddress, '--only', 'cockpit', '--modes
 if ($Open) { $studioArgs += '--open' }
 $ErrorActionPreference = 'Continue'
 & $Studio @studioArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines
+$batteryExit = $LASTEXITCODE
 $dirs = @($lines | Where-Object { $_ -match '^\s+-> \w+ \((.+)\)$' } | ForEach-Object { $matches[1] })
 if ($dirs.Count -gt 0) {
     Write-Host "`n== Report" -ForegroundColor Cyan
     & $Studio report @dirs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
+exit $batteryExit

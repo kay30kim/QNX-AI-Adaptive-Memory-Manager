@@ -241,13 +241,62 @@ memgov-studio bench                                                    # planner
 memgov-studio plms config\memgov-battery.conf --session docs\sessions\battery\cockpit-managed
 ```
 
+## Repeatable cockpit benchmark
+
+On November 29 we ran two complete pairs on the 1 GiB QNX 8.0 x86_64 VM. Reversing the order
+gave a second measurement of the same workload. Each managed run spent 0 s at CRITICAL.
+
+| Round and execution order | Baseline on time | Managed on time | Paired gain |
+|---|---:|---:|---:|
+| 1 · baseline then managed | 1,714 / 3,547 (48.32%) | 3,487 / 3,568 (97.73%) | +49.41 pp |
+| 2 · managed then baseline | 1,749 / 3,548 (49.30%) | 3,476 / 3,552 (97.86%) | +48.56 pp |
+
+Median gain on these two pairs was **48.99 percentage points**. The [four recordings and pair manifest](docs/sessions/cockpit-paired-2026-11-29.zip)
+contain the raw evidence needed by `verify`. After extraction, pass its four `sessions/` directories
+to Studio. The recordings were made with the benchmark changes in the working tree on top of
+`5a874cf`. The sample covers this VM and workload.
+
+Run the same 60-second workload twice per round on the project VM. The battery rotates the
+mode order each round. For two modes this gives baseline/managed, then managed/baseline.
+Each pair has its own two recordings. Allow roughly 2.5 minutes per cockpit pair.
+
+```powershell
+.\scripts\run-battery.ps1 -Only cockpit -Repeat 4 -HostAddress <vm-ip>
+```
+
+The primary metric is the percentage of **attempted frames delivered on time**:
+`100 × (attempts − allocation failures − late frames) / attempts`. The renderer counts these
+failure modes separately. Slots skipped when the renderer resynchronizes are outside this denominator.
+`paired.json` in the printed battery output directory contains the per-round percentages,
+session paths, and median/minimum/maximum **within-round** differences in percentage points.
+It also counts attempted and complete pairs. Failed policy checks remain visible even when
+their measurements are usable. An infrastructure or policy failure returns a nonzero exit status.
+Use `-Only slow-leak` to compare rules alone against the planner with the same procedure.
+
+Recheck the shipped QNX recordings offline after building Studio:
+
+```powershell
+$studio = '.\host\memgov-studio\target\release\memgov-studio.exe'
+$runs = (Get-ChildItem .\docs\sessions\battery -Directory).FullName
+& $studio verify @runs
+& $studio report .\docs\sessions\battery\fallback-drill-managed
+```
+
+`verify` reads each saved scenario definition, raw stream and final cluster log. It checks
+the recorded enforcement mode, workload presence and run duration before applying the managed
+scenario's expectations. Missing failure counters cannot satisfy a zero-failures expectation.
+For pressure-duration checks, a sampling gap longer than three advertised intervals makes the
+duration unverifiable. `report` shows both the workload's terminal frame count and the last
+count received by Studio, so a controller restart cannot silently shorten the reported result.
+Live recordings without a terminal log can still be inspected with `report`.
+
 ## Tests
 
 | Command | What it checks | Last result |
 |---|---|---|
 | `gcc -std=c99 tests\memgov_policy_test.c -o t.exe; .\t.exe` | Policy engine on the host: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback | `MEMGOV_POLICY_TEST_PASS` |
 | `.build\qnx\memgov_policy_test` on the target | The same tests built with qcc | `MEMGOV_POLICY_TEST_PASS` |
-| `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder and deadlines, advisor validation, scenario expectations, bench, recorder exactness | 31 passed |
+| `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder and deadlines, advisor validation, scenario expectations, paired scheduling and deltas, archived-session verification, bench, recorder exactness | 37 passed, 1 diagnostic ignored |
 | `scripts\test-memgov.ps1 -HostAddress <vm-ip>` | On the VM over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill | 27 passed, 0 failed |
 | `scripts\run-battery.ps1` | 7 scenarios end to end | table above |
 

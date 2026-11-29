@@ -24,6 +24,8 @@
 mod advisor;
 mod bench;
 mod control;
+mod experiment;
+mod footprint;
 mod http;
 mod optimizer;
 mod report;
@@ -171,6 +173,7 @@ pub struct Args {
     pub battery: Option<PathBuf>,
     pub only: Vec<String>,
     pub modes: Option<Vec<String>>,
+    pub repeats: usize,
     /// battery: run every scenario for this long instead of its own duration
     pub seconds: Option<f64>,
     pub json: bool,
@@ -179,7 +182,7 @@ pub struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio advisor-mock"
+        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio advisor-mock"
     );
     std::process::exit(2)
 }
@@ -212,11 +215,12 @@ fn parse_args() -> Args {
         battery: None,
         only: vec![],
         modes: None,
+        repeats: 1,
         seconds: None,
         json: false,
         raw: raw.clone(),
     };
-    if a.cmd == "report" || a.cmd == "advisor-mock" {
+    if matches!(a.cmd.as_str(), "report" | "verify" | "advisor-mock") {
         return a; // report takes several session paths and --json; read from `raw`
     }
     let mut i = 2;
@@ -252,8 +256,9 @@ fn parse_args() -> Args {
             "--battery" => a.battery = Some(PathBuf::from(val())),
             "--only" => a.only = val().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             "--modes" => a.modes = Some(val().split(',').map(|s| s.trim().to_string()).collect()),
+            "--repeat" if a.cmd == "battery" => a.repeats = val().parse().ok().filter(|n| (1..=100).contains(n)).unwrap_or_else(|| usage()),
             "--json" => a.json = true,
-            "--seconds" => a.seconds = Some(val().parse().unwrap_or_else(|_| usage())),
+            "--seconds" => a.seconds = Some(val().parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 1.0).unwrap_or_else(|| usage())),
             s if !s.starts_with("--") && a.pos.is_none() => a.pos = Some(s.to_string()),
             _ => usage(),
         }
@@ -280,8 +285,7 @@ fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
     c
 }
 
-/// Runs one remote command and returns its output (stdout then stderr). Fails only if ssh cannot
-/// start or the command runs longer than `timeout` (it is killed then).
+/// Bounds each remote command and propagates a failed transport or remote exit status.
 pub fn ssh_run(a: &Args, user: &str, host: &str, remote: &str, timeout: Duration) -> Result<String, String> {
     let mut child = ssh_command(a, user, host, remote).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot start ssh: {e}"))?;
     let mut out = child.stdout.take().unwrap();
@@ -297,9 +301,9 @@ pub fn ssh_run(a: &Args, user: &str, host: &str, remote: &str, timeout: Duration
         s
     });
     let t0 = Instant::now();
-    loop {
-        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            break;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
         }
         if t0.elapsed() > timeout {
             let _ = child.kill();
@@ -307,8 +311,9 @@ pub fn ssh_run(a: &Args, user: &str, host: &str, remote: &str, timeout: Duration
             return Err(format!("ssh {user}@{host} timed out after {} s: {remote}", timeout.as_secs()));
         }
         thread::sleep(Duration::from_millis(50));
-    }
-    Ok(format!("{}{}", t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default()))
+    };
+    let output = format!("{}{}", t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default());
+    if status.success() { Ok(output) } else { Err(format!("ssh {user}@{host}: {status}: {}", output.trim())) }
 }
 
 /// Keeps the SSH link up: reads NDJSON from memgovctl, writes commands to it, reconnects.
@@ -797,53 +802,75 @@ fn live(a: Arc<Args>) {
 
 /// Runs the scenario battery on the VM with the live view open, then prints the results.
 fn battery(a: Arc<Args>) {
-    let (shared, host) = start_live(a.clone());
-    let _ui = start_ui(&shared, &a.http, a.open);
-    let list: Vec<Value> = shared.battery["scenarios"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| a.only.is_empty() || a.only.iter().any(|o| s["name"] == o.as_str())).collect();
-    if list.is_empty() {
-        eprintln!("memgov-studio: no scenario matches --only {}", a.only.join(","));
+    let definitions = load_battery(&a);
+    let list: Vec<_> = definitions["scenarios"].as_array().unwrap().iter().filter(|s| a.only.is_empty() || a.only.iter().any(|o| s["name"] == o.as_str())).collect();
+    if list.is_empty() || a.only.iter().any(|name| scenario::find(&definitions, name).is_none()) {
+        eprintln!("memgov-studio: unknown or empty scenario selection: {}", a.only.join(","));
         std::process::exit(2);
     }
+    let schedule: Vec<_> = list.into_iter().map(|sc| {
+        let jobs = experiment::schedule(sc, a.modes.as_deref(), a.repeats).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(2) });
+        (sc, jobs)
+    }).collect();
+    let (shared, host) = start_live(a.clone());
+    let _ui = start_ui(&shared, &a.http, a.open);
     let mut results = Vec::new();
-    for sc in &list {
-        let modes: Vec<String> = match &a.modes {
-            Some(m) => m.clone(),
-            None if sc["modes"].is_array() => sc["modes"].as_array().unwrap().iter().filter_map(|m| m.as_str().map(str::to_string)).collect(),
-            None if sc["ab"] == true => vec!["baseline".into(), "managed".into()],
-            None => vec!["managed".into()],
-        };
-        for mode in modes {
-            println!("memgov-studio: scenario {} ({mode}): {}", sc["name"].as_str().unwrap_or(""), sc["title"].as_str().unwrap_or(""));
+    for (sc, jobs) in schedule {
+        for (round, mode) in jobs {
+            let mut sc = sc.clone();
+            if sc["alternate_starts"] == true && round % 2 == 0 {
+                let jobs = sc["workloads"].as_array_mut().unwrap();
+                let delays: Vec<_> = jobs.iter().rev().map(|w| w["start_s"].as_u64().unwrap_or(0)).collect();
+                for (w, delay) in jobs.iter_mut().zip(delays) { w["start_s"] = json!(delay); }
+            }
+            println!("memgov-studio: round {round}/{}: scenario {} ({mode}): {}", a.repeats, sc["name"].as_str().unwrap_or(""), sc["title"].as_str().unwrap_or(""));
             let _ = std::io::stdout().flush();
-            match scenario::run(&shared, &a, &host, &shared.battery, sc, &mode) {
-                Ok(r) => {
+            match scenario::run(&shared, &a, &host, &shared.battery, &sc, &mode) {
+                Ok(mut r) => {
+                    r["round"] = json!(round);
                     let verdict = if mode != "managed" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
                     println!("  -> {verdict} ({})", r["session"].as_str().unwrap_or(""));
                     results.push(r);
                 }
                 Err(e) => {
                     println!("  -> ERROR: {e}");
-                    results.push(json!({"name": sc["name"], "mode": mode, "error": e, "pass": false}));
+                    results.push(json!({"name": sc["name"], "mode": mode, "round":round, "error": e, "pass": false}));
                 }
             }
             let _ = std::io::stdout().flush();
             thread::sleep(Duration::from_secs(2));
         }
     }
-    let md = scenario::markdown(&results);
+    let pairs = experiment::paired(&results);
+    let mut md = scenario::markdown(&results);
+    for r in results.iter().filter(|r| r["summary"]["ota_ram"].is_object()) {
+        let ram = &r["summary"]["ota_ram"];
+        md.push_str(&format!("\nOTA round {}: whole {} B / streamed {} B = {:.2}x private RAM, {:.2}% saved.\n",
+            r["round"], ram["whole"]["private_bytes"], ram["stream"]["private_bytes"],
+            ram["private_factor"].as_f64().unwrap(), ram["saved_percent"].as_f64().unwrap()));
+    }
+    for group in &pairs {
+        let delta = group["median_delta_pp"].as_f64().map(|x| format!("{x:+.2} pp")).unwrap_or_else(|| "no data".into());
+        md.push_str(&format!("\n{}: on-time attempts, managed minus {}: {delta} (median, {}/{} complete pairs).\n",
+            group["scenario"].as_str().unwrap(), group["reference"].as_str().unwrap(), group["complete"], group["attempted"]));
+    }
     println!("\n{md}");
     let dir = a.sessions.join(format!("{}-battery", session::utc_stamp(session::now_unix())));
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join("battery.md"), &md);
-        let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "pass": r["pass"], "error": r.get("error"), "results": r["results"], "session": r["session"]})).collect();
-        let _ = std::fs::write(dir.join("battery.json"), serde_json::to_string_pretty(&slim).unwrap_or_default());
+    let saved = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("battery.md"), &md)?;
+        let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "round":r["round"], "pass": r["pass"], "error": r.get("error"), "results": r["results"], "session": r["session"]})).collect();
+        std::fs::write(dir.join("battery.json"), serde_json::to_vec_pretty(&slim)?)?;
+        std::fs::write(dir.join("paired.json"), serde_json::to_vec_pretty(&pairs)?)?;
         println!("memgov-studio: battery results in {}", dir.display());
-    }
+        Ok(())
+    })();
+    if let Err(e) = &saved { eprintln!("failed to save battery results: {e}"); }
     let names = scenario::all_names(&shared.battery);
     let _ = ssh_run(&a, "root", &host, &format!("for p in memgov-guard memgov {}; do slay -s TERM $p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state", names.join(" ")), Duration::from_secs(30));
     finish(&shared, json!({"stopped": "battery"}));
-    let failed = results.iter().filter(|r| r["mode"] == "managed" && r["pass"] != true).count();
-    std::process::exit(if failed > 0 { 1 } else { 0 });
+    let failed = results.iter().any(|r| r["pass"] != true);
+    std::process::exit(if failed || saved.is_err() { 1 } else { 0 });
 }
 
 fn replay(a: Arc<Args>) {
@@ -1007,15 +1034,26 @@ fn main() {
             } else {
                 bench::print(&r);
             }
+            if r.iter().flat_map(|c| c["rows"].as_array().into_iter().flatten()).any(|r| r.get("error").is_some()) {
+                std::process::exit(1);
+            }
         }
         "plms" => plms(&a),
         "advisor-mock" => advisor::run_mock(),
-        "report" => {
-            let dirs: Vec<String> = a.raw.iter().skip(2).filter(|x| !x.starts_with("--")).cloned().collect();
-            if dirs.is_empty() {
+        "report" | "verify" => {
+            let dirs: Vec<String> = a.raw.iter().skip(2).filter(|x| *x != "--json").cloned().collect();
+            if dirs.is_empty() || dirs.iter().any(|d| d.starts_with("--")) {
                 usage();
             }
-            report::print_report(&dirs, a.raw.iter().any(|x| x == "--json"));
+            let as_json = a.raw.iter().any(|x| x == "--json");
+            let ok = if a.cmd == "verify" {
+                let rows: Vec<_> = dirs.iter().map(|d| scenario::verify(std::path::Path::new(d))
+                    .unwrap_or_else(|e| json!({"name":d,"session":d,"error":e,"pass":false}))).collect();
+                if as_json { println!("{}", serde_json::to_string_pretty(&rows).unwrap()); }
+                else { print!("{}", scenario::markdown(&rows)); }
+                rows.iter().all(|r| r["pass"] == true)
+            } else { report::print_report(&dirs, as_json) };
+            if !ok { std::process::exit(1); }
         }
         _ => usage(),
     }

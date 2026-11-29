@@ -2,8 +2,8 @@
 #   scripts\run-battery.ps1 [-HostAddress <ip>] [-Only cockpit,slow-leak] [-Modes managed] [-NoBuild] [-NoDeploy] [-Open]
 # Each scenario restarts memgov under memgov-guard, records a session in sessions\, injects its
 # faults and checks its expectations. A summary table is printed and saved as sessions\<stamp>-battery\.
-# Exit code: number of failed scenarios (baselines are recorded, not judged).
-param([string]$HostAddress = '', [string]$Only = '', [string]$Modes = '', [switch]$NoBuild, [switch]$NoDeploy, [switch]$Open)
+# A nonzero exit indicates a failed expectation, recording, or experiment output.
+param([string]$HostAddress = '', [string]$Only = '', [string]$Modes = '', [ValidateRange(1,100)][int]$Repeat = 1, [switch]$NoBuild, [switch]$NoDeploy, [switch]$Open)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -19,7 +19,7 @@ if (-not $NoDeploy) {
     & powershell @deployArgs
     if ($LASTEXITCODE -ne 0) { throw 'deploy failed' }
 }
-$studioArgs = @('battery', '--host', $HostAddress, '--sessions', (Join-Path $Root 'sessions'))
+$studioArgs = @('battery', '--host', $HostAddress, '--repeat', [string]$Repeat, '--sessions', (Join-Path $Root 'sessions'))
 if ($Only) { $studioArgs += @('--only', $Only) }
 if ($Modes) { $studioArgs += @('--modes', $Modes) }
 if ($Open) { $studioArgs += '--open' }

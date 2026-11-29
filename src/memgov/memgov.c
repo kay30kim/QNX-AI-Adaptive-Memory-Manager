@@ -524,8 +524,10 @@ static void on_tick_work(uint64_t now) {
     for (int i = 0; i < nprocs; ++i) {
         long long v = value_now(qs[i].read_id);
         if (v >= 0) mg_hist_push(&procs[i], now, (uint64_t)v);
-        if (qs[i].name_checks > 0) {
-            qs[i].name_checks--;
+        /* A shell can exec a workload long after its creation (delayed OTA jobs).
+         * QNX sends a create event for the shell but keeps the PID across exec. */
+        if (qs[i].name_checks > 0 || !strcmp(procs[i].name, "sh") || !strcmp(procs[i].name, "ksh")) {
+            if (qs[i].name_checks > 0) qs[i].name_checks--;
             char name[MG_NAME];
             if (read_name(procs[i].pid, name, sizeof name) == 0 && strcmp(name, procs[i].name) != 0) {
                 char old[MG_NAME];

@@ -21,6 +21,7 @@ $Programs = [ordered]@{
     'memgovctl'          = 'src\memgov\memgovctl.c'
     'memgov-guard'       = 'src\memgov\memgov_guard.c'
     'memload'            = 'src\demo\memload.c'
+    'ota-verify'         = 'src\demo\ota_verify.c'
     'cluster'            = 'src\demo\cluster.c'
     'nav-cache'          = 'src\demo\nav_cache.c'
     'mem-hog'            = 'src\demo\mem_hog.c'

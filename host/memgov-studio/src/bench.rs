@@ -90,13 +90,14 @@ pub fn run() -> Vec<Value> {
             let mut rows = vec![row("current policy", &grid, &grid.current_result, 0.0, s.reserve_bytes), row("grid search", &grid, &grid.best_result, grid_us, s.reserve_bytes)];
             match &milp {
                 Ok(m) => {
-                    let mut r = row("MILP (HiGHS)", m, &m.best_result, milp_us, s.reserve_bytes);
+                    let mut r = row(solver::ENGINE, m, &m.best_result, milp_us, s.reserve_bytes);
+                    r["including_grid_us"] = json!((grid_us + milp_us).round());
                     r["status"] = m.stats["status"].clone();
                     r["binaries"] = m.stats["binaries"].clone();
                     r["policy_sets"] = m.stats["policy_sets"].clone();
                     rows.push(r);
                 }
-                Err(e) => rows.push(json!({"planner": "MILP (HiGHS)", "error": e})),
+                Err(e) => rows.push(json!({"planner": solver::ENGINE, "error": e})),
             }
             json!({"case": name, "what": what, "processes": o.procs.len(), "grid_candidates": grid.candidates, "rows": rows})
         })
@@ -104,7 +105,7 @@ pub fn run() -> Vec<Value> {
 }
 
 pub fn print(results: &[Value]) {
-    println!("| Case | Planner | Cost | Min free (30 s) | Keeps 128 MiB reserve | Critical deficit | Caps | Tiers | Time |");
+    println!("| Case | Planner | Cost | Min free (30 s) | Keeps 128 MiB reserve | Critical deficit | Caps | Tiers | Time incl. warm start |");
     println!("|---|---|---|---|---|---|---|---|---|");
     for c in results {
         for (i, r) in c["rows"].as_array().into_iter().flatten().enumerate() {
@@ -113,7 +114,7 @@ pub fn print(results: &[Value]) {
                 println!("| {case} | {} | error: {} | | | | | | |", r["planner"].as_str().unwrap_or(""), e.as_str().unwrap_or(""));
                 continue;
             }
-            let time = match r["time_us"].as_f64() {
+            let time = match r["including_grid_us"].as_f64().or_else(|| r["time_us"].as_f64()) {
                 Some(t) if t == 0.0 => "-".to_string(),
                 Some(t) if t < 1000.0 => format!("{t:.0} us"),
                 Some(t) => format!("{:.1} ms", t / 1000.0),
@@ -136,8 +137,8 @@ mod tests {
             let rows = c["rows"].as_array().unwrap();
             let grid = rows[1]["cost"].as_f64().unwrap();
             let milp = rows[2]["cost"].as_f64().unwrap_or_else(|| panic!("{}: {}", c["case"], rows[2]));
-            assert!(milp <= grid + 1.0, "{}: milp {milp} vs grid {grid}", c["case"]);
-            assert_eq!(rows[2]["critical_deficit_mib_s"].as_f64().unwrap(), rows[2]["critical_deficit_mib_s"].as_f64().unwrap().min(rows[1]["critical_deficit_mib_s"].as_f64().unwrap()));
+            assert!(milp <= grid, "{}: milp {milp} vs grid {grid}", c["case"]);
+            assert!(rows[2]["critical_deficit_mib_s"].as_f64().unwrap() <= rows[1]["critical_deficit_mib_s"].as_f64().unwrap());
         }
     }
 }
