@@ -9,13 +9,19 @@
  *            processes with MsgDeliverEvent(), SIGTERM as a last resort.
  * Reports:   NDJSON telemetry (samples, events, decisions) through read() in stream mode, and a
  *            human-readable status through `cat /dev/memgov`.
+ * Falls back: a host controller holds a lease (DCMD_MEMGOV_LEASE). When it expires, memgov undoes
+ *            the controller's tiers and caps and its own rules decide alone. Every limit in force is
+ *            also written to a state file, so a memgov that dies without restoring them (SIGKILL,
+ *            crash) is cleaned up by memgov-guard or by the next memgov start.
  *
  * Single-threaded: every input (kernel pulses, timer, client messages) arrives in one dispatch loop,
  * so no locks are needed. Run as root (prlimit() on other processes needs PROCMGR_AID_RLIMIT_PEER).
  *
- * Usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority]
+ * Usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority] [-s state_file] [-R restart_note]
  *   -n  dry-run: decide and log, but never change a limit, warn or kill
  *   -k  keep the limits memgov set when it exits (default: restore them)
+ *   -s  where to keep the list of limits in force (default /dev/shmem/memgov.state; "" for none)
+ *   -R  why this memgov was started (memgov-guard says what it recovered from); goes in the start event
  */
 struct mg_ocb;
 #define IOFUNC_OCB_T struct mg_ocb
@@ -91,6 +97,11 @@ static int prio = 21;
 static uint64_t grow_step = 16 * MG_MIB;
 static volatile sig_atomic_t stop_requested;
 static uint64_t contig_failures;
+static mg_lease lease;
+static uint32_t base_tier[MG_NCLASS];
+static uint32_t fallbacks;
+static const char *state_path = "/dev/shmem/memgov.state";
+static const char *restart_note;
 
 static char ring[RING_N][LINE_CAP];
 static uint32_t ring_len[RING_N];
@@ -326,6 +337,25 @@ static int notify_subscribers(int level) {
 
 static const char *errno_name(int e) { return e ? strerror(e) : ""; }
 
+/* Writes every limit in force in one write() (rename() is not supported in /dev/shmem; a torn last
+ * line is skipped by the reader). Without any limit the file is removed. */
+static void save_state(void) {
+    if (dry_run || !state_path) return;
+    static char buf[MAX_PROCS * 2 * 80];
+    size_t len = 0;
+    for (int i = 0; i < nprocs && len < sizeof buf - 160; ++i) {
+        mg_proc *p = &procs[i];
+        if (p->terminated) continue;
+        if (p->tier_set && p->tier_applied) len += (size_t)snprintf(buf + len, sizeof buf - len, "%d freemem %u %s\n", p->pid, p->tier_applied, p->name);
+        if (p->cap) len += (size_t)snprintf(buf + len, sizeof buf - len, "%d data %llu %s\n", p->pid, (unsigned long long)p->cap, p->name);
+    }
+    if (!len) { unlink(state_path); return; }
+    int fd = open(state_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd == -1) return;
+    if (write(fd, buf, len) != (ssize_t)len) logf_("memgov: short write to %s\n", state_path);
+    close(fd);
+}
+
 /* Applies one action and records it as a decision. */
 static void apply_action(const mg_action *a, const char *source, const char *trigger, uint64_t trigger_ns, const char *why) {
     int err = 0, applied = 0, warned = -1;
@@ -338,6 +368,7 @@ static void apply_action(const mg_action *a, const char *source, const char *tri
         case MG_ACT_LEVEL: warned = notify_subscribers(a->level); break;
         }
         applied = err == 0;
+        if (a->kind == MG_ACT_TIER || a->kind == MG_ACT_CAP || a->kind == MG_ACT_UNCAP) save_state();
     }
     uint64_t done = now_ns();
     int i = a->pid ? find_proc(a->pid) : -1;
@@ -368,11 +399,76 @@ static void run_rules(uint64_t now, const char *trigger, uint64_t trigger_ns) {
 
 /* Undo every limit memgov set, so a stopped memgov leaves processes as it found them. */
 static void restore_limits(void) {
-    if (dry_run || keep_limits) return;
-    for (int i = 0; i < nprocs; ++i) {
-        if (procs[i].tier_set && procs[i].tier_applied) set_limit(procs[i].pid, RLIMIT_FREEMEM, 0);
-        if (procs[i].cap) set_limit(procs[i].pid, RLIMIT_DATA, 0);
+    if (dry_run) return;
+    if (!keep_limits) {
+        for (int i = 0; i < nprocs; ++i) {
+            if (procs[i].tier_set && procs[i].tier_applied) set_limit(procs[i].pid, RLIMIT_FREEMEM, 0);
+            if (procs[i].cap) set_limit(procs[i].pid, RLIMIT_DATA, 0);
+        }
     }
+    if (state_path) unlink(state_path);   /* nothing left for a recovery to undo (or kept on purpose with -k) */
+}
+
+/* A previous memgov died with limits in force (its state file is still there): clear them, but only
+ * on processes that still run the same program. Returns how many limits were cleared. */
+static int recover_stale_limits(uint64_t now) {
+    if (dry_run || !state_path) return 0;
+    FILE *f = fopen(state_path, "r");
+    if (!f) return 0;
+    char line[256];
+    int found = 0, cleared = 0, gone = 0;
+    while (fgets(line, sizeof line, f)) {
+        int pid;
+        char kind[16], name[MG_NAME], now_name[MG_NAME];
+        unsigned long long value;
+        if (sscanf(line, "%d %15s %llu %47s", &pid, kind, &value, name) != 4) continue;
+        found++;
+        if (read_name(pid, now_name, sizeof now_name) != 0 || strcmp(now_name, name) != 0) { gone++; continue; }
+        int res = strcmp(kind, "data") == 0 ? RLIMIT_DATA : strcmp(kind, "freemem") == 0 ? RLIMIT_FREEMEM : -1;
+        if (res >= 0 && set_limit(pid, res, 0) == 0) cleared++;
+    }
+    fclose(f);
+    unlink(state_path);
+    char buf[512];
+    jbuf j;
+    record_begin(&j, buf, sizeof buf, "event", now);
+    jb(&j, ",\"kind\":\"stale_limits_cleared\",\"pid\":0,\"found\":%d,\"cleared\":%d,\"process_gone\":%d,\"path\":", found, cleared, gone);
+    jb_str(&j, state_path);
+    record_end(&j, "event");
+    return cleared;
+}
+
+/* ---------- controller lease ---------- */
+
+static void emit_lease_event(const char *kind, const char *reason, uint64_t now, int tiers, int caps) {
+    char buf[512];
+    jbuf j;
+    record_begin(&j, buf, sizeof buf, "event", now);
+    jb(&j, ",\"kind\":\"%s\",\"pid\":0,\"holder\":", kind);
+    jb_str(&j, lease.holder);
+    jb(&j, ",\"mode\":");
+    jb_str(&j, lease.mode);
+    jb(&j, ",\"lease_ms\":%u,\"held_ms\":%llu,\"renewals\":%llu", lease.ms, (unsigned long long)((now - lease.granted_ns) / MG_MS),
+       (unsigned long long)lease.renewals);
+    if (reason) {
+        jb(&j, ",\"reason\":");
+        jb_str(&j, reason);
+        jb(&j, ",\"tiers_reverted\":%d,\"caps_removed\":%d,\"fallbacks\":%u", tiers, caps, fallbacks);
+    }
+    record_end(&j, "event");
+}
+
+static void run_rules(uint64_t now, const char *trigger, uint64_t trigger_ns);
+
+/* The controller is gone (lease expired) or stepped back (released): memgov's rules take over. */
+static void lease_fallback(uint64_t now, const char *trigger, const char *reason) {
+    mg_action acts[MAX_ACTIONS];
+    int tiers = 0;
+    int n = mg_fallback(&cfg, base_tier, procs, nprocs, now, acts, MAX_ACTIONS, &tiers);
+    fallbacks++;
+    emit_lease_event("fallback", reason, now, tiers, n);
+    for (int k = 0; k < n; ++k) apply_action(&acts[k], "fallback", trigger, now, NULL);
+    run_rules(now, trigger, now);
 }
 
 /* ---------- sampling ---------- */
@@ -387,6 +483,12 @@ static void emit_sample(uint64_t now) {
     jb(&j, ",\"tiers\":{\"normal\":%u,\"background\":%u}", cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND]);
     jb(&j, ",\"memgov\":{\"pid\":%d,\"cpu_ns\":%llu,\"private\":%llu}", (int)getpid(), (unsigned long long)cpu_ns(),
        (unsigned long long)(self >= 0 ? procs[self].priv : 0));
+    jb(&j, ",\"control\":{\"lease\":%s,\"holder\":", lease.active ? "true" : "false");
+    jb_str(&j, lease.active ? lease.holder : "");
+    jb(&j, ",\"mode\":");
+    jb_str(&j, lease.active ? lease.mode : "rules");
+    jb(&j, ",\"ms_left\":%llu,\"fallbacks\":%u}",
+       (unsigned long long)(lease.active && lease.expires_ns > now ? (lease.expires_ns - now) / MG_MS : 0), fallbacks);
     jb(&j, ",\"procs\":[");
     int first = 1;
     /* Managed processes first, so that if the record is full only unmanaged ones are left out. */
@@ -398,9 +500,9 @@ static void emit_sample(uint64_t now) {
             size_t mark = j.len;
             jb(&j, "%s{\"pid\":%d,\"name\":", first ? "" : ",", p->pid);
             jb_str(&j, p->name);
-            jb(&j, ",\"class\":\"%s\",\"private\":%llu,\"cap\":%llu,\"tier\":%u,\"leak\":%d,\"protected\":%d}",
-               mg_class_names[p->cls], (unsigned long long)p->priv, (unsigned long long)p->cap, p->tier_set ? p->tier_applied : 0,
-               p->leak, p->protected_);
+            jb(&j, ",\"class\":\"%s\",\"private\":%llu,\"cap\":%llu,\"cap_reason\":\"%s\",\"tier\":%u,\"leak\":%d,\"protected\":%d}",
+               mg_class_names[p->cls], (unsigned long long)p->priv, (unsigned long long)p->cap, mg_cap_reason_names[p->cap ? p->cap_reason : 0],
+               p->tier_set ? p->tier_applied : 0, p->leak, p->protected_);
             if (j.overflow || j.len > j.cap - 64) { j.len = mark; j.overflow = 0; buf[j.len] = 0; pass = 2; break; }
             first = 0;
         }
@@ -410,6 +512,13 @@ static void emit_sample(uint64_t now) {
 }
 
 static void on_tick_work(uint64_t now) {
+    if (mg_lease_expired(&lease, now)) {
+        char why[96];
+        snprintf(why, sizeof why, "lease expired: no renewal from %s for %llu ms", lease.holder,
+                 (unsigned long long)((now - lease.renewed_ns) / MG_MS));
+        lease.active = 0;
+        lease_fallback(now, "lease_expired", why);
+    }
     long long f = value_now(free_id);
     if (f >= 0) st.free = (uint64_t)f;
     for (int i = 0; i < nprocs; ++i) {
@@ -570,6 +679,12 @@ static int caller_allowed(resmgr_context_t *ctp) {
     return info.cred.euid == 0 || (cfg.control_uid >= 0 && (int)info.cred.euid == cfg.control_uid);
 }
 
+static void safe_copy(char *dst, size_t n, const char *src) {
+    size_t k = 0;
+    while (k + 1 < n && src[k]) { dst[k] = src[k]; ++k; }
+    dst[k] = 0;
+}
+
 static void fill_status(memgov_status_t *s) {
     memset(s, 0, sizeof *s);
     s->version = MEMGOV_API_VERSION;
@@ -583,6 +698,15 @@ static void fill_status(memgov_status_t *s) {
     for (int k = 0; k < MG_NCLASS; ++k) s->tier[k] = cfg.tier[k];
     s->dry_run = (uint32_t)dry_run;
     s->interval_ms = interval_ms;
+    s->pid = (int32_t)getpid();
+    s->lease_active = (uint32_t)lease.active;
+    if (lease.active) {
+        safe_copy(s->lease_holder, sizeof s->lease_holder, lease.holder);
+        safe_copy(s->lease_mode, sizeof s->lease_mode, lease.mode);
+        uint64_t now = now_ns();
+        s->lease_ms_left = lease.expires_ns > now ? (uint32_t)((lease.expires_ns - now) / MG_MS) : 0;
+    }
+    s->fallbacks = fallbacks;
 }
 
 static void decision_reject(const char *source, const char *action, int pid, const char *why, int err) {
@@ -594,12 +718,6 @@ static void decision_reject(const char *source, const char *action, int pid, con
     jb(&j, ",\"applied\":false,\"dry_run\":%s,\"rejected\":%s,\"error\":", dry_run ? "true" : "false", err ? "true" : "false");
     jb_str(&j, errno_name(err));
     record_end(&j, "decision");
-}
-
-static void safe_copy(char *dst, size_t n, const char *src) {
-    size_t k = 0;
-    while (k + 1 < n && src[k]) { dst[k] = src[k]; ++k; }
-    dst[k] = 0;
 }
 
 static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
@@ -712,6 +830,31 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
         out = sizeof(memgov_result_t);
         break;
     }
+    case (unsigned)DCMD_MEMGOV_LEASE: {
+        if (in < sizeof(memgov_lease_t)) return EINVAL;
+        memgov_lease_t req = ((memgov_lease_msg_t *)data)->in;
+        memgov_result_t *res = &((memgov_lease_msg_t *)data)->out;
+        char holder[MG_HOLDER], mode[MG_HOLDER];
+        safe_copy(holder, sizeof holder, req.holder[0] ? req.holder : "remote");
+        safe_copy(mode, sizeof mode, req.mode[0] ? req.mode : "remote");
+        memset(res, 0, sizeof *res);
+        if (!caller_allowed(ctp)) { res->result = EPERM; safe_copy(res->message, sizeof res->message, "caller may not hold the control lease"); }
+        else if (req.ms && (req.ms < 200 || req.ms > 60000)) { res->result = EINVAL; safe_copy(res->message, sizeof res->message, "lease must be 200..60000 ms (0 releases it)"); }
+        else {
+            int r = mg_lease_update(&lease, holder, mode, req.ms, now);
+            if (r == MG_LEASE_GRANTED) emit_lease_event("lease", NULL, now, 0, 0);
+            if (r == MG_LEASE_RELEASED) {
+                char why[96];
+                snprintf(why, sizeof why, "lease released by %s (%s)", holder, mode);
+                lease_fallback(now, "lease_released", why);
+            }
+            snprintf(res->message, sizeof res->message, "%s %s/%s for %u ms", r == MG_LEASE_GRANTED ? "granted" : r == MG_LEASE_RENEWED ? "renewed" :
+                     r == MG_LEASE_RELEASED ? "released" : "no lease", holder, mode, req.ms);
+            res->applied = r != MG_LEASE_NONE;
+        }
+        out = sizeof(memgov_result_t);
+        break;
+    }
     case (unsigned)DCMD_MEMGOV_STREAM: {
         uint32_t backlog = in >= sizeof(memgov_stream_t) ? ((memgov_stream_t *)data)->backlog : 0;
         uint64_t avail = ring_next - ring_oldest();
@@ -804,7 +947,7 @@ static int start_timer(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority]\n"
+    fprintf(stderr, "usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority] [-s state_file] [-R restart_note]\n"
                     "  -n dry-run (decide and log, change nothing)   -k keep limits on exit\n");
 }
 
@@ -812,7 +955,7 @@ int main(int argc, char **argv) {
     const char *config_path = NULL;
     int opt;
     mg_config_default(&cfg);
-    while ((opt = getopt(argc, argv, "c:i:nkvp:h")) != -1) {
+    while ((opt = getopt(argc, argv, "c:i:nkvp:s:R:h")) != -1) {
         switch (opt) {
         case 'c': config_path = optarg; break;
         case 'i': interval_ms = (unsigned)atoi(optarg); break;
@@ -820,6 +963,8 @@ int main(int argc, char **argv) {
         case 'k': keep_limits = 1; break;
         case 'v': verbose = 1; break;
         case 'p': prio = atoi(optarg); break;
+        case 's': state_path = optarg[0] ? optarg : NULL; break;
+        case 'R': restart_note = optarg; break;
         default: usage(); return opt == 'h' ? 0 : 2;
         }
     }
@@ -827,6 +972,7 @@ int main(int argc, char **argv) {
     if (config_path && !load_config(config_path)) return 2;
     char err[160];
     if (!mg_config_validate(&cfg, err, sizeof err)) { fprintf(stderr, "memgov: invalid configuration: %s\n", err); return 2; }
+    mg_config_commit(&cfg, base_tier);
 
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
@@ -885,13 +1031,17 @@ int main(int argc, char **argv) {
             jb(&j, ",\"class\":\"%s\",\"killable\":%d}", mg_class_names[cfg.rules[r].cls], cfg.rules[r].killable);
         }
         jb(&j, "]}");
+        if (restart_note) { jb(&j, ",\"restart_note\":"); jb_str(&j, restart_note); }
+        jb(&j, ",\"state_file\":");
+        jb_str(&j, state_path ? state_path : "");
         record_end(&j, "event");
     }
+    int stale = recover_stale_limits(now);
     enumerate_processes(now);
     run_rules(now, "start", now);
     if (start_timer() == -1) { perror("memgov: timer"); return 1; }
-    fprintf(stdout, "memgov: %s on %s, %u ms sampling, %llu bytes RAM, %d processes\n", dry_run ? "dry-run" : "enforcing",
-            MEMGOV_PATH, interval_ms, (unsigned long long)total_bytes, nprocs);
+    fprintf(stdout, "memgov: %s on %s, %u ms sampling, %llu bytes RAM, %d processes%s\n", dry_run ? "dry-run" : "enforcing",
+            MEMGOV_PATH, interval_ms, (unsigned long long)total_bytes, nprocs, stale ? ", cleared stale limits left by a previous memgov" : "");
     fflush(stdout);
 
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);

@@ -311,6 +311,43 @@ static void test_remote_tier(void) {
     CHECK(mg_remote_set_tier(&c, &st, MG_NORMAL, 900, 0, 1 * S, msg, sizeof msg) == 11);   /* third in 1 s */
 }
 
+static void test_lease_and_fallback(void) {
+    mg_config c = config_with_rules();
+    uint32_t base[MG_NCLASS];
+    mg_config_commit(&c, base);
+    mg_lease l;
+    memset(&l, 0, sizeof l);
+    CHECK(mg_lease_update(&l, "studio", "solver", 3000, 1 * S) == MG_LEASE_GRANTED);
+    CHECK(mg_lease_update(&l, "studio", "solver", 3000, 2 * S) == MG_LEASE_RENEWED && l.renewals == 1);
+    CHECK(mg_lease_update(&l, "studio", "advisor", 3000, 2 * S) == MG_LEASE_GRANTED);   /* mode change */
+    CHECK(!mg_lease_expired(&l, 5 * S) && mg_lease_expired(&l, 5 * S + 1));
+    CHECK(mg_lease_update(&l, "studio", "advisor", 0, 3 * S) == MG_LEASE_RELEASED && !l.active);
+    CHECK(mg_lease_update(&l, "studio", "advisor", 0, 3 * S) == MG_LEASE_NONE);
+
+    /* The controller tightened a tier and capped two processes; memgov capped a third for a leak. */
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    char msg[160];
+    CHECK(mg_remote_set_tier(&c, &st, MG_BACKGROUND, 650, 0, 10 * S, msg, sizeof msg) == 0);
+    mg_proc ps[3];
+    mg_proc_init(&c, &ps[0], 1, "ota-update");
+    mg_proc_init(&c, &ps[1], 2, "nav-cache");
+    mg_proc_init(&c, &ps[2], 3, "media-indexer");
+    mg_action cap;
+    int has;
+    CHECK(mg_remote_set_proc(&c, &st, &ps[0], -1, 200 * MG_MIB, 0, 11 * S, &cap, &has, msg, sizeof msg) == 0 && has);
+    CHECK(mg_remote_set_proc(&c, &st, &ps[1], -1, 100 * MG_MIB, 0, 12 * S, &cap, &has, msg, sizeof msg) == 0 && has);
+    ps[2].cap = 40 * MG_MIB; ps[2].cap_reason = MG_CAP_LEAK; ps[2].leak = 1;
+    mg_action out[8];
+    int tiers = 0;
+    int n = mg_fallback(&c, base, ps, 3, 20 * S, out, 8, &tiers);
+    CHECK(n == 2 && tiers == 1 && c.tier[MG_BACKGROUND] == base[MG_BACKGROUND]);
+    CHECK(find(out, n, MG_ACT_UNCAP, 1) && find(out, n, MG_ACT_UNCAP, 2) && !find(out, n, MG_ACT_UNCAP, 3));
+    CHECK(ps[0].cap == 0 && ps[1].cap == 0 && ps[2].cap == 40 * MG_MIB);
+    CHECK(ps[0].remote_ns == 0);                     /* a new controller is not held back by the cooldown */
+    /* a second fallback has nothing left to undo */
+    CHECK(mg_fallback(&c, base, ps, 3, 21 * S, out, 8, &tiers) == 0 && tiers == 0);
+}
+
 int main(void) {
     test_config();
     test_glob_and_classes();
@@ -323,6 +360,7 @@ int main(void) {
     test_terminate_last_resort();
     test_remote_guards();
     test_remote_tier();
+    test_lease_and_fallback();
     if (failures) { printf("MEMGOV_POLICY_TEST_FAIL %d\n", failures); return 1; }
     printf("MEMGOV_POLICY_TEST_PASS\n");
     return 0;

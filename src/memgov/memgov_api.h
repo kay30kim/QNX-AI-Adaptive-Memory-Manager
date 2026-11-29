@@ -13,7 +13,7 @@
 #include <sys/siginfo.h>
 
 #define MEMGOV_PATH        "/dev/memgov"
-#define MEMGOV_API_VERSION 1
+#define MEMGOV_API_VERSION 2
 
 /* Pressure levels, in order of severity. */
 enum memgov_level { MEMGOV_LEVEL_OK = 0, MEMGOV_LEVEL_LOW = 1, MEMGOV_LEVEL_CRITICAL = 2 };
@@ -49,6 +49,12 @@ typedef struct {
     uint32_t tier[MEMGOV_CLASS_COUNT];
     uint32_t dry_run;       /* 1: decisions are logged, never applied */
     uint32_t interval_ms;   /* sampling period */
+    int32_t pid;            /* memgov's own pid */
+    uint32_t lease_active;  /* a host controller holds the lease */
+    char lease_holder[16];
+    char lease_mode[16];    /* e.g. "advisor", "solver" */
+    uint32_t lease_ms_left;
+    uint32_t fallbacks;     /* leases lost or released so far */
 } memgov_status_t;
 
 /* DCMD_MEMGOV_REPORT: a subscriber reports what it did or how it is doing. */
@@ -88,6 +94,17 @@ typedef struct {
 } memgov_set_tier_t;
 typedef union { memgov_set_tier_t in; memgov_result_t out; } memgov_set_tier_msg_t;
 
+/* DCMD_MEMGOV_LEASE: a host controller says it is alive and in control (renew about every second).
+ * While the lease is valid its tier and cap changes stand. When it expires (the controller hung,
+ * crashed or lost the link) or is released (ms = 0), memgov falls back to its own rules: tiers go
+ * back to the configured values and remote caps are removed. */
+typedef struct {
+    uint32_t ms;            /* lease length; 0 releases it */
+    char holder[16];        /* e.g. "studio" */
+    char mode[16];          /* what is in control: "advisor", "solver", ... */
+} memgov_lease_t;
+typedef union { memgov_lease_t in; memgov_result_t out; } memgov_lease_msg_t;
+
 /* DCMD_MEMGOV_STREAM: switch this open file to telemetry mode. read() then blocks until new
  * NDJSON records exist. The value is how many past records to replay first (0 = only new ones). */
 typedef struct { uint32_t backlog; } memgov_stream_t;
@@ -98,5 +115,6 @@ typedef struct { uint32_t backlog; } memgov_stream_t;
 #define DCMD_MEMGOV_SET_PROC  __DIOTF(_DCMD_MISC, 0x43, memgov_set_proc_msg_t)
 #define DCMD_MEMGOV_SET_TIER  __DIOTF(_DCMD_MISC, 0x44, memgov_set_tier_msg_t)
 #define DCMD_MEMGOV_STREAM    __DIOT(_DCMD_MISC, 0x45, memgov_stream_t)
+#define DCMD_MEMGOV_LEASE     __DIOTF(_DCMD_MISC, 0x46, memgov_lease_msg_t)
 
 #endif

@@ -19,6 +19,8 @@ $Common = '-Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-trun
 $Programs = [ordered]@{
     'memgov'             = 'src\memgov\memgov.c'
     'memgovctl'          = 'src\memgov\memgovctl.c'
+    'memgov-guard'       = 'src\memgov\memgov_guard.c'
+    'memload'            = 'src\demo\memload.c'
     'cluster'            = 'src\demo\cluster.c'
     'nav-cache'          = 'src\demo\nav_cache.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
