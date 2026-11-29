@@ -4,6 +4,8 @@ Start the visual dashboard from the project root with PowerShell: `powershell -E
 
 To choose between the dashboard and its compiled versions with the same layout (Ratatui and FTXUI), which are built automatically when needed, run `powershell -ExecutionPolicy Bypass -File .\menu-opciones.ps1`.
 
+Programs in `src` run in QNX. Programs in `src-host` run on the PC at the same time, for example the external max-RAM policy `src-host/policy-AM/policy-am.py`, which clips the AM wave of `src/memory-AM/memory-am.cpp`. Every QNX run launched from the dashboard is recorded in `measurements/runs/<id>/` with its metadata, 2 Hz samples, application metrics, log and summary.
+
 Setup, guest and host memory telemetry, QEMU/VirtualBox settings, keyboard controls and building the alternative interfaces are documented in [menus/README.md](menus/README.md).
 
 ## Repository layout
