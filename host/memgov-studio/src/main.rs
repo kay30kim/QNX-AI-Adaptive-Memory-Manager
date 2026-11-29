@@ -1,42 +1,85 @@
-//! memgov-studio: host viewer, recorder and policy optimizer for memgov on QNX 8.0.
+//! memgov-studio: host viewer, recorder, policy solver and fallback controller for memgov on QNX 8.0.
 //!
 //!   memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>]
 //!                      [--sessions <dir>] [--no-optimizer] [--dry-run] [--interval <s>]
-//!                      [--reserve-mib <n>] [--http <addr>] [--duration <s>] [--open]
+//!                      [--reserve-mib <n>] [--advisor mock|<command>] [--http <addr>]
+//!                      [--duration <s>] [--open]
+//!   memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--battery <file>] ...
+//!                                                    run the preloaded scenarios on the VM
 //!   memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]
-//!   memgov-studio optimize <session> [--every <s>]      what the optimizer would do, offline
+//!   memgov-studio optimize <session> [--every <s>]      what the planners would do, offline
+//!   memgov-studio bench [--json]                        planners side by side on preloaded cases
 //!   memgov-studio plms <memgov.conf> [--session <dir>]  PLMS rlimits lines for the tuned classes
 //!   memgov-studio report <session>... [--json]          compare sessions (e.g. baseline vs managed)
+//!   memgov-studio advisor-mock                          stand-in advisor (NDJSON on stdin/stdout)
 //!
 //! Live mode keeps one SSH session open running `memgovctl stream --commands`: telemetry arrives as
-//! NDJSON on its stdout, policy commands go to its stdin. The optimizer never runs on the target and
-//! never blocks it: it proposes changes every few seconds and memgov applies its own guards.
+//! NDJSON on its stdout, policy commands and the control-lease heartbeat go to its stdin. Planning
+//! runs on the host on a fallback ladder (control.rs): AI advisor -> MILP solver -> memgov's own
+//! rules -> plain QNX (memgov-guard on the target). Nothing a planner proposes is applied without the
+//! host guards and memgov's own guards.
 
+#![recursion_limit = "256"] // serde_json::json! with large objects (report.rs)
+
+mod advisor;
+mod bench;
+mod control;
 mod http;
 mod optimizer;
 mod report;
+mod scenario;
 mod session;
+mod solver;
 mod store;
 
-use optimizer::{Guards, Settings, Verdict};
+use advisor::Advisor;
+use control::{Ladder, Level};
+use optimizer::{Guards, Outcome, Plan, Settings, Verdict};
 use serde_json::{json, Value};
 use session::Recorder;
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use solver::SolverConfig;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use store::{Status, Store};
+
+/// Fault injection for demos and tests (POST /api/fault, scenario "faults").
+#[derive(Default)]
+pub struct Faults {
+    pub solver_hang: AtomicBool,
+    pub solver_error: AtomicBool,
+    pub studio_hang_until: Mutex<Option<Instant>>,
+}
+
+pub struct Controller {
+    pub ladder: Ladder,
+    pub advisor: Option<Advisor>,
+    pub last_progress: Instant,
+    pub started: Instant,
+    /// the last cycle's planner timings, for the UI
+    pub last: Value,
+}
 
 pub struct Shared {
     pub store: Mutex<Store>,
     pub recorder: Mutex<Option<Recorder>>,
     pub cmd: Mutex<Option<mpsc::Sender<String>>>,
     pub optimizer_on: AtomicBool,
+    pub dry_run: AtomicBool,
     pub stop: AtomicBool,
     pub child: Mutex<Option<Child>>,
+    pub ctl: Mutex<Controller>,
+    pub faults: Faults,
+    pub scenario_running: AtomicBool,
+    pub args: Arc<Args>,
+    pub host: Option<String>,
+    pub battery: Value,
+    link_pid: AtomicI64,
+    link_seq: AtomicU64,
 }
 
 impl Shared {
@@ -58,43 +101,85 @@ impl Shared {
         self.ingest(&v.to_string());
     }
 
-    pub fn send_command(&self, line: &str) -> Result<(), String> {
-        let t = self.store.lock().unwrap().latest_t_ns();
+    pub fn t_ns(&self) -> u64 {
+        self.store.lock().unwrap().latest_t_ns()
+    }
+
+    /// Sends a command line to memgovctl. `quiet` lines (lease renewals) are not recorded.
+    pub fn send_line(&self, line: &str, quiet: bool) -> Result<(), String> {
         let sent = match self.cmd.lock().unwrap().as_ref() {
             Some(tx) => tx.send(line.to_string()).map_err(|_| "link closed".to_string()),
             None => Err("no live link (replay mode or disconnected)".to_string()),
         };
-        self.host_record(json!({"type": "command", "t_ns": t, "line": line, "sent": sent.is_ok(), "error": sent.as_ref().err()}));
+        if !quiet {
+            self.host_record(json!({"type": "command", "t_ns": self.t_ns(), "line": line, "sent": sent.is_ok(), "error": sent.as_ref().err()}));
+        }
         sent
+    }
+
+    pub fn send_command(&self, line: &str) -> Result<(), String> {
+        self.send_line(line, false)
+    }
+
+    pub fn studio_hung(&self) -> bool {
+        matches!(*self.faults.studio_hang_until.lock().unwrap(), Some(t) if Instant::now() < t)
+    }
+
+    /// Status for the UI (merged into /api/records).
+    pub fn control_json(&self) -> Value {
+        let c = self.ctl.lock().unwrap();
+        let now = c.started.elapsed().as_secs_f64();
+        let hang_left = self.faults.studio_hang_until.lock().unwrap().map(|t| t.saturating_duration_since(Instant::now()).as_secs_f64()).filter(|s| *s > 0.0);
+        json!({
+            "ladder": c.ladder.to_json(now),
+            "advisor": c.advisor.as_ref().map(|a| a.label.clone()),
+            "advisor_hang": c.advisor.as_ref().map(|a| a.hang).unwrap_or(false),
+            "faults": {"solver_hang": self.faults.solver_hang.load(Ordering::Relaxed), "solver_error": self.faults.solver_error.load(Ordering::Relaxed),
+                       "studio_hang_s": hang_left.map(|s| (s * 10.0).round() / 10.0)},
+            "planning": self.optimizer_on.load(Ordering::Relaxed),
+            "dry_run": self.dry_run.load(Ordering::Relaxed),
+            "scenario_running": self.scenario_running.load(Ordering::Relaxed),
+            "solver_engine": solver::ENGINE,
+            "last": c.last,
+        })
     }
 }
 
-struct Args {
-    cmd: String,
-    pos: Option<String>,
-    host: Option<String>,
-    user: String,
-    port: u16,
-    ctl: String,
-    record: Option<String>,
-    sessions: PathBuf,
-    optimizer: bool,
-    dry_run: bool,
-    interval_s: f64,
-    reserve_mib: f64,
-    http: String,
-    duration_s: Option<f64>,
-    open: bool,
-    speed: f64,
-    every_s: f64,
-    session: Option<PathBuf>,
-    raw: Vec<String>,
+pub struct Args {
+    pub cmd: String,
+    pub pos: Option<String>,
+    pub host: Option<String>,
+    pub user: String,
+    pub port: u16,
+    pub ctl: String,
+    pub record: Option<String>,
+    pub sessions: PathBuf,
+    pub optimizer: bool,
+    pub dry_run: bool,
+    pub interval_s: f64,
+    pub reserve_mib: f64,
+    pub http: String,
+    pub duration_s: Option<f64>,
+    pub open: bool,
+    pub speed: f64,
+    pub every_s: f64,
+    pub session: Option<PathBuf>,
+    pub advisor: Option<String>,
+    pub advisor_deadline_ms: u64,
+    pub solver_deadline_ms: u64,
+    pub retry_s: f64,
+    pub battery: Option<PathBuf>,
+    pub only: Vec<String>,
+    pub modes: Option<Vec<String>>,
+    /// battery: run every scenario for this long instead of its own duration
+    pub seconds: Option<f64>,
+    pub json: bool,
+    pub raw: Vec<String>,
 }
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio plms <memgov.conf> [--session <dir>]
-  memgov-studio report <session>... [--json]"
+        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio advisor-mock"
     );
     std::process::exit(2)
 }
@@ -120,10 +205,19 @@ fn parse_args() -> Args {
         speed: 1.0,
         every_s: 5.0,
         session: None,
+        advisor: None,
+        advisor_deadline_ms: 2000,
+        solver_deadline_ms: 1500,
+        retry_s: 20.0,
+        battery: None,
+        only: vec![],
+        modes: None,
+        seconds: None,
+        json: false,
         raw: raw.clone(),
     };
-    if a.cmd == "report" {
-        return a; // takes several session paths and --json; read from `raw`
+    if a.cmd == "report" || a.cmd == "advisor-mock" {
+        return a; // report takes several session paths and --json; read from `raw`
     }
     let mut i = 2;
     let mut explicit_optimizer = false;
@@ -151,6 +245,15 @@ fn parse_args() -> Args {
             "--speed" => a.speed = val().parse().unwrap_or_else(|_| usage()),
             "--every" => a.every_s = val().parse().unwrap_or_else(|_| usage()),
             "--session" => a.session = Some(PathBuf::from(val())),
+            "--advisor" => a.advisor = Some(val()).filter(|s| s != "off"),
+            "--advisor-deadline-ms" => a.advisor_deadline_ms = val().parse().unwrap_or_else(|_| usage()),
+            "--solver-deadline-ms" => a.solver_deadline_ms = val().parse().unwrap_or_else(|_| usage()),
+            "--retry-s" => a.retry_s = val().parse().unwrap_or_else(|_| usage()),
+            "--battery" => a.battery = Some(PathBuf::from(val())),
+            "--only" => a.only = val().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            "--modes" => a.modes = Some(val().split(',').map(|s| s.trim().to_string()).collect()),
+            "--json" => a.json = true,
+            "--seconds" => a.seconds = Some(val().parse().unwrap_or_else(|_| usage())),
             s if !s.starts_with("--") && a.pos.is_none() => a.pos = Some(s.to_string()),
             _ => usage(),
         }
@@ -162,26 +265,62 @@ fn parse_args() -> Args {
     a
 }
 
-fn git_commit() -> Option<String> {
+pub fn git_commit() -> Option<String> {
     let out = Command::new("git").args(["rev-parse", "HEAD"]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn ssh_command(a: &Args, host: &str, remote: &str) -> Command {
+fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
     let mut c = Command::new("ssh");
     c.args([
         "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
         "-o", "MACs=hmac-sha2-512", "-o", "LogLevel=ERROR", "-p",
     ]);
-    c.arg(a.port.to_string()).arg(format!("{}@{}", a.user, host)).arg(remote);
+    c.arg(a.port.to_string()).arg(format!("{user}@{host}")).arg(remote);
     c
 }
 
+/// Runs one remote command and returns its output (stdout then stderr). Fails only if ssh cannot
+/// start or the command runs longer than `timeout` (it is killed then).
+pub fn ssh_run(a: &Args, user: &str, host: &str, remote: &str, timeout: Duration) -> Result<String, String> {
+    let mut child = ssh_command(a, user, host, remote).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot start ssh: {e}"))?;
+    let mut out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let t_out = thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let t_err = thread::spawn(move || {
+        let mut s = String::new();
+        let _ = err.read_to_string(&mut s);
+        s
+    });
+    let t0 = Instant::now();
+    loop {
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            break;
+        }
+        if t0.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("ssh {user}@{host} timed out after {} s: {remote}", timeout.as_secs()));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(format!("{}{}", t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default()))
+}
+
 /// Keeps the SSH link up: reads NDJSON from memgovctl, writes commands to it, reconnects.
-fn link_loop(shared: Arc<Shared>, a: Arc<Args>, host: String) {
+/// After a reconnect it asks for the last 256 records and drops the ones it already has, so a
+/// restarted memgov's start event (with memgov-guard's note) is never missed.
+fn link_loop(shared: Arc<Shared>, host: String) {
+    let a = shared.args.clone();
+    let mut first = true;
     while !shared.stop.load(Ordering::Relaxed) {
-        let remote = format!("{} stream 0 --commands", a.ctl);
-        let spawned = ssh_command(&a, &host, &remote).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let remote = format!("{} stream {} --commands", a.ctl, if first { 0 } else { 256 });
+        first = false;
+        let spawned = ssh_command(&a, &a.user, &host, &remote).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
@@ -213,6 +352,19 @@ fn link_loop(shared: Arc<Shared>, a: Arc<Args>, host: String) {
         *shared.cmd.lock().unwrap() = Some(tx);
         shared.store.lock().unwrap().status.connected = true;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if v["type"] == "hello" {
+                    let pid = v["memgov_pid"].as_i64().unwrap_or(0);
+                    if shared.link_pid.swap(pid, Ordering::Relaxed) != pid {
+                        shared.link_seq.store(0, Ordering::Relaxed); // another memgov: take its whole backlog
+                    }
+                } else if let Some(seq) = v.get("seq").and_then(Value::as_u64) {
+                    if seq <= shared.link_seq.load(Ordering::Relaxed) {
+                        continue; // already seen before the reconnect
+                    }
+                    shared.link_seq.store(seq, Ordering::Relaxed);
+                }
+            }
             shared.ingest(&line);
         }
         shared.store.lock().unwrap().status.connected = false;
@@ -221,36 +373,174 @@ fn link_loop(shared: Arc<Shared>, a: Arc<Args>, host: String) {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let t = shared.store.lock().unwrap().latest_t_ns();
-        shared.host_record(json!({"type": "link", "t_ns": t, "state": "down"}));
+        shared.host_record(json!({"type": "link", "t_ns": shared.t_ns(), "state": "down"}));
+        // What happened on the target? memgov-guard keeps a status line in RAM.
+        if let Ok(out) = ssh_run(&a, "root", &host, "cat /dev/shmem/memgov-guard.status 2>/dev/null", Duration::from_secs(6)) {
+            if let Some(line) = out.lines().find(|l| l.starts_with("{\"type\":\"guard\"")) {
+                shared.ingest(line);
+            }
+        }
         if !shared.stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_secs(3));
+            thread::sleep(Duration::from_secs(2));
         }
     }
 }
 
-/// One optimizer cycle over what is in the store. Returns the record it wrote, if any.
-fn optimizer_cycle(shared: &Shared, settings: &Settings, guards: &mut Guards, started: Instant, dry_run: bool) -> Option<Value> {
+fn settings(a: &Args) -> Settings {
+    Settings { horizon_s: 30, reserve_bytes: a.reserve_mib * optimizer::MIB }
+}
+
+/// The solver on its own thread with a deadline (and the fault flags applied).
+fn run_solver(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outcome, String> {
+    let hang = shared.faults.solver_hang.load(Ordering::Relaxed);
+    let error = shared.faults.solver_error.load(Ordering::Relaxed);
+    let deadline = Duration::from_millis(shared.args.solver_deadline_ms);
+    let reserve = shared.args.reserve_mib;
+    let obs = obs.clone();
+    control::run_with_deadline(deadline, move || {
+        if hang {
+            thread::sleep(Duration::from_secs(30)); // injected fault: the solver never answers
+        }
+        if error {
+            return Err("injected fault: solver error".into());
+        }
+        let s = Settings { horizon_s: 30, reserve_bytes: reserve * optimizer::MIB };
+        let t = Instant::now();
+        let grid = optimizer::optimize(&obs, &s);
+        let grid_us = t.elapsed().as_micros() as u64;
+        let mut out = solver::solve(&obs, &s, &SolverConfig::default(), Some(&grid.best))?;
+        out.stats["grid"] = json!({"best": grid.best.to_json(), "predicted": grid.best_result.to_json(), "candidates": grid.candidates, "elapsed_us": grid_us});
+        Ok(out)
+    })
+}
+
+/// The advisor (outside the controller lock: asking can take up to its deadline). The solver
+/// checks the advisor's plan and overrules it when its own is clearly cheaper.
+fn run_advisor(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outcome, String> {
+    let mut adv = shared.ctl.lock().unwrap().advisor.take().ok_or("no advisor configured")?;
+    let s = settings(&shared.args);
+    let ms = optimizer::models(obs);
+    let msg = advisor::observation_message(obs, &ms, &s);
+    let t = Instant::now();
+    let answer = adv.ask(&msg, Duration::from_millis(shared.args.advisor_deadline_ms));
+    let advisor_ms = t.elapsed().as_secs_f64() * 1e3;
+    shared.ctl.lock().unwrap().advisor = Some(adv);
+    let (plan, explanation) = answer?;
+    advisor::validate(obs, &ms, &plan)?;
+    let current = Plan::keep(obs.tier_normal, obs.tier_background);
+    let current_result = optimizer::simulate(obs, &ms, &current, &s, &current);
+    let best_result = optimizer::simulate(obs, &ms, &plan, &s, &current);
+    let mut out = Outcome {
+        current,
+        best: plan,
+        current_result,
+        best_result,
+        candidates: 1,
+        models: ms,
+        planner: "advisor".into(),
+        stats: json!({"explanation": explanation, "advisor_ms": (advisor_ms * 10.0).round() / 10.0}),
+    };
+    match run_solver(shared, obs) {
+        Ok(check) => {
+            let margin = (0.05 * out.best_result.cost).max(10.0);
+            let overruled = check.best_result.cost < out.best_result.cost - margin;
+            let note = json!({"solver_cost": (check.best_result.cost * 10.0).round() / 10.0, "advisor_cost": (out.best_result.cost * 10.0).round() / 10.0, "overruled": overruled});
+            if overruled {
+                let mut c = check;
+                c.planner = "milp (overruled the advisor)".into();
+                c.stats["advisor"] = json!({"plan": out.best.to_json(), "explanation": explanation, "check": note});
+                out = c;
+            } else {
+                out.stats["solver_check"] = note;
+                out.stats["milp"] = check.stats;
+            }
+        }
+        Err(e) => out.stats["solver_check"] = json!({"error": e}),
+    }
+    Ok(out)
+}
+
+fn control_event(shared: &Shared, event: &str, from: Level, to: Level, reason: &str) {
+    shared.host_record(json!({"type": "control", "t_ns": shared.t_ns(), "event": event, "from": from.name(), "to": to.name(), "level": to.name(), "label": to.label(), "reason": reason}));
+}
+
+/// One planning cycle on the ladder. Returns the optimizer record, if a planner produced a plan.
+fn cycle(shared: &Arc<Shared>, guards: &mut Guards, started: Instant) -> Option<Value> {
     let (samples, start) = {
         let st = shared.store.lock().unwrap();
         (st.samples.iter().cloned().collect::<Vec<Value>>(), st.start_event.clone())
     };
-    let refs: Vec<&Value> = samples.iter().collect();
-    let obs = optimizer::observe(&refs, start.as_ref(), 60.0)?;
-    if refs.len() < 6 {
+    if samples.len() < 6 {
         return None; // need a few seconds of history
     }
+    let refs: Vec<&Value> = samples.iter().collect();
+    let obs = optimizer::observe(&refs, start.as_ref(), 60.0)?;
+    let live = shared.args.cmd == "live" || shared.args.cmd == "battery";
+    let dry = shared.dry_run.load(Ordering::Relaxed) || !live;
+    let now_s = started.elapsed().as_secs_f64();
     let t0 = Instant::now();
-    let out = optimizer::optimize(&obs, settings);
+
+    // A probe of the level above, when one is due.
+    let probe = shared.ctl.lock().unwrap().ladder.probe_due(now_s);
+    let mut outcome = None;
+    if let Some(up) = probe {
+        let r = if up == Level::Advisor { run_advisor(shared, &obs) } else { run_solver(shared, &obs) };
+        let mut c = shared.ctl.lock().unwrap();
+        match r {
+            Ok(o) => {
+                let (from, to) = c.ladder.recover(now_s, up);
+                drop(c);
+                control_event(shared, "recovered", from, to, &format!("{} answered again", up.label()));
+                outcome = Some(o);
+            }
+            Err(e) => {
+                c.ladder.probe_failed(now_s, &e);
+                drop(c);
+                shared.host_record(json!({"type": "control", "t_ns": shared.t_ns(), "event": "probe_failed", "level": up.name(), "reason": e}));
+            }
+        }
+    }
+    // The active level.
+    while outcome.is_none() {
+        let active = shared.ctl.lock().unwrap().ladder.active;
+        let r = match active {
+            Level::Advisor => run_advisor(shared, &obs),
+            Level::Solver => run_solver(shared, &obs),
+            Level::Rules | Level::Plain => break,
+        };
+        match r {
+            Ok(o) => outcome = Some(o),
+            Err(e) => {
+                let (from, to) = shared.ctl.lock().unwrap().ladder.fail(now_s, &e);
+                control_event(shared, "fallback", from, to, &e);
+                if to == Level::Rules && live && !dry {
+                    // step back explicitly: memgov undoes our tiers and caps at once
+                    let _ = shared.send_line(&format!("lease 0 holder=studio mode={}", from.name()), false);
+                }
+            }
+        }
+    }
+    let level = shared.ctl.lock().unwrap().ladder.active;
     let elapsed_us = t0.elapsed().as_micros() as u64;
+    {
+        let mut c = shared.ctl.lock().unwrap();
+        c.last_progress = Instant::now();
+        c.last = json!({"level": level.name(), "elapsed_us": elapsed_us, "planner": outcome.as_ref().map(|o| o.planner.clone()),
+                        "solve_ms": outcome.as_ref().and_then(|o| o.stats["solve_ms"].as_f64().or(o.stats["milp"]["solve_ms"].as_f64()))});
+    }
+    let Some(out) = outcome else {
+        shared.host_record(json!({"type": "control", "t_ns": obs.t_ns, "event": "status", "level": level.name(), "label": level.label()}));
+        return None;
+    };
     let props = optimizer::proposals(&obs, &out);
-    let verdicts = guards.check(&obs, &props, started.elapsed().as_secs_f64());
+    let verdicts = guards.check(&obs, &props, now_s);
     let mut listed = Vec::new();
     for (p, v) in props.iter().zip(verdicts.iter()) {
         let verdict = match v {
-            Verdict::Send if dry_run => "dry-run: not sent".to_string(),
+            Verdict::Send if dry => "dry-run: not sent".to_string(),
             Verdict::Send => {
-                let line = format!("{} source=optimizer reason={}", p.command, p.reason);
+                let source = if out.planner == "advisor" { "advisor" } else { "solver" };
+                let line = format!("{} source={source} reason={}", p.command, p.reason);
                 match shared.send_command(&line) {
                     Ok(()) => "sent".to_string(),
                     Err(e) => format!("not sent: {e}"),
@@ -260,41 +550,122 @@ fn optimizer_cycle(shared: &Shared, settings: &Settings, guards: &mut Guards, st
         };
         listed.push(json!({"target": p.target, "command": p.command, "reason": p.reason, "verdict": verdict}));
     }
-    let r = |x: &optimizer::SimResult| json!({"min_free": x.min_free as u64, "cost": (x.cost * 100.0).round() / 100.0, "deficit_mib_s": x.deficit_mib_s.iter().map(|d| (d * 10.0).round() / 10.0).collect::<Vec<_>>()});
+    let s = settings(&shared.args);
     let rec = json!({
         "type": "optimizer",
         "t_ns": obs.t_ns,
+        "level": level.name(),
+        "planner": out.planner,
         "elapsed_us": elapsed_us,
         "candidates": out.candidates,
-        "horizon_s": settings.horizon_s,
-        "reserve": settings.reserve_bytes as u64,
-        "current": {"tier_normal": out.current.tier_normal, "tier_background": out.current.tier_background},
-        "best": {"tier_normal": out.best.tier_normal, "tier_background": out.best.tier_background, "freeze": out.best.freeze},
-        "predicted": {"current": r(&out.current_result), "best": r(&out.best_result)},
-        "models": out.models.iter().map(|m| json!({"pid": m.pid, "name": m.name, "class": format!("{:?}", m.class).to_lowercase(), "current": m.current as u64, "slope_bps": m.slope as u64, "peak": m.peak as u64})).collect::<Vec<_>>(),
+        "horizon_s": s.horizon_s,
+        "reserve": s.reserve_bytes as u64,
+        "current": out.current.to_json(),
+        "best": out.best.to_json(),
+        "predicted": {"current": out.current_result.to_json(), "best": out.best_result.to_json()},
+        "stats": out.stats,
+        "models": out.models.iter().map(optimizer::Model::to_json).collect::<Vec<_>>(),
         "proposals": listed,
-        "dry_run": dry_run,
+        "dry_run": dry,
     });
     shared.host_record(rec.clone());
     Some(rec)
 }
 
-fn new_shared(status: Status, optimizer: bool) -> Arc<Shared> {
+fn new_shared(status: Status, a: Arc<Args>, battery: Value) -> Arc<Shared> {
+    let top = if a.advisor.is_some() { Level::Advisor } else { Level::Solver };
+    let advisor = a.advisor.as_deref().map(Advisor::new);
     Arc::new(Shared {
         store: Mutex::new(Store::new(status)),
         recorder: Mutex::new(None),
         cmd: Mutex::new(None),
-        optimizer_on: AtomicBool::new(optimizer),
+        optimizer_on: AtomicBool::new(a.optimizer),
+        dry_run: AtomicBool::new(a.dry_run),
         stop: AtomicBool::new(false),
         child: Mutex::new(None),
+        ctl: Mutex::new(Controller { ladder: Ladder::new(top, a.retry_s), advisor, last_progress: Instant::now(), started: Instant::now(), last: json!({}) }),
+        faults: Faults::default(),
+        scenario_running: AtomicBool::new(false),
+        host: a.host.clone(),
+        args: a,
+        battery,
+        link_pid: AtomicI64::new(0),
+        link_seq: AtomicU64::new(0),
     })
+}
+
+/// Turns the advisor slot on (`Some("mock")` or a command) or back to what the command line asked
+/// for (`None`). With `reset` the ladder restarts at its top.
+pub fn set_advisor(shared: &Arc<Shared>, spec: Option<&str>, reset: bool) {
+    let mut c = shared.ctl.lock().unwrap();
+    match spec.or(shared.args.advisor.as_deref()) {
+        Some(s) if c.advisor.is_none() => c.advisor = Some(Advisor::new(s)),
+        Some(_) => {}
+        None => c.advisor = None,
+    }
+    let top = if c.advisor.is_some() { Level::Advisor } else { Level::Solver };
+    if reset || c.ladder.top != top {
+        c.ladder = Ladder::new(top, shared.args.retry_s);
+    }
+}
+
+pub fn reset_ladder(shared: &Arc<Shared>) {
+    let mut c = shared.ctl.lock().unwrap();
+    let top = c.ladder.top;
+    c.ladder = Ladder::new(top, shared.args.retry_s);
+}
+
+/// Fault injection: advisor-hang, solver-hang, solver-error, studio-hang [s], memgov-hang,
+/// memgov-kill, clear.
+pub fn apply_fault(shared: &Arc<Shared>, spec: &str) -> Result<String, String> {
+    let mut it = spec.split_whitespace();
+    let kind = it.next().unwrap_or("");
+    let r = match kind {
+        "advisor-hang" => {
+            let mut c = shared.ctl.lock().unwrap();
+            match c.advisor.as_mut() {
+                Some(a) => {
+                    a.set_hang(true);
+                    Ok("the advisor stops answering".to_string())
+                }
+                None => Err("no advisor configured (start with --advisor mock or turn it on)".to_string()),
+            }
+        }
+        "solver-hang" => {
+            shared.faults.solver_hang.store(true, Ordering::Relaxed);
+            Ok("the solver stops answering".into())
+        }
+        "solver-error" => {
+            shared.faults.solver_error.store(true, Ordering::Relaxed);
+            Ok("the solver returns an error".into())
+        }
+        "studio-hang" => {
+            let s: f64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(10.0f64).clamp(1.0, 120.0);
+            *shared.faults.studio_hang_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs_f64(s));
+            Ok(format!("controller and lease heartbeat stopped for {s} s (simulated studio hang)"))
+        }
+        "memgov-hang" => shared.send_command("fault hang-memgov").map(|_| "SIGSTOP to memgov; memgov-guard should recover".to_string()),
+        "memgov-kill" => shared.send_command("fault kill-memgov").map(|_| "SIGKILL to memgov; memgov-guard should recover".to_string()),
+        "clear" => {
+            shared.faults.solver_hang.store(false, Ordering::Relaxed);
+            shared.faults.solver_error.store(false, Ordering::Relaxed);
+            *shared.faults.studio_hang_until.lock().unwrap() = None;
+            if let Some(a) = shared.ctl.lock().unwrap().advisor.as_mut() {
+                a.set_hang(false);
+            }
+            Ok("faults cleared; levels come back at their next probe".into())
+        }
+        _ => Err(format!("unknown fault \"{spec}\"")),
+    };
+    shared.host_record(json!({"type": "fault", "t_ns": shared.t_ns(), "fault": spec, "ok": r.is_ok(), "result": r.as_ref().map(|s| s.clone()).unwrap_or_else(|e| e.clone())}));
+    r
 }
 
 fn start_ui(shared: &Arc<Shared>, addr: &str, open: bool) -> thread::JoinHandle<()> {
     let listener = match http::bind(addr) {
         Ok(l) => l,
         Err(e) => {
-            // Recording and the optimizer keep working without the UI.
+            // Recording and planning keep working without the UI.
             eprintln!("memgov-studio: cannot serve the UI on {addr} or the next 49 ports: {e}");
             return thread::spawn(|| loop {
                 thread::sleep(Duration::from_secs(3600));
@@ -316,17 +687,38 @@ fn start_ui(shared: &Arc<Shared>, addr: &str, open: bool) -> thread::JoinHandle<
     h
 }
 
-fn spawn_optimizer(shared: &Arc<Shared>, a: &Arc<Args>) {
+/// The planning loop and the lease heartbeat.
+fn spawn_controller(shared: &Arc<Shared>) {
     let s = shared.clone();
-    let a = a.clone();
     thread::spawn(move || {
-        let settings = Settings { horizon_s: 30, reserve_bytes: a.reserve_mib * optimizer::MIB };
         let mut guards = Guards::new();
-        let started = Instant::now();
+        let started = s.ctl.lock().unwrap().started;
         while !s.stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_secs_f64(a.interval_s.max(1.0)));
+            thread::sleep(Duration::from_secs_f64(s.args.interval_s.max(1.0)));
+            while s.studio_hung() {
+                thread::sleep(Duration::from_millis(100)); // simulated hang: no planning, no heartbeat
+            }
             if s.optimizer_on.load(Ordering::Relaxed) {
-                optimizer_cycle(&s, &settings, &mut guards, started, a.dry_run || a.cmd == "replay");
+                cycle(&s, &mut guards, started);
+            }
+        }
+    });
+    if shared.args.cmd == "replay" {
+        return;
+    }
+    let s = shared.clone();
+    thread::spawn(move || {
+        while !s.stop.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_secs(1));
+            if s.studio_hung() || s.dry_run.load(Ordering::Relaxed) || !s.optimizer_on.load(Ordering::Relaxed) {
+                continue;
+            }
+            let (holds, mode, fresh) = {
+                let c = s.ctl.lock().unwrap();
+                (c.ladder.holds_lease(), c.ladder.active.name(), c.last_progress.elapsed().as_secs_f64() < s.args.interval_s * 3.0 + 5.0)
+            };
+            if holds && fresh {
+                let _ = s.send_line(&format!("lease 3000 holder=studio mode={mode}"), true);
             }
         }
     });
@@ -345,19 +737,28 @@ fn finish(shared: &Arc<Shared>, extra: Value) {
     }
 }
 
-fn live(a: Arc<Args>) {
+fn load_battery(a: &Args) -> Value {
+    scenario::load(a.battery.as_deref()).unwrap_or_else(|e| {
+        eprintln!("memgov-studio: {e}");
+        std::process::exit(2)
+    })
+}
+
+fn start_live(a: Arc<Args>) -> (Arc<Shared>, String) {
     let host = a.host.clone().unwrap_or_else(|| {
         eprintln!("memgov-studio: --host is required (or set MEMGOV_HOST)");
         std::process::exit(2)
     });
     let target = format!("{}@{}:{}", a.user, host, a.port);
     let status = Status { mode: "live".into(), target: target.clone(), optimizer: a.optimizer, dry_run: a.dry_run, ..Default::default() };
-    let shared = new_shared(status, a.optimizer);
+    let battery = load_battery(&a);
+    let shared = new_shared(status, a.clone(), battery);
     if let Some(name) = &a.record {
         let meta = json!({
             "tool": "memgov-studio", "version": env!("CARGO_PKG_VERSION"), "mode": "live", "target": target, "memgovctl": a.ctl,
             "created_utc": session::utc_stamp(session::now_unix()), "args": a.raw, "git_commit": git_commit(),
-            "optimizer": {"enabled": a.optimizer, "interval_s": a.interval_s, "horizon_s": 30, "reserve_mib": a.reserve_mib, "dry_run": a.dry_run},
+            "planning": {"enabled": a.optimizer, "interval_s": a.interval_s, "horizon_s": 30, "reserve_mib": a.reserve_mib, "dry_run": a.dry_run,
+                         "advisor": a.advisor, "solver": solver::ENGINE},
         });
         match Recorder::create(&a.sessions, name, meta) {
             Ok(r) => {
@@ -373,10 +774,15 @@ fn live(a: Arc<Args>) {
     }
     {
         let s = shared.clone();
-        let a2 = a.clone();
-        thread::spawn(move || link_loop(s, a2, host));
+        let h = host.clone();
+        thread::spawn(move || link_loop(s, h));
     }
-    spawn_optimizer(&shared, &a);
+    spawn_controller(&shared);
+    (shared, host)
+}
+
+fn live(a: Arc<Args>) {
+    let (shared, _host) = start_live(a.clone());
     let ui = start_ui(&shared, &a.http, a.open);
     if let Some(d) = a.duration_s {
         thread::sleep(Duration::from_secs_f64(d));
@@ -387,6 +793,56 @@ fn live(a: Arc<Args>) {
     let _ = ui.join();
 }
 
+/// Runs the scenario battery on the VM with the live view open, then prints the results.
+fn battery(a: Arc<Args>) {
+    let (shared, host) = start_live(a.clone());
+    let _ui = start_ui(&shared, &a.http, a.open);
+    let list: Vec<Value> = shared.battery["scenarios"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| a.only.is_empty() || a.only.iter().any(|o| s["name"] == o.as_str())).collect();
+    if list.is_empty() {
+        eprintln!("memgov-studio: no scenario matches --only {}", a.only.join(","));
+        std::process::exit(2);
+    }
+    let mut results = Vec::new();
+    for sc in &list {
+        let modes: Vec<String> = match &a.modes {
+            Some(m) => m.clone(),
+            None if sc["ab"] == true => vec!["baseline".into(), "managed".into()],
+            None => vec!["managed".into()],
+        };
+        for mode in modes {
+            println!("memgov-studio: scenario {} ({mode}): {}", sc["name"].as_str().unwrap_or(""), sc["title"].as_str().unwrap_or(""));
+            let _ = std::io::stdout().flush();
+            match scenario::run(&shared, &a, &host, &shared.battery, sc, &mode) {
+                Ok(r) => {
+                    let verdict = if mode == "baseline" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
+                    println!("  -> {verdict} ({})", r["session"].as_str().unwrap_or(""));
+                    results.push(r);
+                }
+                Err(e) => {
+                    println!("  -> ERROR: {e}");
+                    results.push(json!({"name": sc["name"], "mode": mode, "error": e, "pass": false}));
+                }
+            }
+            let _ = std::io::stdout().flush();
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+    let md = scenario::markdown(&results);
+    println!("\n{md}");
+    let dir = a.sessions.join(format!("{}-battery", session::utc_stamp(session::now_unix())));
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(dir.join("battery.md"), &md);
+        let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "pass": r["pass"], "error": r.get("error"), "results": r["results"], "session": r["session"]})).collect();
+        let _ = std::fs::write(dir.join("battery.json"), serde_json::to_string_pretty(&slim).unwrap_or_default());
+        println!("memgov-studio: battery results in {}", dir.display());
+    }
+    let names = scenario::all_names(&shared.battery);
+    let _ = ssh_run(&a, "root", &host, &format!("for p in memgov-guard memgov {}; do slay -s TERM $p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state", names.join(" ")), Duration::from_secs(30));
+    finish(&shared, json!({"stopped": "battery"}));
+    let failed = results.iter().filter(|r| r["mode"] != "baseline" && r["pass"] != true).count();
+    std::process::exit(if failed > 0 { 1 } else { 0 });
+}
+
 fn replay(a: Arc<Args>) {
     let dir = PathBuf::from(a.pos.clone().unwrap_or_else(|| usage()));
     let lines = session::read_stream(&dir).unwrap_or_else(|e| {
@@ -394,7 +850,8 @@ fn replay(a: Arc<Args>) {
         std::process::exit(1)
     });
     let status = Status { mode: "replay".into(), target: dir.display().to_string(), optimizer: a.optimizer, ..Default::default() };
-    let shared = new_shared(status, a.optimizer);
+    let battery = load_battery(&a);
+    let shared = new_shared(status, a.clone(), battery);
     {
         let s = shared.clone();
         let speed = a.speed.max(0.01);
@@ -415,7 +872,7 @@ fn replay(a: Arc<Args>) {
         });
     }
     if a.optimizer {
-        spawn_optimizer(&shared, &a);
+        spawn_controller(&shared);
     }
     let ui = start_ui(&shared, &a.http, a.open);
     if let Some(d) = a.duration_s {
@@ -425,23 +882,22 @@ fn replay(a: Arc<Args>) {
     let _ = ui.join();
 }
 
-/// Runs the optimizer over a recording, as if live, and prints one line per cycle.
-fn optimize_offline(a: &Args) {
+/// Runs the planners over a recording, as if live, and prints one line per cycle.
+fn optimize_offline(a: Arc<Args>) {
     let dir = PathBuf::from(a.pos.clone().unwrap_or_else(|| usage()));
     let lines = session::read_stream(&dir).unwrap_or_else(|e| {
         eprintln!("memgov-studio: cannot read {}: {e}", dir.display());
         std::process::exit(1)
     });
-    let shared = new_shared(Status { mode: "offline".into(), ..Default::default() }, true);
-    let settings = Settings { horizon_s: 30, reserve_bytes: a.reserve_mib * optimizer::MIB };
+    let battery = load_battery(&a);
+    let shared = new_shared(Status { mode: "offline".into(), ..Default::default() }, a.clone(), battery);
     let mut guards = Guards::new();
-    let started = Instant::now();
     let mut next_t = 0u64;
     let mut first_t = 0u64;
     let mut cycles = 0;
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-        if v.get("type").and_then(Value::as_str) == Some("optimizer") || v.get("type").and_then(Value::as_str) == Some("command") {
+        if matches!(v.get("type").and_then(Value::as_str), Some("optimizer" | "command" | "control" | "fault")) {
             continue; // re-decide, do not reuse the recorded decisions
         }
         shared.store.lock().unwrap().push(&line, &v);
@@ -457,23 +913,25 @@ fn optimize_offline(a: &Args) {
             continue;
         }
         next_t = t + (a.every_s * 1e9) as u64;
-        let _ = started;
-        if let Some(rec) = optimizer_cycle(&shared, &settings, &mut guards, Instant::now() - Duration::from_secs_f64((t - first_t) as f64 / 1e9), true) {
+        let started = Instant::now() - Duration::from_secs_f64((t - first_t) as f64 / 1e9);
+        if let Some(rec) = cycle(&shared, &mut guards, started) {
             cycles += 1;
             let p = &rec["predicted"];
             let props: Vec<String> = rec["proposals"].as_array().into_iter().flatten().map(|x| format!("{} [{}]", x["command"].as_str().unwrap_or(""), x["verdict"].as_str().unwrap_or(""))).collect();
             println!(
-                "t={:7.1}s tiers n={} b={} -> best n={} b={} freeze={} | min_free {} -> {} MiB | cost {} -> {} | {} candidates in {} us{}",
+                "t={:7.1}s {} | tiers {}/{} -> {}/{} caps {} | min_free {} -> {} MiB | cost {} -> {} | {}{}",
                 (t - first_t) as f64 / 1e9,
+                rec["planner"].as_str().unwrap_or(""),
                 rec["current"]["tier_normal"], rec["current"]["tier_background"],
-                rec["best"]["tier_normal"], rec["best"]["tier_background"], rec["best"]["freeze"],
+                rec["best"]["tier_normal"], rec["best"]["tier_background"], rec["best"]["caps"],
                 p["current"]["min_free"].as_u64().unwrap_or(0) / (1 << 20), p["best"]["min_free"].as_u64().unwrap_or(0) / (1 << 20),
-                p["current"]["cost"], p["best"]["cost"], rec["candidates"], rec["elapsed_us"],
+                p["current"]["cost"], p["best"]["cost"],
+                rec["stats"]["solve_ms"].as_f64().map(|m| format!("MILP {m} ms")).unwrap_or_default(),
                 if props.is_empty() { String::new() } else { format!(" | {}", props.join("; ")) }
             );
         }
     }
-    println!("{cycles} optimizer cycles");
+    println!("{cycles} planning cycles");
 }
 
 /// Prints PLMS `rlimits` lines for every rule of a memgov config, with tiers from the config or
@@ -536,9 +994,19 @@ fn main() {
     let a = Arc::new(parse_args());
     match a.cmd.as_str() {
         "live" => live(a),
+        "battery" => battery(a),
         "replay" => replay(a),
-        "optimize" => optimize_offline(&a),
+        "optimize" => optimize_offline(a),
+        "bench" => {
+            let r = bench::run();
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            } else {
+                bench::print(&r);
+            }
+        }
         "plms" => plms(&a),
+        "advisor-mock" => advisor::run_mock(),
         "report" => {
             let dirs: Vec<String> = a.raw.iter().skip(2).filter(|x| !x.starts_with("--")).cloned().collect();
             if dirs.is_empty() {
@@ -548,5 +1016,4 @@ fn main() {
         }
         _ => usage(),
     }
-    let _ = Path::new(".");
 }

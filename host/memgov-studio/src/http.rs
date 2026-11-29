@@ -3,7 +3,13 @@
 //!   GET  /                       the UI (embedded web/index.html)
 //!   GET  /api/records?after=N    {"next":M,"status":{...},"records":[...raw NDJSON records...]}
 //!   POST /api/command            body: "set-tier ..." or "set-proc ..." (sent with source=manual)
-//!   POST /api/optimizer          body: "on" or "off"
+//!   POST /api/optimizer          body: "on" or "off" (planning on the host)
+//!   POST /api/fault              body: advisor-hang | solver-hang | solver-error | studio-hang <s> |
+//!                                      memgov-hang | memgov-kill | clear
+//!   POST /api/advisor            body: "mock" or "off" (the AI advisor slot)
+//!   GET  /api/scenarios          the preloaded scenario battery
+//!   POST /api/scenario           body: "<name> [managed|baseline]" runs it on the VM (live mode)
+//!   GET  /api/bench              the planners on the preloaded synthetic cases
 
 use crate::Shared;
 use std::io::{self, Read, Write};
@@ -29,6 +35,7 @@ pub fn bind(addr: &str) -> io::Result<TcpListener> {
 }
 
 pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> io::Result<()> {
+    // `handle` takes &Arc<Shared> so a request can start a scenario thread.
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let shared = shared.clone();
@@ -60,7 +67,7 @@ fn json_escape(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-fn handle(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
+fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -103,20 +110,22 @@ fn handle(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", INDEX.as_bytes()),
         ("GET", "/api/records") => {
             let after = query_param(query, "after").and_then(|v| v.parse().ok()).unwrap_or(0usize);
+            let control = shared.control_json();
             let store = shared.store.lock().unwrap();
             let (recs, next) = store.after(after, 4000);
             let st = &store.status;
             let mut out = String::with_capacity(recs.iter().map(|r| r.len() + 1).sum::<usize>() + 512);
             out.push_str(&format!(
-                "{{\"next\":{next},\"status\":{{\"mode\":{},\"connected\":{},\"target\":{},\"recording\":{},\"optimizer\":{},\"dry_run\":{},\"last_error\":{},\"replay_done\":{}}},\"records\":[",
+                "{{\"next\":{next},\"status\":{{\"mode\":{},\"connected\":{},\"target\":{},\"recording\":{},\"optimizer\":{},\"dry_run\":{},\"last_error\":{},\"replay_done\":{},\"control\":{}}},\"records\":[",
                 json_escape(&st.mode),
                 st.connected,
                 json_escape(&st.target),
                 st.recording.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
                 shared.optimizer_on.load(std::sync::atomic::Ordering::Relaxed),
-                st.dry_run,
+                shared.dry_run.load(std::sync::atomic::Ordering::Relaxed),
                 st.last_error.as_deref().map(json_escape).unwrap_or_else(|| "null".into()),
-                st.replay_done
+                st.replay_done,
+                control
             ));
             for (i, r) in recs.iter().enumerate() {
                 if i > 0 {
@@ -143,6 +152,41 @@ fn handle(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
             let on = body == "on";
             shared.optimizer_on.store(on, std::sync::atomic::Ordering::Relaxed);
             respond(&mut s, "200 OK", "application/json", format!("{{\"ok\":true,\"optimizer\":{on}}}").as_bytes())
+        }
+        ("POST", "/api/fault") => match crate::apply_fault(shared, &body) {
+            Ok(m) => respond(&mut s, "200 OK", "application/json", format!("{{\"ok\":true,\"message\":{}}}", json_escape(&m)).as_bytes()),
+            Err(e) => respond(&mut s, "409 Conflict", "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_escape(&e)).as_bytes()),
+        },
+        ("POST", "/api/advisor") => {
+            if body == "off" {
+                let mut c = shared.ctl.lock().unwrap();
+                c.advisor = None;
+                c.ladder = crate::control::Ladder::new(crate::control::Level::Solver, shared.args.retry_s);
+            } else {
+                crate::set_advisor(shared, Some("mock"), true);
+            }
+            respond(&mut s, "200 OK", "application/json", br#"{"ok":true}"#)
+        }
+        ("GET", "/api/scenarios") => respond(&mut s, "200 OK", "application/json", shared.battery.to_string().as_bytes()),
+        ("GET", "/api/bench") => respond(&mut s, "200 OK", "application/json", serde_json::to_string(&crate::bench::run()).unwrap_or_default().as_bytes()),
+        ("POST", "/api/scenario") => {
+            let mut it = body.split_whitespace();
+            let name = it.next().unwrap_or("").to_string();
+            let mode = it.next().unwrap_or("managed").to_string();
+            let Some(sc) = crate::scenario::find(&shared.battery, &name).cloned() else {
+                return respond(&mut s, "404 Not Found", "application/json", br#"{"ok":false,"error":"no such scenario"}"#);
+            };
+            let (Some(host), true) = (shared.host.clone(), shared.args.cmd == "live") else {
+                return respond(&mut s, "409 Conflict", "application/json", br#"{"ok":false,"error":"scenarios run in live mode only"}"#);
+            };
+            if shared.scenario_running.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                return respond(&mut s, "409 Conflict", "application/json", br#"{"ok":false,"error":"a scenario is already running"}"#);
+            }
+            let sh = shared.clone();
+            thread::spawn(move || {
+                let _ = crate::scenario::run(&sh, &sh.args.clone(), &host, &sh.battery.clone(), &sc, &mode);
+            });
+            respond(&mut s, "200 OK", "application/json", br#"{"ok":true}"#)
         }
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
     }
