@@ -75,6 +75,7 @@ typedef struct {
     uint64_t cap_ns;
     uint64_t remote_ns;             /* last accepted remote change */
     int leak, terminated;
+    int freezes;                    /* pressure freezes so far: each one doubles the unfreeze wait */
 } mg_proc;
 
 typedef struct {
@@ -438,12 +439,16 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
             if (a) {
                 snprintf(a->reason, MG_REASON, "pressure %s: %s processes frozen at current usage", mg_level_names[st->level], mg_class_names[p->cls]);
                 p->cap = v; p->cap_reason = MG_CAP_PRESSURE; p->cap_ns = now;
+                if (p->freezes < 30) p->freezes++;
             }
         }
-        if (!pressure && p->cap && p->cap_reason == MG_CAP_PRESSURE && st->level == MG_OK && now - p->cap_ns >= c->unfreeze_cooldown_ns) {
+        /* A process frozen again and again waits longer each time: 1x, 2x, 4x ... 16x the cooldown. */
+        uint64_t wait = c->unfreeze_cooldown_ns << (p->freezes > 1 ? (p->freezes - 1 < 4 ? p->freezes - 1 : 4) : 0);
+        if (!pressure && p->cap && p->cap_reason == MG_CAP_PRESSURE && st->level == MG_OK && now - p->cap_ns >= wait) {
             mg_action *a = mg_push(out, max, &n, MG_ACT_UNCAP, p->pid, p->cap, 0);
             if (a) {
-                snprintf(a->reason, MG_REASON, "pressure cleared for %llu ms", (unsigned long long)((now - st->level_ns) / MG_MS));
+                snprintf(a->reason, MG_REASON, "pressure cleared; released after %llu ms frozen (freeze #%d)",
+                         (unsigned long long)((now - p->cap_ns) / MG_MS), p->freezes);
                 p->cap = 0; p->cap_reason = MG_CAP_NONE; p->cap_ns = now;
             }
         }

@@ -439,6 +439,16 @@ static void on_tick_work(uint64_t now) {
 
 /* ---------- pulse handlers ---------- */
 
+/* Fresh private-memory values for the managed processes, so that a decision taken between two
+ * ticks (on a kernel trigger) freezes at what the process holds now, not 500 ms ago. */
+static void refresh_managed(uint64_t now) {
+    for (int i = 0; i < nprocs; ++i) {
+        if (procs[i].protected_ || procs[i].cls == MG_UNMANAGED) continue;
+        long long v = value_now(qs[i].read_id);
+        if (v >= 0) mg_hist_push(&procs[i], now, (uint64_t)v);
+    }
+}
+
 static int on_pulse(message_context_t *ctp, int code, unsigned flags, void *handle) {
     (void)flags; (void)handle;
     uint64_t now = now_ns();
@@ -450,6 +460,7 @@ static int on_pulse(message_context_t *ctp, int code, unsigned flags, void *hand
     case CODE_FREE: {
         long long f = value_now(free_id);
         if (f >= 0) st.free = (uint64_t)f;
+        refresh_managed(now);
         run_rules(now, "free_trigger", now);
         break;
     }
@@ -469,8 +480,9 @@ static int on_pulse(message_context_t *ctp, int code, unsigned flags, void *hand
     case CODE_GROW: {
         int i = find_proc(value);
         if (i < 0) break;
-        long long v = value_now(qs[i].read_id);
-        if (v >= 0) mg_hist_push(&procs[i], now, (uint64_t)v);
+        long long f = value_now(free_id);
+        if (f >= 0) st.free = (uint64_t)f;
+        refresh_managed(now);
         arm_grow(i);
         run_rules(now, "growth_trigger", now);
         break;
