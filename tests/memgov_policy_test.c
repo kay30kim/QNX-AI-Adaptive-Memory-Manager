@@ -208,6 +208,29 @@ static void test_pressure_freeze_and_release(void) {
     CHECK(procs[1].cap == 0 && procs[2].cap == 0);
 }
 
+static void test_unfreeze_backs_off(void) {
+    mg_config c = config_with_rules();
+    mg_proc p;
+    mg_proc_init(&c, &p, 4, "ota-update");
+    mg_hist_push(&p, 0, 300 * MG_MIB);
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_action a[16];
+    uint64_t t = 10 * S;
+    mg_decide(&c, &st, &p, 1, t, a, 16);                        /* tier */
+    for (int round = 1; round <= 3; ++round) {
+        st.free = TOTAL * 20 / 100;                              /* LOW: frozen */
+        int n = mg_decide(&c, &st, &p, 1, t, a, 16);
+        CHECK(find(a, n, MG_ACT_CAP, 4) && p.freezes == round);
+        st.free = TOTAL * 40 / 100;                              /* OK again */
+        uint64_t wait = c.unfreeze_cooldown_ns << (round - 1);   /* 5 s, 10 s, 20 s */
+        n = mg_decide(&c, &st, &p, 1, t + wait - 1 * MG_MS, a, 16);
+        CHECK(count_kind(a, n, MG_ACT_UNCAP, -1) == 0);
+        n = mg_decide(&c, &st, &p, 1, t + wait, a, 16);
+        CHECK(count_kind(a, n, MG_ACT_UNCAP, -1) == 1);
+        t += wait + 1 * S;
+    }
+}
+
 static void test_leak_cap_is_sticky(void) {
     mg_config c = config_with_rules();
     mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
@@ -296,6 +319,7 @@ int main(void) {
     test_leak_detection();
     test_pressure_freeze_and_release();
     test_leak_cap_is_sticky();
+    test_unfreeze_backs_off();
     test_terminate_last_resort();
     test_remote_guards();
     test_remote_tier();
