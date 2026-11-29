@@ -9,13 +9,102 @@
       "seconds": 10,
       "config": "memgov-battery.conf",
       "workloads": [
-        {"name": "ota-whole", "args": ["whole", "ota-fixture.bin"]},
-        {"name": "ota-stream", "args": ["stream", "ota-fixture.bin"], "start_s": 4}
+        {
+          "name": "ota-whole",
+          "args": [
+            "whole",
+            "ota-fixture.bin"
+          ]
+        },
+        {
+          "name": "ota-stream",
+          "args": [
+            "stream",
+            "ota-fixture.bin"
+          ],
+          "start_s": 4
+        }
       ],
       "expect": [
-        {"metric":"ota_ram.bytes","op":"==","value":8388645,"why":"both strategies consume the complete image including the last 37 bytes"},
-        {"metric":"ota_ram.crc32","op":"==","value":3953109707,"why":"both produce the fixture CRC independently verified with zlib"},
-        {"metric":"ota_ram.private_factor","op":">=","value":4,"why":"the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"}
+        {
+          "metric": "ota_ram.bytes",
+          "op": "==",
+          "value": 8388645,
+          "why": "both strategies consume the complete image including the last 37 bytes"
+        },
+        {
+          "metric": "ota_ram.crc32",
+          "op": "==",
+          "value": 3953109707,
+          "why": "both produce the fixture CRC independently verified with zlib"
+        },
+        {
+          "metric": "ota_ram.private_factor",
+          "op": ">=",
+          "value": 4,
+          "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+        }
+      ]
+    },
+    {
+      "name": "ota-budget",
+      "title": "The same OTA verification inside a 2 MiB budget",
+      "description": "A budget-aware OTA verifier asks memgov for its own policy (DCMD_MEMGOV_POLICY) and sizes its working buffer to fit its budget. Without enforcement (baseline) it gets no budget and buffers the whole 8 MiB image; with memgov the rule gives it 2 MiB. Both runs must verify every byte with the same CRC; the paired result is the private-RAM reduction factor, x -> x/y, caused by memgov's budget.",
+      "seconds": 10,
+      "config": "memgov-battery.conf",
+      "modes": [
+        "baseline",
+        "managed"
+      ],
+      "paired": {
+        "metric": "ota_adaptive.private_bytes",
+        "better": "lower",
+        "min_factor": 3,
+        "also": [
+          "ota_adaptive.service_ns",
+          "ota_adaptive.buffer_bytes"
+        ]
+      },
+      "workloads": [
+        {
+          "name": "ota-adaptive",
+          "args": [
+            "adaptive",
+            "ota-fixture.bin"
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "metric": "ota_adaptive.bytes",
+          "op": "==",
+          "value": 8388645,
+          "why": "the whole image is verified, including the last 37 bytes"
+        },
+        {
+          "metric": "ota_adaptive.crc32",
+          "op": "==",
+          "value": 3953109707,
+          "why": "the same CRC as the whole-buffer and streaming verifiers"
+        },
+        {
+          "metric": "ota_adaptive.limit_bytes",
+          "op": "==",
+          "value": 2097152,
+          "why": "memgov told the process its 2 MiB budget"
+        },
+        {
+          "metric": "ota_adaptive.private_bytes",
+          "op": "<=",
+          "value": 2097152,
+          "why": "QNX measures the process inside its budget while the buffer is resident"
+        },
+        {
+          "metric": "caps_by_source.rules",
+          "op": ">=",
+          "value": 1,
+          "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+        }
       ]
     },
     {
@@ -64,8 +153,18 @@
         }
       ],
       "expect": [
-        {"metric": "caps_by_process.media-indexer", "op": ">=", "value": 1, "why": "the leaking process actually gets capped"},
-        {"metric": "peak_reported_held.ota-update", "op": ">=", "value": 16777216, "why": "the competing OTA workload reached its allocation phase"},
+        {
+          "metric": "caps_by_process.media-indexer",
+          "op": ">=",
+          "value": 1,
+          "why": "the leaking process actually gets capped"
+        },
+        {
+          "metric": "peak_reported_held.ota-update",
+          "op": ">=",
+          "value": 16777216,
+          "why": "the competing OTA workload reached its allocation phase"
+        },
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -84,7 +183,16 @@
           "value": 67108864,
           "why": "at least half the 128 MiB reserve stays free"
         }
-      ]
+      ],
+      "paired": {
+        "metric": "cluster_on_time_percent",
+        "better": "higher",
+        "also": [
+          "peak_noncritical_private_bytes",
+          "peak_used_bytes",
+          "time_critical_ns"
+        ]
+      }
     },
     {
       "name": "slow-leak",
@@ -132,7 +240,12 @@
         }
       ],
       "expect": [
-        {"metric": "caps_by_process.hmi-app", "op": ">=", "value": 1, "why": "the growing HMI received a budget"},
+        {
+          "metric": "caps_by_process.hmi-app",
+          "op": ">=",
+          "value": 1,
+          "why": "the growing HMI received a budget"
+        },
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -157,7 +270,16 @@
           "value": 1,
           "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
         }
-      ]
+      ],
+      "paired": {
+        "metric": "time_critical_ns",
+        "better": "lower",
+        "also": [
+          "min_free_bytes",
+          "peak_noncritical_private_bytes",
+          "cluster_on_time_percent"
+        ]
+      }
     },
     {
       "name": "bursty-apps",
@@ -218,7 +340,12 @@
         }
       ],
       "expect": [
-        {"metric": "peak_reported_held.voice-assistant", "op": ">=", "value": 100663296, "why": "the voice burst actually occurred"},
+        {
+          "metric": "peak_reported_held.voice-assistant",
+          "op": ">=",
+          "value": 100663296,
+          "why": "the voice burst actually occurred"
+        },
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -313,8 +440,18 @@
         }
       ],
       "expect": [
-        {"metric": "peak_reported_held.map-updater", "op": ">=", "value": 268435456, "why": "the map update consumed at least 256 MiB"},
-        {"metric": "peak_reported_held.ota-update", "op": ">=", "value": 16777216, "why": "the OTA burst actually used memory"},
+        {
+          "metric": "peak_reported_held.map-updater",
+          "op": ">=",
+          "value": 268435456,
+          "why": "the map update consumed at least 256 MiB"
+        },
+        {
+          "metric": "peak_reported_held.ota-update",
+          "op": ">=",
+          "value": 16777216,
+          "why": "the OTA burst actually used memory"
+        },
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -377,7 +514,12 @@
         }
       ],
       "expect": [
-        {"metric": "peak_reported_held.telemetry-logger", "op": ">=", "value": 104857600, "why": "the uncapped logger actually grew past 100 MiB"},
+        {
+          "metric": "peak_reported_held.telemetry-logger",
+          "op": ">=",
+          "value": 104857600,
+          "why": "the uncapped logger actually grew past 100 MiB"
+        },
         {
           "metric": "caps_by_process.telemetry-logger",
           "op": "==",
@@ -427,8 +569,18 @@
         }
       ],
       "expect": [
-        {"metric": "peak_reported_held.ipc-broker", "op": ">=", "value": 268435456, "why": "the broker held at least 256 MiB in shared objects"},
-        {"metric": "failed_allocations.ipc-broker", "op": ">=", "value": 1, "why": "allocation pressure eventually stopped further growth"},
+        {
+          "metric": "peak_reported_held.ipc-broker",
+          "op": ">=",
+          "value": 268435456,
+          "why": "the broker held at least 256 MiB in shared objects"
+        },
+        {
+          "metric": "failed_allocations.ipc-broker",
+          "op": ">=",
+          "value": 1,
+          "why": "allocation pressure eventually stopped further growth"
+        },
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",

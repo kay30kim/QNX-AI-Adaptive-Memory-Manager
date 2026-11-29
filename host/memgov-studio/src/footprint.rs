@@ -11,8 +11,13 @@ fn arm(log: &Value, strategy: &str, samples: &[&Value]) -> io::Result<Value> {
     let end = number("resident_until_ns")?;
     let bytes = number("bytes")?;
     let capacity = number("buffer_bytes")?;
-    if log["strategy"] != strategy || bytes == 0 || pid == 0 || start >= end ||
-        capacity != if strategy == "whole" { bytes } else { bytes.min(256 * 1024) } {
+    let capacity_ok = match strategy {
+        "whole" => capacity == bytes,
+        "stream" => capacity == bytes.min(256 * 1024),
+        "adaptive" => capacity > 0 && capacity <= bytes,
+        _ => false,
+    };
+    if log["strategy"] != strategy || bytes == 0 || pid == 0 || start >= end || !capacity_ok {
         return Err(invalid("invalid OTA verifier result"));
     }
     let name = format!("ota-{strategy}");
@@ -34,7 +39,8 @@ fn arm(log: &Value, strategy: &str, samples: &[&Value]) -> io::Result<Value> {
     }
     Ok(json!({"bytes":bytes, "crc32":number("crc32")?, "buffer_bytes":capacity,
               "private_bytes":readings.values().map(|r| r.0).max(), "system_used_bytes":readings.values().map(|r| r.1).max(),
-              "samples":readings.len(), "service_ns":number("service_ns")?}))
+              "samples":readings.len(), "service_ns":number("service_ns")?,
+              "memgov":log["memgov"], "limit_bytes":log["limit_bytes"]}))
 }
 
 fn compare(whole: &Value, stream: &Value, samples: &[&Value]) -> io::Result<Value> {
@@ -48,6 +54,29 @@ fn compare(whole: &Value, stream: &Value, samples: &[&Value]) -> io::Result<Valu
     Ok(json!({"bytes":a["bytes"], "crc32":a["crc32"], "whole":a, "stream":b,
         "private_factor":before as f64 / after as f64, "saved_bytes":i128::from(before)-i128::from(after),
         "saved_percent":100.0*(1.0-after as f64/before as f64)}))
+}
+
+/// The workload log ends with its JSON result; anything before it (diagnostics) is ignored.
+fn last_json(path: &Path) -> io::Result<Value> {
+    let text = fs::read_to_string(path)?;
+    let line = text.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or_else(|| invalid("no JSON result in the workload log"))?;
+    Ok(serde_json::from_str(line)?)
+}
+
+/// The budget-aware verifier (ota-adaptive): what it was allowed, what it used, measured by QNX.
+pub fn read_adaptive(dir: &Path, samples: &[&Value]) -> io::Result<Value> {
+    let path = dir.join("ota-adaptive.log");
+    if !path.exists() {
+        return Ok(Value::Null);
+    }
+    let log = last_json(&path)?;
+    let mut arm = arm(&log, "adaptive", samples)?;
+    let limit = log["limit_bytes"].as_u64().unwrap_or(0);
+    if limit > 0 && arm["private_bytes"].as_u64().is_some_and(|p| p > limit) {
+        return Err(invalid("ota-adaptive exceeded the limit it reported"));
+    }
+    arm["within_limit"] = json!(limit == 0 || arm["private_bytes"].as_u64().is_some_and(|p| p <= limit));
+    Ok(arm)
 }
 
 pub fn read(dir: &Path, samples: &[&Value]) -> io::Result<Value> {
@@ -85,5 +114,19 @@ mod tests {
         }
         assert!(compare(&whole,&stream,&[&a,&a,&outside]).is_err());
         assert!(compare(&whole,&stream,&[&a,&s(19,0)]).is_err());
+    }
+
+    #[test]
+    fn adaptive_arm_reports_its_limit_and_rejects_impossible_buffers() {
+        let log = |capacity: u64| json!({"strategy":"adaptive","pid":3,"bytes":1048576,"crc32":7,"buffer_bytes":capacity,
+            "resident_from_ns":10,"resident_until_ns":20,"service_ns":5,"memgov":"enforcing","limit_bytes":2097152});
+        let s = |t, private| json!({"t_ns":t,"total":16777216,"free":4194304,"procs":[
+            {"name":"ota-adaptive","class":"background","pid":3,"private":private}]});
+        let (a, b) = (s(11, 1_300_000), s(18, 1_310_000));
+        let arm = arm(&log(655360), "adaptive", &[&a, &b]).unwrap();
+        assert_eq!(arm["private_bytes"], 1_310_000);
+        assert_eq!(arm["limit_bytes"], 2097152);
+        assert!(super::arm(&log(0), "adaptive", &[&a, &b]).is_err());
+        assert!(super::arm(&log(2_000_000), "adaptive", &[&a, &b]).is_err()); // larger than the image
     }
 }
