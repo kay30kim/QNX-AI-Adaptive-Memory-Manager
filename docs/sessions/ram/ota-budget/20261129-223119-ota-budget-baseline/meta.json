@@ -1,0 +1,72 @@
+{
+  "created_utc": "20261129-223119",
+  "git_commit": "1cdb8599737961a1696d398ae6e2dc42b75e21a7",
+  "mode": "scenario",
+  "planning": {
+    "engine": "HiGHS (MILP, branch and cut)",
+    "interval_s": 5.0,
+    "reserve_mib": 128.0
+  },
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "A budget-aware OTA verifier asks memgov for its own policy (DCMD_MEMGOV_POLICY) and sizes its working buffer to fit its budget. Without enforcement (baseline) it gets no budget and buffers the whole 8 MiB image; with memgov the rule gives it 2 MiB. Both runs must verify every byte with the same CRC; the paired result is the private-RAM reduction factor, x -> x/y, caused by memgov's budget.",
+    "expect": [
+      {
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "value": 8388645,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "value": 3953109707,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "value": 2097152,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "value": 2097152,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "value": 1,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "modes": [
+      "baseline",
+      "managed"
+    ],
+    "name": "ota-budget",
+    "paired": {
+      "better": "lower",
+      "metric": "ota_adaptive.private_bytes",
+      "min_factor": 3
+    },
+    "seconds": 10,
+    "title": "The same OTA verification inside a 2 MiB budget",
+    "workloads": [
+      {
+        "args": [
+          "adaptive",
+          "ota-fixture.bin"
+        ],
+        "name": "ota-adaptive"
+      }
+    ]
+  },
+  "scenario_mode": "baseline",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0",
+  "working_tree_dirty": true
+}

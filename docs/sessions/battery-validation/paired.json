@@ -1,0 +1,184 @@
+[
+  {
+    "also": [
+      {
+        "managed_median": 617369600.0,
+        "metric": "peak_noncritical_private_bytes",
+        "reference_median": 867442688.0
+      },
+      {
+        "managed_median": 820776960.0,
+        "metric": "peak_used_bytes",
+        "reference_median": 1072807936.0
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "time_critical_ns",
+        "reference_median": 30990754129.0
+      }
+    ],
+    "attempted": 1,
+    "better": "higher",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 48.48059598597607,
+    "max_factor": 2.006731633583494,
+    "median_delta": 48.48059598597607,
+    "median_factor": 2.006731633583494,
+    "metric": "cluster_on_time_percent",
+    "min_delta": 48.48059598597607,
+    "min_factor": 2.006731633583494,
+    "pass": null,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 617369600.0,
+            "metric": "peak_noncritical_private_bytes",
+            "reference_value": 867442688.0
+          },
+          {
+            "managed_value": 820776960.0,
+            "metric": "peak_used_bytes",
+            "reference_value": 1072807936.0
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "time_critical_ns",
+            "reference_value": 30990754129.0
+          }
+        ],
+        "delta": 48.48059598597607,
+        "factor": 2.006731633583494,
+        "managed_session": "sessions\\20261129-223700-cockpit-managed",
+        "managed_value": 96.63702056698166,
+        "reference_session": "sessions\\20261129-223550-cockpit-baseline",
+        "reference_value": 48.15642458100559,
+        "round": 1
+      }
+    ],
+    "scenario": "cockpit"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 18047283.0,
+        "metric": "ota_adaptive.service_ns",
+        "reference_median": 26079769.0
+      },
+      {
+        "managed_median": 720896.0,
+        "metric": "ota_adaptive.buffer_bytes",
+        "reference_median": 8388645.0
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": 3.0
+    },
+    "max_delta": -7667712.0,
+    "max_factor": 6.980830670926518,
+    "median_delta": -7667712.0,
+    "median_factor": 6.980830670926518,
+    "metric": "ota_adaptive.private_bytes",
+    "min_delta": -7667712.0,
+    "min_factor": 6.980830670926518,
+    "pass": true,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 18047283.0,
+            "metric": "ota_adaptive.service_ns",
+            "reference_value": 26079769.0
+          },
+          {
+            "managed_value": 720896.0,
+            "metric": "ota_adaptive.buffer_bytes",
+            "reference_value": 8388645.0
+          }
+        ],
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "sessions\\20261129-223530-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "sessions\\20261129-223510-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 1
+      }
+    ],
+    "scenario": "ota-budget"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 174514176.0,
+        "metric": "min_free_bytes",
+        "reference_median": 127815680.0
+      },
+      {
+        "managed_median": 641466368.0,
+        "metric": "peak_noncritical_private_bytes",
+        "reference_median": 687693824.0
+      },
+      {
+        "managed_median": 91.79889122538711,
+        "metric": "cluster_on_time_percent",
+        "reference_median": 96.21692135669028
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": -15500280111.0,
+    "max_factor": null,
+    "median_delta": -15500280111.0,
+    "median_factor": null,
+    "metric": "time_critical_ns",
+    "min_delta": -15500280111.0,
+    "min_factor": null,
+    "pass": null,
+    "reference": "rules",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 174514176.0,
+            "metric": "min_free_bytes",
+            "reference_value": 127815680.0
+          },
+          {
+            "managed_value": 641466368.0,
+            "metric": "peak_noncritical_private_bytes",
+            "reference_value": 687693824.0
+          },
+          {
+            "managed_value": 91.79889122538711,
+            "metric": "cluster_on_time_percent",
+            "reference_value": 96.21692135669028
+          }
+        ],
+        "delta": -15500280111.0,
+        "factor": null,
+        "managed_session": "sessions\\20261129-223949-slow-leak-managed",
+        "managed_value": 0.0,
+        "reference_session": "sessions\\20261129-223810-slow-leak-rules",
+        "reference_value": 15500280111.0,
+        "round": 1
+      }
+    ],
+    "scenario": "slow-leak"
+  }
+]

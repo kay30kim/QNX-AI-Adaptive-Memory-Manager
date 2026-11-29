@@ -1,0 +1,4 @@
+memgov: enforcing on /dev/memgov, 500 ms sampling, 1073278976 bytes RAM, 26 processes
+{"type":"guard","t_ns":57188142461856,"guard_pid":73314329,"memgov_pid":73330714,"state":"watching","restarts":0,"last_reason":"","last_cleared":0,"last_recovery_ms":0.0}
+memgov: stopped, limits restored
+{"type":"guard","t_ns":57202259515171,"guard_pid":73314329,"memgov_pid":-1,"state":"stopped","restarts":0,"last_reason":"","last_cleared":0,"last_recovery_ms":0.0}
