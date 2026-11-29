@@ -828,13 +828,14 @@ fn battery(a: Arc<Args>) {
             match scenario::run(&shared, &a, &host, &shared.battery, &sc, &mode) {
                 Ok(mut r) => {
                     r["round"] = json!(round);
+                    r["paired_spec"] = sc["paired"].clone();
                     let verdict = if mode != "managed" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
                     println!("  -> {verdict} ({})", r["session"].as_str().unwrap_or(""));
                     results.push(r);
                 }
                 Err(e) => {
                     println!("  -> ERROR: {e}");
-                    results.push(json!({"name": sc["name"], "mode": mode, "round":round, "error": e, "pass": false}));
+                    results.push(json!({"name": sc["name"], "mode": mode, "round":round, "error": e, "pass": false, "paired_spec": sc["paired"]}));
                 }
             }
             let _ = std::io::stdout().flush();
@@ -849,11 +850,7 @@ fn battery(a: Arc<Args>) {
             r["round"], ram["whole"]["private_bytes"], ram["stream"]["private_bytes"],
             ram["private_factor"].as_f64().unwrap(), ram["saved_percent"].as_f64().unwrap()));
     }
-    for group in &pairs {
-        let delta = group["median_delta_pp"].as_f64().map(|x| format!("{x:+.2} pp")).unwrap_or_else(|| "no data".into());
-        md.push_str(&format!("\n{}: on-time attempts, managed minus {}: {delta} (median, {}/{} complete pairs).\n",
-            group["scenario"].as_str().unwrap(), group["reference"].as_str().unwrap(), group["complete"], group["attempted"]));
-    }
+    md.push_str(&experiment::markdown(&pairs));
     println!("\n{md}");
     let dir = a.sessions.join(format!("{}-battery", session::utc_stamp(session::now_unix())));
     let saved = (|| -> std::io::Result<()> {
@@ -869,7 +866,7 @@ fn battery(a: Arc<Args>) {
     let names = scenario::all_names(&shared.battery);
     let _ = ssh_run(&a, "root", &host, &format!("for p in memgov-guard memgov {}; do slay -s TERM $p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state", names.join(" ")), Duration::from_secs(30));
     finish(&shared, json!({"stopped": "battery"}));
-    let failed = results.iter().any(|r| r["pass"] != true);
+    let failed = results.iter().any(|r| r["pass"] != true) || pairs.iter().any(|g| g["pass"] == false);
     std::process::exit(if failed || saved.is_err() { 1 } else { 0 });
 }
 

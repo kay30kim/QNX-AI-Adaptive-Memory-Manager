@@ -389,12 +389,19 @@ mod tests {
 
     #[test]
     fn rejudges_every_archived_scenario_from_raw_evidence() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sessions/battery");
-        for entry in std::fs::read_dir(root).unwrap() {
-            let dir = entry.unwrap().path();
-            if !dir.is_dir() { continue; }
-            let r = verify(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-            assert_eq!(r["pass"], true, "{r}");
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sessions");
+        let mut roots = vec![docs.join("battery")];
+        roots.extend(std::fs::read_dir(docs.join("ram")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()));
+        let mut judged = 0;
+        for root in roots {
+            for entry in std::fs::read_dir(root).unwrap() {
+                let dir = entry.unwrap().path();
+                if !dir.is_dir() { continue; }
+                let r = verify(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+                assert_eq!(r["pass"], true, "{r}");
+                judged += 1;
+            }
         }
+        assert!(judged >= 21, "only {judged} archived sessions found");
     }
 }

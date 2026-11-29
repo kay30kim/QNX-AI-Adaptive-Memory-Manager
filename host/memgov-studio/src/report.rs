@@ -136,12 +136,46 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
     lat.sort_unstable();
     let mut free_lat: Vec<u64> = decisions.iter().filter(|d| d["trigger"] == "free_trigger").map(|d| u(d, "latency_ns")).collect();
     free_lat.sort_unstable();
+    // Reaction latency: only decisions a kernel trigger started (free-memory level crossed, a
+    // process grew 16 MiB), measured from the trigger to the limit applied. Tick decisions, such as
+    // the tier assignments when workloads appear, wait for the 500 ms sampling tick and would hide
+    // how fast memgov reacts.
+    let mut react: Vec<u64> = decisions.iter().filter(|d| matches!(d["trigger"].as_str(), Some("free_trigger" | "growth_trigger")))
+        .filter_map(|d| d["latency_ns"].as_u64()).collect();
+    react.sort_unstable();
     let count = |pred: &dyn Fn(&Value) -> bool| decisions.iter().filter(|d| pred(d)).count();
 
-    // Each restart creates a fresh cumulative CPU counter. Subtract only within one lifetime.
-    let first = &samples[0]["memgov"];
-    let cpu_delta = first["pid"].as_u64().filter(|pid| samples.iter().all(|s| s["memgov"]["pid"].as_u64() == Some(*pid)))
-        .and_then(|_| samples.last()?["memgov"]["cpu_ns"].as_u64()?.checked_sub(first["cpu_ns"].as_u64()?));
+    // Each restart creates a fresh cumulative CPU counter: add up each memgov lifetime separately.
+    let mut cpu_total: Option<u64> = Some(0);
+    let mut lifetimes = 0u64;
+    let mut segment: Option<(u64, u64, u64)> = None; // (pid, first cpu, last cpu)
+    for s in &samples {
+        let (Some(pid), Some(cpu)) = (s["memgov"]["pid"].as_u64(), s["memgov"]["cpu_ns"].as_u64()) else { cpu_total = None; break };
+        match segment {
+            Some((p, first, _)) if p == pid => segment = Some((p, first, cpu)),
+            _ => {
+                if let Some((_, first, last)) = segment {
+                    cpu_total = cpu_total.and_then(|t| t.checked_add(last.checked_sub(first)?));
+                }
+                lifetimes += 1;
+                segment = Some((pid, cpu, cpu));
+            }
+        }
+    }
+    if let Some((_, first, last)) = segment {
+        cpu_total = cpu_total.and_then(|t| t.checked_add(last.checked_sub(first)?));
+    }
+    let cpu_delta = cpu_total;
+
+    // RAM economy: the most RAM in use at once, and the most held by non-critical managed processes
+    // together (what a policy can actually take back or deny).
+    let total_bytes = samples.iter().filter_map(|s| s["total"].as_u64()).max();
+    let peak_used = total_bytes.zip((min_free != u64::MAX).then_some(min_free)).map(|(t, f)| t.saturating_sub(f));
+    let peak_noncritical = samples.iter().map(|s| {
+        s["procs"].as_array().into_iter().flatten()
+            .filter(|p| p["protected"].as_i64().unwrap_or(0) == 0 && matches!(p["class"].as_str(), Some("normal" | "background")))
+            .filter_map(|p| p["private"].as_u64()).sum::<u64>()
+    }).max();
     let mg_private = samples.iter().map(|s| u(&s["memgov"], "private")).max().unwrap_or(0);
     let span = t_last.saturating_sub(t_first);
 
@@ -149,6 +183,31 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
     let mut opt_us: Vec<u64> = opt.iter().map(|o| u(o, "elapsed_us")).collect();
     opt_us.sort_unstable();
     let proposals: Vec<&Value> = opt.iter().flat_map(|o| o["proposals"].as_array().into_iter().flatten()).collect();
+
+    // Planner forecast check on real data: the lowest free RAM the planner predicted for the next
+    // horizon (for the plan that was in force: its best plan if a proposal was sent, else the
+    // current one) against the lowest free RAM actually sampled in that window. Positive error =
+    // the planner expected more free RAM than there was (optimistic). Windows that run past the end
+    // of the recording are skipped.
+    let mut forecast: Vec<i64> = Vec::new();
+    for o in &opt {
+        let t = u(o, "t_ns");
+        let horizon = o["horizon_s"].as_u64().unwrap_or(30).saturating_mul(1_000_000_000);
+        if t == 0 || t.saturating_add(horizon) > t_last {
+            continue;
+        }
+        let sent = o["proposals"].as_array().into_iter().flatten().any(|p| p["verdict"] == "sent");
+        let Some(predicted) = o["predicted"][if sent { "best" } else { "current" }]["min_free"].as_u64() else { continue };
+        let actual = samples.iter().map(|s| (u(s, "t_ns"), u(s, "free"))).filter(|(ts, _)| *ts > t && *ts <= t + horizon).map(|(_, f)| f).min();
+        if let Some(actual) = actual {
+            forecast.push(predicted as i64 - actual as i64);
+        }
+    }
+    let mut abs_err: Vec<u64> = forecast.iter().map(|e| e.unsigned_abs()).collect();
+    abs_err.sort_unstable();
+    let mut signed = forecast.clone();
+    signed.sort_unstable();
+    let bias = (!signed.is_empty()).then(|| signed[(signed.len() - 1) / 2]);
 
     // Per-process numbers for the scenario expectations (maps keyed by process name).
     let mut peak = serde_json::Map::new();
@@ -195,6 +254,13 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
         "session": dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         "observed_dry_run": observed_mode,
         "ota_ram": crate::footprint::read(dir, &samples)?,
+        "ota_adaptive": crate::footprint::read_adaptive(dir, &samples)?,
+        "peak_used_bytes": peak_used, "peak_noncritical_private_bytes": peak_noncritical,
+        "reaction_latency_p50_ns": pct(&react, 0.5), "reaction_latency_p99_ns": pct(&react, 0.99), "reaction_latency_max_ns": react.last(),
+        "reaction_decisions": react.len(),
+        "forecast_checks": forecast.len(), "forecast_abs_error_median_bytes": pct(&abs_err, 0.5),
+        "forecast_abs_error_p90_bytes": pct(&abs_err, 0.9), "forecast_bias_median_bytes": bias,
+        "memgov_lifetimes": lifetimes,
         "memgov_mode": if dry_run { "dry-run (observe only)" } else { "enforcing" },
         "duration_ns": span,
         "samples": samples.len(),
@@ -279,6 +345,8 @@ pub fn print_report(dirs: &[String], as_json: bool) -> bool {
         ("Cluster frames lost to memory", "cluster_frames_lost_to_memory", plain),
         ("Cluster frames late (timing)", "cluster_frames_late", plain),
         ("Minimum free RAM", "min_free_bytes", mib),
+        ("Peak RAM in use", "peak_used_bytes", mib),
+        ("Peak private RAM of normal + background processes", "peak_noncritical_private_bytes", mib),
         ("Time at LOW", "time_low_ns", ms),
         ("Time at CRITICAL", "time_critical_ns", ms),
         ("Leak (media-indexer) peak", "peak_private_media_indexer", mib),
@@ -296,9 +364,16 @@ pub fn print_report(dirs: &[String], as_json: bool) -> bool {
         ("Decision latency p50", "decision_latency_p50_ns", us),
         ("Decision latency p99", "decision_latency_p99_ns", us),
         ("Decision latency max", "decision_latency_max_ns", us),
+        ("Reaction latency (kernel trigger to limit) p50", "reaction_latency_p50_ns", us),
+        ("Reaction latency p99", "reaction_latency_p99_ns", us),
+        ("Planner forecast checks (30 s windows)", "forecast_checks", plain),
+        ("Forecast error of min free, median |err|", "forecast_abs_error_median_bytes", mib),
+        ("Forecast error of min free, p90 |err|", "forecast_abs_error_p90_bytes", mib),
+        ("Forecast bias, median (+ = optimistic)", "forecast_bias_median_bytes", |v| v.as_i64().map(|b| format!("{:+.1} MiB", b as f64 / 1048576.0)).unwrap_or("-".into())),
         ("memgov CPU time", "memgov_cpu_ns", |v| v.as_u64().map(|n| format!("{:.3} s", n as f64 / 1e9)).unwrap_or("-".into())),
         ("memgov CPU (% of one core)", "memgov_cpu_percent_x1000", |v| v.as_u64().map(|n| format!("{:.3}%", n as f64 / 1000.0)).unwrap_or("-".into())),
         ("memgov private memory (max)", "memgov_private_bytes_max", mib),
+        ("memgov lifetimes in the recording", "memgov_lifetimes", plain),
         ("Optimizer cycles", "optimizer_cycles", plain),
         ("Optimizer median run", "optimizer_median_us", |v| v.as_u64().map(|n| format!("{n} us")).unwrap_or("-".into())),
         ("Optimizer proposals (sent)", "optimizer_proposals", plain),
@@ -331,6 +406,11 @@ pub fn print_report(dirs: &[String], as_json: bool) -> bool {
         }
         println!();
     }
+    for s in sums.iter().filter(|s| s["ota_adaptive"].is_object()) {
+        let a = &s["ota_adaptive"];
+        println!("\n{} budget-aware OTA verifier: memgov {}, limit {}, buffer {}, private RAM {} ({} bytes verified, CRC {}).",
+            plain(&s["session"]), plain(&a["memgov"]), mib(&a["limit_bytes"]), mib(&a["buffer_bytes"]), mib(&a["private_bytes"]), a["bytes"], a["crc32"]);
+    }
     for s in sums.iter().filter(|s| s["ota_ram"].is_object()) {
         let ram = &s["ota_ram"];
         println!("\n{} OTA private RAM: whole {}, streamed {}, {:.2}x ({:.2}% saved).",
@@ -350,6 +430,59 @@ mod tests {
         assert_eq!(pct(&v, 0.5), Some(50));
         assert_eq!(pct(&v, 0.99), Some(100));
         assert_eq!(pct(&[], 0.5), None);
+    }
+
+    #[test]
+    fn reaction_latency_counts_only_kernel_triggers_and_cpu_adds_up_each_lifetime() {
+        let dir = std::env::temp_dir().join(format!("memgov-report-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sample = |t: u64, pid: u64, cpu: u64, free: u64| json!({"type":"sample","t_ns":t,"total":1000,"free":free,"level":"ok","dry_run":false,
+            "memgov":{"pid":pid,"cpu_ns":cpu,"private":1},"procs":[
+                {"pid":7,"name":"a","class":"background","private":300,"protected":0},
+                {"pid":8,"name":"b","class":"critical","private":100,"protected":0}]});
+        let lines = [
+            json!({"type":"hello","interval_ms":500}),
+            sample(1_000_000_000, 1, 100, 600), sample(1_500_000_000, 1, 300, 500),
+            sample(2_000_000_000, 2, 50, 450), sample(2_500_000_000, 2, 90, 550),   // memgov restarted
+            json!({"type":"decision","t_ns":1,"trigger":"tick","action":"tier","latency_ns":9_000_000}),
+            json!({"type":"decision","t_ns":2,"trigger":"free_trigger","action":"cap","latency_ns":40_000}),
+            json!({"type":"decision","t_ns":3,"trigger":"growth_trigger","action":"cap","latency_ns":60_000}),
+        ];
+        std::fs::write(dir.join("stream.ndjson"), lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+        let s = summarize(&dir).unwrap();
+        assert_eq!(s["reaction_decisions"], 2);
+        assert_eq!(s["reaction_latency_max_ns"], 60_000);
+        assert_eq!(s["decision_latency_max_ns"], 9_000_000);
+        assert_eq!(s["memgov_cpu_ns"], 200 + 40);
+        assert_eq!(s["memgov_lifetimes"], 2);
+        assert_eq!(s["peak_used_bytes"], 550);
+        assert_eq!(s["peak_noncritical_private_bytes"], 300);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn forecast_error_compares_the_prediction_with_the_window_that_followed() {
+        let dir = std::env::temp_dir().join(format!("memgov-forecast-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = 1_000_000_000u64;
+        let mut lines = vec![json!({"type":"hello","interval_ms":500})];
+        for i in 0..80u64 {
+            lines.push(json!({"type":"sample","t_ns":s * i,"total":1000,"free": if i == 20 { 300 } else { 500 },"level":"ok","dry_run":false,
+                "memgov":{"pid":1,"cpu_ns":i},"procs":[]}));
+        }
+        // at t=10 s it predicted 400 free at worst; the next 30 s went down to 300 -> +100 optimistic
+        lines.push(json!({"type":"optimizer","t_ns":10 * s,"horizon_s":30,"predicted":{"current":{"min_free":400},"best":{"min_free":450}},"proposals":[]}));
+        // at t=40 s a proposal was sent, so the best plan counts: 450 predicted vs 500 measured -> -50
+        lines.push(json!({"type":"optimizer","t_ns":40 * s,"horizon_s":30,"predicted":{"current":{"min_free":100},"best":{"min_free":450}},"proposals":[{"verdict":"sent"}]}));
+        // too close to the end: skipped
+        lines.push(json!({"type":"optimizer","t_ns":70 * s,"horizon_s":30,"predicted":{"current":{"min_free":1}},"proposals":[]}));
+        std::fs::write(dir.join("stream.ndjson"), lines.iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
+        let sum = summarize(&dir).unwrap();
+        assert_eq!(sum["forecast_checks"], 2);
+        assert_eq!(sum["forecast_abs_error_median_bytes"], 50);
+        assert_eq!(sum["forecast_abs_error_p90_bytes"], 100);
+        assert_eq!(sum["forecast_bias_median_bytes"], -50);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
