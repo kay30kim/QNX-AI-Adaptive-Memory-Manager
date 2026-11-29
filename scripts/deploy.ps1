@@ -1,0 +1,42 @@
+# Builds everything and installs it on the QNX VM.
+#   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild]
+# root:    /data/home/root/memgov   memgov, memgovctl, memgov-guard, memgov_policy_test, configs
+# qnxuser: ~/memgov-demo            the workloads, installed under their use-case names:
+#   cluster, nav-cache                          (their own programs)
+#   media-indexer, ota-update                   (copies of mem-hog)
+#   camera-pipeline, voice-assistant, telemetry-logger, browser, map-updater, plugin-host, ipc-broker
+#                                               (copies of memload; the pattern comes from the arguments)
+param([string]$HostAddress = '', [switch]$NoBuild)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'vm-common.ps1')
+$HostAddress = Resolve-VmAddress $Root $HostAddress
+
+if (-not $NoBuild) {
+    Write-Host '== Build (qcc for QNX 8.0, cargo for the studio)' -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { throw 'QNX build failed' }
+    # highs-sys generates its bindings with libclang the first time it builds
+    if (-not $env:LIBCLANG_PATH -and (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin' }
+    Push-Location (Join-Path $Root 'host\memgov-studio')
+    $ErrorActionPreference = 'Continue'
+    & cargo build --release 2>&1 | Where-Object { $_ -match '^(error|warning)|Finished' } | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Pop-Location
+    if ($code -ne 0) { throw 'studio build failed' }
+}
+
+Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
+$qnx = Join-Path $Root '.build\qnx'
+Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov' | Out-Null
+Copy-ToVm $HostAddress 'root' @((Join-Path $qnx 'memgov'), (Join-Path $qnx 'memgovctl'), (Join-Path $qnx 'memgov-guard'), (Join-Path $qnx 'memgov_policy_test'),
+    (Join-Path $Root 'config\memgov-cockpit.conf'), (Join-Path $Root 'config\memgov-battery.conf')) '/data/home/root/memgov/'
+Invoke-Vm $HostAddress 'root' 'cd /data/home/root/memgov; chmod 755 memgov memgovctl memgov-guard memgov_policy_test' | Out-Null
+Invoke-Vm $HostAddress 'qnxuser' 'mkdir -p memgov-demo' | Out-Null
+Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload')) 'memgov-demo/'
+$install = 'cd memgov-demo; for n in media-indexer ota-update; do cp mem-hog $n; done; ' +
+    'for n in camera-pipeline voice-assistant telemetry-logger browser map-updater plugin-host ipc-broker; do cp memload $n; done; chmod 755 *; ls'
+$listing = Invoke-Vm $HostAddress 'qnxuser' $install
+Write-Host ("installed workloads: " + (($listing -split "`n") -join ' '))
