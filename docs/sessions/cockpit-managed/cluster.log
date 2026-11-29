@@ -1,0 +1,65 @@
+cluster: 60 fps, 4 MiB frames, memgov connected
+@@C t_ns=6324999199413 frames=61 missed=0 alloc_fail=0 late=0 worst_us=6074 sec_frames=61 sec_missed=0
+@@C t_ns=6325999718333 frames=121 missed=0 alloc_fail=0 late=0 worst_us=8568 sec_frames=60 sec_missed=0
+@@C t_ns=6326998914542 frames=181 missed=2 alloc_fail=0 late=2 worst_us=10426 sec_frames=60 sec_missed=2
+@@C t_ns=6327999996771 frames=241 missed=3 alloc_fail=0 late=3 worst_us=11150 sec_frames=60 sec_missed=1
+@@C t_ns=6329005808963 frames=301 missed=4 alloc_fail=0 late=4 worst_us=13084 sec_frames=60 sec_missed=1
+@@C t_ns=6330006042287 frames=361 missed=7 alloc_fail=0 late=7 worst_us=13911 sec_frames=60 sec_missed=3
+@@C t_ns=6330999453002 frames=421 missed=7 alloc_fail=0 late=7 worst_us=6185 sec_frames=60 sec_missed=0
+@@C t_ns=6332012954634 frames=481 missed=7 alloc_fail=0 late=7 worst_us=7827 sec_frames=60 sec_missed=0
+@@C t_ns=6333008814239 frames=539 missed=7 alloc_fail=0 late=7 worst_us=10165 sec_frames=58 sec_missed=0
+@@C t_ns=6334003374919 frames=594 missed=7 alloc_fail=0 late=7 worst_us=9968 sec_frames=55 sec_missed=0
+@@C t_ns=6335003486968 frames=654 missed=10 alloc_fail=0 late=10 worst_us=9633 sec_frames=60 sec_missed=3
+@@C t_ns=6336001661027 frames=714 missed=13 alloc_fail=0 late=13 worst_us=11090 sec_frames=60 sec_missed=3
+@@C t_ns=6337004724847 frames=774 missed=14 alloc_fail=0 late=14 worst_us=10689 sec_frames=60 sec_missed=1
+@@C t_ns=6338001282131 frames=834 missed=14 alloc_fail=0 late=14 worst_us=13424 sec_frames=60 sec_missed=0
+@@C t_ns=6339000568484 frames=892 missed=16 alloc_fail=0 late=16 worst_us=13528 sec_frames=58 sec_missed=2
+@@C t_ns=6340001481602 frames=952 missed=17 alloc_fail=0 late=17 worst_us=16642 sec_frames=60 sec_missed=1
+@@C t_ns=6341005023289 frames=1012 missed=19 alloc_fail=0 late=19 worst_us=6751 sec_frames=60 sec_missed=2
+@@C t_ns=6342012666015 frames=1072 missed=19 alloc_fail=0 late=19 worst_us=8794 sec_frames=60 sec_missed=0
+@@C t_ns=6343005025249 frames=1129 missed=19 alloc_fail=0 late=19 worst_us=11006 sec_frames=57 sec_missed=0
+@@C t_ns=6344001819625 frames=1189 missed=19 alloc_fail=0 late=19 worst_us=9742 sec_frames=60 sec_missed=0
+@@C t_ns=6345000196493 frames=1249 missed=22 alloc_fail=0 late=22 worst_us=21648 sec_frames=60 sec_missed=3
+@@C t_ns=6345999676258 frames=1309 missed=23 alloc_fail=0 late=23 worst_us=10090 sec_frames=60 sec_missed=1
+@@C t_ns=6347000534449 frames=1369 missed=24 alloc_fail=0 late=24 worst_us=9314 sec_frames=60 sec_missed=1
+@@C t_ns=6348008573895 frames=1424 missed=24 alloc_fail=0 late=24 worst_us=9851 sec_frames=55 sec_missed=0
+@@C t_ns=6349016914727 frames=1482 missed=25 alloc_fail=0 late=25 worst_us=9120 sec_frames=58 sec_missed=1
+cluster: memgov level 1
+cluster: memgov level 0
+@@C t_ns=6349999890466 frames=1541 missed=26 alloc_fail=0 late=26 worst_us=10750 sec_frames=59 sec_missed=1
+@@C t_ns=6351012759354 frames=1602 missed=27 alloc_fail=0 late=27 worst_us=15851 sec_frames=61 sec_missed=1
+@@C t_ns=6352012159877 frames=1656 missed=27 alloc_fail=0 late=27 worst_us=7178 sec_frames=54 sec_missed=0
+@@C t_ns=6353003093391 frames=1714 missed=34 alloc_fail=0 late=34 worst_us=15364 sec_frames=58 sec_missed=7
+@@C t_ns=6354018341090 frames=1774 missed=36 alloc_fail=0 late=36 worst_us=25721 sec_frames=60 sec_missed=2
+cluster: memgov level 1
+@@C t_ns=6355004145477 frames=1834 missed=38 alloc_fail=0 late=38 worst_us=12129 sec_frames=60 sec_missed=2
+@@C t_ns=6356016750434 frames=1892 missed=39 alloc_fail=0 late=39 worst_us=11858 sec_frames=58 sec_missed=1
+@@C t_ns=6357014495052 frames=1952 missed=43 alloc_fail=0 late=43 worst_us=8642 sec_frames=60 sec_missed=4
+@@C t_ns=6358030030895 frames=2012 missed=46 alloc_fail=0 late=46 worst_us=25100 sec_frames=60 sec_missed=3
+@@C t_ns=6359007713905 frames=2072 missed=46 alloc_fail=0 late=46 worst_us=6991 sec_frames=60 sec_missed=0
+@@C t_ns=6360007780021 frames=2132 missed=48 alloc_fail=0 late=48 worst_us=7975 sec_frames=60 sec_missed=2
+@@C t_ns=6361031387839 frames=2192 missed=51 alloc_fail=0 late=51 worst_us=24561 sec_frames=60 sec_missed=3
+@@C t_ns=6362002072074 frames=2249 missed=52 alloc_fail=0 late=52 worst_us=8084 sec_frames=57 sec_missed=1
+@@C t_ns=6363001997203 frames=2309 missed=52 alloc_fail=0 late=52 worst_us=7879 sec_frames=60 sec_missed=0
+@@C t_ns=6364002664626 frames=2369 missed=54 alloc_fail=0 late=54 worst_us=15335 sec_frames=60 sec_missed=2
+@@C t_ns=6365001529714 frames=2429 missed=56 alloc_fail=0 late=56 worst_us=7457 sec_frames=60 sec_missed=2
+@@C t_ns=6366003506291 frames=2484 missed=57 alloc_fail=0 late=57 worst_us=7874 sec_frames=55 sec_missed=1
+@@C t_ns=6367004493190 frames=2544 missed=63 alloc_fail=0 late=63 worst_us=14779 sec_frames=60 sec_missed=6
+@@C t_ns=6367999002646 frames=2604 missed=64 alloc_fail=0 late=64 worst_us=20027 sec_frames=60 sec_missed=1
+@@C t_ns=6369008905736 frames=2664 missed=65 alloc_fail=0 late=65 worst_us=10111 sec_frames=60 sec_missed=1
+@@C t_ns=6370009530196 frames=2722 missed=66 alloc_fail=0 late=66 worst_us=8279 sec_frames=58 sec_missed=1
+@@C t_ns=6371007514792 frames=2782 missed=67 alloc_fail=0 late=67 worst_us=8955 sec_frames=60 sec_missed=1
+@@C t_ns=6372006439802 frames=2842 missed=68 alloc_fail=0 late=68 worst_us=6918 sec_frames=60 sec_missed=1
+@@C t_ns=6372999498499 frames=2899 missed=68 alloc_fail=0 late=68 worst_us=9113 sec_frames=57 sec_missed=0
+@@C t_ns=6374006943879 frames=2959 missed=70 alloc_fail=0 late=70 worst_us=10777 sec_frames=60 sec_missed=2
+@@C t_ns=6375009748634 frames=3020 missed=71 alloc_fail=0 late=71 worst_us=9712 sec_frames=61 sec_missed=1
+@@C t_ns=6376007062810 frames=3080 missed=71 alloc_fail=0 late=71 worst_us=10713 sec_frames=60 sec_missed=0
+@@C t_ns=6377006765723 frames=3140 missed=72 alloc_fail=0 late=72 worst_us=9626 sec_frames=60 sec_missed=1
+@@C t_ns=6378006864833 frames=3200 missed=75 alloc_fail=0 late=75 worst_us=15902 sec_frames=60 sec_missed=3
+@@C t_ns=6378997220574 frames=3259 missed=76 alloc_fail=0 late=76 worst_us=6631 sec_frames=59 sec_missed=1
+cluster: memgov level 0
+@@C t_ns=6380009224835 frames=3318 missed=78 alloc_fail=0 late=78 worst_us=17169 sec_frames=59 sec_missed=2
+@@C t_ns=6381011051236 frames=3378 missed=79 alloc_fail=0 late=79 worst_us=14382 sec_frames=60 sec_missed=1
+@@C t_ns=6381998522266 frames=3435 missed=80 alloc_fail=0 late=80 worst_us=9673 sec_frames=57 sec_missed=1
+@@C t_ns=6382999522155 frames=3495 missed=82 alloc_fail=0 late=82 worst_us=7535 sec_frames=60 sec_missed=2
+cluster: done frames=3554 missed=85 alloc_fail=0 late=85 checksum=460538880

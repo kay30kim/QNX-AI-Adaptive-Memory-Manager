@@ -107,7 +107,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
       <div class="chart" id="chart-sys"><canvas></canvas><div class="tip"></div></div>
     </div>
     <div class="card">
-      <div class="card-head"><h2>Managed processes</h2><span class="sub">private memory; dashed = RLIMIT_DATA cap</span></div>
+      <div class="card-head"><h2>Managed processes</h2><span class="sub" id="proc-sub">private memory; dashed = RLIMIT_DATA cap</span></div>
       <div class="legend" id="legend-proc"></div>
       <div class="chart" id="chart-proc"><canvas></canvas><div class="tip"></div></div>
     </div>
@@ -435,6 +435,7 @@ function tiles() {
   $("footer").textContent = st.last_error ? "last message from the link: " + st.last_error : "";
   if (!s) return;
   $("dry-pill").hidden = !s.dry_run;
+  $("proc-sub").textContent = s.dry_run ? "private memory; dashed = cap memgov would set (dry-run: not applied)" : "private memory; dashed = RLIMIT_DATA cap";
   const L = LEVEL[s.level] || LEVEL.ok;
   $("t-level").innerHTML = `<span class="status">${L.icon}${L.label}</span>`;
   const lv = state.start?.config?.levels_pct_free;
@@ -476,7 +477,7 @@ function procsTable() {
   const list = s.procs.slice().sort((a, b) => (managed(b) - managed(a)) || b.private - a.private);
   $("procs").innerHTML = list.map((p) => {
     const color = managed(p) ? colorOf(p.name) : null;
-    const flags = [p.leak ? "leak" : "", p.cap ? "capped" : "", p.protected ? "protected" : ""].filter(Boolean).map((f) => `<span class="tag">${f}</span>`).join(" ");
+    const flags = [p.leak ? "leak" : "", p.cap ? (s.dry_run ? "would cap (dry-run)" : "capped") : "", p.protected ? "protected" : ""].filter(Boolean).map((f) => `<span class="tag">${f}</span>`).join(" ");
     const action = state.status.mode === "live" && managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
     return `<tr><td>${color ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${color})"></i> ` : ""}${esc(p.name)}</td><td class="num">${p.pid}</td><td>${esc(p.protected ? "protected" : p.class)}</td>` +
       `<td class="num" title="${p.private.toLocaleString()} bytes">${fmtMiB(p.private)}</td><td class="num" title="${p.cap ? p.cap.toLocaleString() + " bytes" : ""}">${p.cap ? fmtMiB(p.cap) : "-"}</td>` +

@@ -1,0 +1,13 @@
+t=    5.0s tiers n=875 b=750 -> best n=850 b=850 freeze=[] | min_free 95 -> 121 MiB | cost 129890.03 -> 119214.31 | 30 candidates in 21 us | set-tier normal 850 [dry-run: not sent]; set-tier background 850 [dry-run: not sent]
+t=   10.5s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 641 -> 641 MiB | cost 8.75 -> 4.0 | 30 candidates in 13 us
+t=   15.5s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 390 -> 390 MiB | cost 8.75 -> 4.0 | 30 candidates in 17 us
+t=   21.0s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 636 -> 636 MiB | cost 8.75 -> 4.0 | 30 candidates in 15 us
+t=   26.5s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 641 -> 641 MiB | cost 8.75 -> 4.0 | 30 candidates in 15 us
+t=   31.5s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 259 -> 259 MiB | cost 8.75 -> 4.0 | 30 candidates in 15 us
+t=   37.0s tiers n=875 b=750 -> best n=875 b=850 freeze=[] | min_free 127 -> 127 MiB | cost 9409.9 -> 9406.9 | 30 candidates in 17 us
+t=   42.5s tiers n=875 b=750 -> best n=875 b=850 freeze=[] | min_free 127 -> 127 MiB | cost 9381.77 -> 9378.77 | 30 candidates in 17 us
+t=   48.0s tiers n=875 b=750 -> best n=875 b=850 freeze=[] | min_free 127 -> 127 MiB | cost 9348.26 -> 9345.26 | 30 candidates in 15 us
+t=   53.0s tiers n=875 b=750 -> best n=875 b=850 freeze=[] | min_free 127 -> 127 MiB | cost 10015.53 -> 10012.53 | 30 candidates in 16 us
+t=   58.0s tiers n=875 b=750 -> best n=950 b=850 freeze=[] | min_free 255 -> 152 MiB | cost 4663.08 -> 1587.66 | 30 candidates in 18 us | set-tier normal 950 [dry-run: not sent]; set-tier background 850 [dry-run: not sent]
+t=   63.5s tiers n=950 b=850 -> best n=950 b=850 freeze=[] | min_free 840 -> 840 MiB | cost 0.0 -> 0.0 | 30 candidates in 4 us
+12 optimizer cycles
