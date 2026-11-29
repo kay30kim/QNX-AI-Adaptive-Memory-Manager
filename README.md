@@ -37,7 +37,8 @@ sessions, reports and battery output are in [docs/sessions/](docs/sessions/).
 | Leaking process | grew to 583.7 MiB | frozen at 84.7 MiB by memgov's leak rule, 4.0 s after it started |
 | OTA download buffer | 327.2 MiB, then allocations failed | 481.5 MiB, then held at the LOW level |
 | memgov CPU / RAM | 0.091% of one core / 3.0 MiB | 0.114% of one core / 3.0 MiB |
-| Decision latency (trigger to limit applied), p50 / p99 | 39 / 4511 µs (would-be) | 202 / 4708 µs |
+| Reaction latency (kernel trigger to limit applied), p50 / p99 | 31 / 60 µs (would-be) | 44 / 267 µs |
+| All decisions incl. tier assignments that wait for the 500 ms tick, p50 / p99 | 39 / 4511 µs | 202 / 4708 µs |
 | Late frames (timing, see below) | 54 | 124 |
 
 Full report: [docs/sessions/report.md](docs/sessions/report.md).
@@ -66,6 +67,23 @@ recorded numbers.
 
 Each row links to a recorded session in [docs/sessions/battery/](docs/sessions/battery/) (`stream.ndjson`,
 exact CSVs, `scenario.json` with the checks, workload logs).
+
+### Less RAM for the same work: x → x/y
+
+Three different things can make a system use less RAM. The battery measures each one separately, with
+the work done checked (same bytes and CRC, same frames), so a saving is never reported without what it
+cost:
+
+| Benchmark | What causes the saving | Same work? | Result (QNX private RAM, exact bytes) |
+|---|---|---|---|
+| `ota-budget`, 4 paired rounds | **memgov.** The same budget-aware verifier asks memgov for its policy (`DCMD_MEMGOV_POLICY`); without enforcement it gets no budget and buffers the whole 8 MiB image, with memgov its rule gives it 2 MiB and it sizes its buffer to fit | yes: 8,388,645 bytes, CRC 3953109707, every round | 8,949,760 → 1,282,048 B, **6.98x less**, identical in 4/4 rounds; service time 20.3 → 16.0 ms (median, VM noise) |
+| `cockpit`, A/B | **memgov.** The leak is frozen and the OTA burst held at LOW | more: on-time frames 48.8% → 96.5% | peak RAM of normal + background processes 821 → 583 MiB (**1.41x**), peak RAM in use 1,023 → 787 MiB |
+| `ota-footprint`, 4 rounds | **the program's design** (whole buffer vs 256 KiB stream); memgov only measures it | yes: same bytes and CRC | 8,949,760 → 823,296 B (10.87x), identical in 4/4 rounds |
+
+`ota-footprint` is kept as an instrument check: two processes with known buffers are measured to the
+byte. The memgov results are `ota-budget` and the cockpit. To keep working on RAM reduction, add a
+scenario with a `paired` block (metric, `better: lower`, `min_factor`, companion metrics in `also`) and
+run it with `--repeat`; see [docs/test-audit.md](docs/test-audit.md).
 
 ### Planner bench
 
@@ -147,8 +165,8 @@ Every item below is in the code; the file and function are given so reviewers ca
 | Class | Example | Kernel tier (`RLIMIT_FREEMEM`) | Cap (`RLIMIT_DATA`) | Under pressure |
 |---|---|---|---|---|
 | critical | `cluster`, `camera-pipeline` | none | never | never touched |
-| normal | `nav-cache`, `voice-assistant`, `hmi-app` | 90% (planner: 85–95%) | budget from the planner; frozen if it leaks or at CRITICAL | warned; frozen at CRITICAL |
-| background | `media-indexer`, `ota-update`, `browser`, ... | 75% (planner: 60–85%) | budget from the planner; frozen when it leaks or at LOW | frozen; `SIGTERM` if `killable` and CRITICAL persists |
+| normal | `nav-cache`, `voice-assistant`, `hmi-app` | 90% (planner: 85–95%) | budget from its rule or the planner (a rule budget is a ceiling); frozen if it leaks or at CRITICAL | warned; frozen at CRITICAL |
+| background | `media-indexer`, `ota-update`, `browser`, ... | 75% (planner: 60–85%) | budget from its rule or the planner (a rule budget is a ceiling); frozen when it leaks or at LOW | frozen; `SIGTERM` if `killable` and CRITICAL persists |
 | unmanaged / protected | system daemons, `sshd` | untouched | never | observed only |
 
 Classes come from executable-name rules ([`config/memgov-battery.conf`](config/memgov-battery.conf)).
@@ -296,9 +314,12 @@ Live recordings without a terminal log can still be inspected with `report`.
 |---|---|---|
 | `gcc -std=c99 tests\memgov_policy_test.c -o t.exe; .\t.exe` | Policy engine on the host: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback | `MEMGOV_POLICY_TEST_PASS` |
 | `.build\qnx\memgov_policy_test` on the target | The same tests built with qcc | `MEMGOV_POLICY_TEST_PASS` |
-| `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder and deadlines, advisor validation, scenario expectations, paired scheduling and deltas, archived-session verification, bench, recorder exactness | 37 passed, 1 diagnostic ignored |
-| `scripts\test-memgov.ps1 -HostAddress <vm-ip>` | On the VM over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill | 27 passed, 0 failed |
-| `scripts\run-battery.ps1` | 7 scenarios end to end | table above |
+| `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder and deadlines, advisor validation, scenario expectations, paired scheduling, factors and companion metrics, footprint parsing, reaction latency, per-lifetime CPU, forecast error, archived-session verification, bench, recorder exactness | 42 passed, 1 diagnostic ignored |
+| `scripts\test-memgov.ps1 -HostAddress <vm-ip>` | On the VM over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY` | 30 passed, 0 failed |
+| `scripts\run-battery.ps1` | 9 scenarios end to end | table above |
+
+What each one measures, how it could pass wrongly, and the guard against it:
+[docs/test-audit.md](docs/test-audit.md).
 
 ## Limitations
 
@@ -320,7 +341,7 @@ Live recordings without a terminal log can still be inspected with `report`.
 ```
 src/memgov/        memgov (resource manager), memgov-guard, memgovctl, policy engine, /dev/memgov API
 src/libmemgov/     client library (header-only C)
-src/demo/          workloads: cluster, nav-cache, mem-hog, memload
+src/demo/          workloads: cluster, nav-cache, mem-hog, memload, ota-verify (whole / stream / budget-aware)
 src/probes/        qnx_primitives_probe.c: the research probe behind docs/research.md
 host/memgov-studio Rust host tool (web UI in web/index.html)
 config/            memgov policies (cockpit demo, scenario battery)
@@ -337,6 +358,7 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 - [docs/architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
 - [docs/demo-script.md](docs/demo-script.md): the video script (under 3 minutes).
 - [docs/submission.md](docs/submission.md): Devpost category, judging criteria, requirements checklist and self-assessment.
+- [docs/test-audit.md](docs/test-audit.md): every test and benchmark, what it measures, and the findings that changed a measurement.
 - [docs/sessions/](docs/sessions/): recorded sessions of the battery, reports, bench, PLMS export.
 
 ## License

@@ -131,6 +131,12 @@ same code is compiled for the target and for the host unit tests.
 - **Leak detector.** At least 32 MiB of growth over 5 s, no drop larger than 256 KiB, and every third of the window growing at least half as fast as the average. On detection the process is frozen (`RLIMIT_DATA` = current usage + 1 MiB); the leak freeze is sticky.
 - **Pressure.** At LOW background processes are frozen at their current usage; at CRITICAL normal processes too. Pressure freezes are lifted when the level is OK again, after a cooldown that doubles on each new freeze of the same process (5, 10, 20, 40, 80 s).
 - **Last resort.** CRITICAL for 3 s after freezing: `SIGTERM` to the largest `killable` background process.
+- **Budgets.** A rule can give a normal or background process a memory budget
+  (`rule=ota-adaptive:background:budget=2`, in MiB). memgov applies it as an `RLIMIT_DATA` cap when the
+  process appears (cap reason `budget`). It is a ceiling: a pressure freeze can tighten it and releases
+  back to it, a remote cap can only be lower, and a lease fallback restores it instead of removing it.
+  Planners leave it alone. A process learns its budget with `DCMD_MEMGOV_POLICY` and can size its
+  working set to fit (see the RAM-reduction benchmark in the README).
 
 `mg_remote_set_proc()` and `mg_remote_set_tier()` are the guarded entry points for every remote request
 (planner or operator): protected processes are never changed; the critical class is assigned by
@@ -163,6 +169,7 @@ Defined in [`src/memgov/memgov_api.h`](../src/memgov/memgov_api.h) (API version 
 | `devctl DCMD_MEMGOV_REPORT` | subscribers | Report released bytes and counters, which go into the telemetry |
 | `devctl DCMD_MEMGOV_SET_PROC` / `SET_TIER` | root (or `control_uid`) | Guarded policy changes |
 | `devctl DCMD_MEMGOV_LEASE` | root (or `control_uid`) | Hold, renew or release the control lease |
+| `devctl DCMD_MEMGOV_POLICY` | anyone | The caller's own policy: class, tier, budget, cap in force, level. memgov re-reads the caller's name and applies its rules first, so a process that asks right after `exec` gets its real class. In dry-run budget and cap read 0 |
 | `devctl DCMD_MEMGOV_STREAM`, then `read()` | anyone | NDJSON telemetry. Reads block until new records exist (the reply is deferred with `_RESMGR_NOREPLY` and sent with `MsgReplyv()`). |
 
 ### Telemetry
@@ -182,7 +189,7 @@ start event of a memgov that memgov-guard restarted is never missed.
 ## libmemgov, memgovctl and the workloads
 
 - [`libmemgov.h`](../src/libmemgov/libmemgov.h): header-only C client (`memgov_connect`, `memgov_wait`,
-  `memgov_report`); harmless no-ops when memgov is not running.
+  `memgov_report`, `memgov_my_policy`); harmless no-ops when memgov is not running.
 - [`memgovctl`](../src/memgov/memgovctl.c): `status`, `top`, `set-proc`, `set-tier`, `lease`,
   `fault hang-memgov|kill-memgov|resume-memgov` (demo fault injection), and `stream [backlog] [--commands]`,
   the host link.
@@ -300,6 +307,8 @@ battery is embedded in the executable and can be run from the UI or with `memgov
 | Level | File | Covers |
 |---|---|---|
 | Engine, host and target | [`tests/memgov_policy_test.c`](../tests/memgov_policy_test.c) | Config, glob rules, classification, hysteresis, tiers, leak vs spike vs jump vs slow growth, pressure freeze and release, backoff, sticky leak caps, termination, every remote guard, lease grant/renew/expiry/release and fallback |
-| Studio | `cargo test` (31 tests) | Simulation and grid search, MILP (quiet, leak, never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes within the time limit), ladder (fail, probe, backoff), deadlines (hang, panic, error), advisor validation, scenario file and expectations, bench, recorder exactness |
-| Integration on the VM | [`scripts/test-memgov.ps1`](../scripts/test-memgov.ps1) | 27 checks over SSH, including lease expiry and release, crash recovery and memgov-guard |
-| Scenarios on the VM | [`scripts/run-battery.ps1`](../scripts/run-battery.ps1) | 7 scenarios (8 runs with the cockpit baseline), recorded and checked |
+| Studio | `cargo test` (42 tests) | Simulation and grid search, MILP (quiet, leak, never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes within the time limit), ladder (fail, probe, backoff), deadlines (hang, panic, error), advisor validation, scenario file and expectations, bench, recorder exactness |
+| Integration on the VM | [`scripts/test-memgov.ps1`](../scripts/test-memgov.ps1) | 30 checks over SSH, including lease expiry and release, crash recovery, memgov-guard, budgets and `DCMD_MEMGOV_POLICY` |
+| Scenarios on the VM | [`scripts/run-battery.ps1`](../scripts/run-battery.ps1) | 9 scenarios, recorded, checked, re-judged offline with `verify`; `--repeat N` for paired rounds |
+
+What each test measures, how it could pass wrongly and what guards against it: [test-audit.md](test-audit.md).

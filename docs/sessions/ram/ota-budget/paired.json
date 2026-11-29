@@ -1,0 +1,59 @@
+[
+  {
+    "attempted": 4,
+    "better": "lower",
+    "complete": 4,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": 3.0
+    },
+    "max_delta": -7667712.0,
+    "max_factor": 6.980830670926518,
+    "median_delta": -7667712.0,
+    "median_factor": 6.980830670926518,
+    "metric": "ota_adaptive.private_bytes",
+    "min_delta": -7667712.0,
+    "min_factor": 6.980830670926518,
+    "pass": true,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "sessions\\20261129-223039-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "sessions\\20261129-223020-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 1
+      },
+      {
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "sessions\\20261129-223059-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "sessions\\20261129-223119-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 2
+      },
+      {
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "sessions\\20261129-223159-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "sessions\\20261129-223139-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 3
+      },
+      {
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "sessions\\20261129-223218-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "sessions\\20261129-223238-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 4
+      }
+    ],
+    "scenario": "ota-budget"
+  }
+]

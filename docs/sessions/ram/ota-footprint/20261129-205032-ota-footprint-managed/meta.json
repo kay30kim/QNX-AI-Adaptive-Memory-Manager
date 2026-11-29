@@ -1,0 +1,61 @@
+{
+  "created_utc": "20261129-205032",
+  "git_commit": "5a874cf7bdfad045af5b85aa080ee131724c89f6",
+  "mode": "scenario",
+  "planning": {
+    "engine": "HiGHS (MILP, branch and cut)",
+    "interval_s": 5.0,
+    "reserve_mib": 128.0
+  },
+  "scenario": {
+    "alternate_starts": true,
+    "config": "memgov-battery.conf",
+    "description": "Two fresh processes under the same memory class verify the same disk image. QNX samples each PID while its fully used buffer is resident. Both must finish the entire fixture with the reference CRC.",
+    "expect": [
+      {
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "value": 8388645,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "value": 3953109707,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "value": 4,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "name": "ota-footprint",
+    "seconds": 10,
+    "title": "OTA verification with a bounded working buffer",
+    "workloads": [
+      {
+        "args": [
+          "whole",
+          "ota-fixture.bin"
+        ],
+        "name": "ota-whole",
+        "start_s": 4
+      },
+      {
+        "args": [
+          "stream",
+          "ota-fixture.bin"
+        ],
+        "name": "ota-stream",
+        "start_s": 0
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0",
+  "working_tree_dirty": true
+}

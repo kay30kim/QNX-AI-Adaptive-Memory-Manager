@@ -21,9 +21,9 @@ one bonus.
 
 | Criterion | Evidence |
 |---|---|
-| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe state file, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); 27/27 integration checks on QNX; engine tests on host and target; 31 studio tests |
+| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe state file, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); per-process memory budgets with a policy API (`DCMD_MEMGOV_POLICY`); 30/30 integration checks on QNX; engine tests on host and target; 42 studio tests; every test audited in docs/test-audit.md |
 | Design | Fallback ladder with one-click fault injection, live UI with a who-was-in-control timeline, preloaded scenario battery that checks itself, record/replay/report, dry-run, documented API |
-| Potential Impact | Original cockpit A/B recorded 1,774 → 0 allocation failures, 33.0 s → 0 s at CRITICAL, and 0.114% of one core with enforcement. Two additional counterbalanced pairs improved the share of attempted frames delivered on time by 48.56 and 49.41 percentage points. |
+| Potential Impact | Original cockpit A/B recorded 1,774 → 0 allocation failures, 33.0 s → 0 s at CRITICAL, and 0.114% of one core with enforcement. Two additional counterbalanced pairs improved the share of attempted frames delivered on time by 48.56 and 49.41 percentage points. Less RAM for the same work: a budget-aware process verified the same 8 MiB image with 6.98x less private RAM under a memgov budget (4/4 paired rounds, same CRC); non-critical peak RAM in the cockpit fell 1.41x while on-time frames doubled. |
 | Innovation & AI Creativity | A planner ladder (AI slot → MILP → kernel-side rules → plain QNX) where no level can leave the system worse than the one below it; the solver budgets every process at once. **Weak spot:** the AI advisor slot exists (protocol, deadline, overruling, fallback) but the AI model is not built yet |
 
 ## Self-assessment (0–100, chance of placing)
