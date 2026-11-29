@@ -1,0 +1,139 @@
+{
+  "about": "Preloaded scenario battery for memgov on a 1 GiB QNX 8.0 VM. Each scenario restarts memgov (under memgov-guard) with its config, starts the workloads as qnxuser, injects the listed faults, records a session and checks the expectations. Sizes assume 1 GiB of RAM. Workload names are installed copies of memload, mem-hog, nav-cache and cluster (scripts/deploy.ps1).",
+  "scenarios": [
+    {
+      "name": "cockpit",
+      "title": "Digital cockpit: leak + OTA burst",
+      "description": "The cluster renders at 60 fps while nav-cache spikes, media-indexer leaks 20 MiB/s and at 25 s an OTA download asks for 600 MiB at once. Run as A/B: baseline (memgov observes only) vs managed.",
+      "seconds": 60,
+      "config": "memgov-battery.conf",
+      "ab": true,
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
+        { "name": "media-indexer", "args": ["--rate-mib", "20", "--seconds", "{seconds}"] },
+        { "name": "ota-update", "args": ["--start-s", "25", "--burst-mib", "600", "--hold-s", "20", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
+        { "metric": "time_critical_ns", "op": "==", "value": 0, "why": "free RAM never falls below the CRITICAL level" },
+        { "metric": "min_free_bytes", "op": ">=", "value": 67108864, "why": "at least half the 128 MiB reserve stays free" }
+      ]
+    },
+    {
+      "name": "slow-leak",
+      "title": "A slow leak the rules cannot see",
+      "description": "plugin-host leaks 5 MiB/s: below memgov's leak detector (32 MiB in 5 s), so only the planner's forecast catches it. media-indexer leaks fast at the same time; camera-pipeline (critical) recycles 48 MiB of frame buffers.",
+      "seconds": 60,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "48", "--churn-ms", "33", "--seconds", "{seconds}"] },
+        { "name": "media-indexer", "args": ["--rate-mib", "20", "--seconds", "{seconds}"] },
+        { "name": "plugin-host", "args": ["--pattern", "leak", "--base-mib", "8", "--rate-mib", "5", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
+        { "metric": "failed_allocations.camera-pipeline", "op": "==", "value": 0, "why": "the critical camera never fails an allocation" },
+        { "metric": "caps_by_process.plugin-host", "op": ">=", "value": 1, "why": "the slow leak gets a cap although the leak rule never fires" },
+        { "metric": "min_free_bytes", "op": ">=", "value": 67108864, "why": "at least half the reserve stays free" }
+      ]
+    },
+    {
+      "name": "bursty-apps",
+      "title": "Bursty normal apps, no leak",
+      "description": "nav-cache spikes 160 MiB, voice-assistant loads a 96 MiB inference buffer on every wake word, a browser wanders between 40 and 260 MiB. Nobody leaks: the normal apps must keep being served.",
+      "seconds": 60,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
+        { "name": "voice-assistant", "args": ["--pattern", "periodic", "--base-mib", "24", "--peak-mib", "120", "--period-s", "7", "--hold-s", "2", "--cooperative", "1", "--seconds", "{seconds}"] },
+        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "40", "--peak-mib", "260", "--step-mib", "40", "--seed", "7", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
+        { "metric": "caps_by_class.normal", "op": "==", "value": 0, "why": "normal apps are never capped when nothing leaks" },
+        { "metric": "failed_allocations.voice-assistant", "op": "==", "value": 0, "why": "the voice assistant always gets its inference buffer" }
+      ]
+    },
+    {
+      "name": "ota-under-load",
+      "title": "OTA download while the system is busy",
+      "description": "A map update (300 MiB at 10 s) and an OTA buffer (450 MiB at 15 s) arrive while the camera and a browser already hold memory. Background work must yield before the critical displays do.",
+      "seconds": 50,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "64", "--seconds", "{seconds}"] },
+        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "80", "--peak-mib", "200", "--step-mib", "30", "--seed", "3", "--seconds", "{seconds}"] },
+        { "name": "map-updater", "args": ["--pattern", "step", "--base-mib", "8", "--peak-mib", "300", "--start-s", "10", "--hold-s", "20", "--seconds", "{seconds}"] },
+        { "name": "ota-update", "args": ["--start-s", "15", "--burst-mib", "450", "--hold-s", "15", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
+        { "metric": "failed_allocations.camera-pipeline", "op": "==", "value": 0, "why": "the critical camera never fails an allocation" },
+        { "metric": "time_critical_ns", "op": "==", "value": 0, "why": "free RAM never falls below the CRITICAL level" }
+      ]
+    },
+    {
+      "name": "slow-growth",
+      "title": "Legitimate slow growth (no false positives)",
+      "description": "telemetry-logger buffers records at 3 MiB/s and flushes at 120 MiB, with plenty of RAM free. Neither the leak rule nor the planner should cap it.",
+      "seconds": 60,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "48", "--seconds", "{seconds}"] },
+        { "name": "telemetry-logger", "args": ["--pattern", "sawtooth", "--base-mib", "8", "--peak-mib", "120", "--rate-mib", "3", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "caps_by_process.telemetry-logger", "op": "==", "value": 0, "why": "slow legitimate growth is never capped" },
+        { "metric": "failed_allocations.telemetry-logger", "op": "==", "value": 0, "why": "the logger never fails an allocation" },
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" }
+      ]
+    },
+    {
+      "name": "shm-gap",
+      "title": "Known gap: a leak through shared memory",
+      "description": "ipc-broker leaks 10 MiB/s of shared-memory objects. RLIMIT_DATA does not cover shared mappings, so a cap cannot stop it; this run records what still protects the critical process (tiers, pressure levels, the last-resort kill).",
+      "seconds": 45,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "ipc-broker", "args": ["--pattern", "shm-leak", "--base-mib", "4", "--rate-mib", "10", "--seconds", "{seconds}"] }
+      ],
+      "expect": [
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
+        { "metric": "min_free_bytes", "op": ">=", "value": 33554432, "why": "the shared-memory leak is stopped before RAM runs out" }
+      ]
+    },
+    {
+      "name": "fallback-drill",
+      "title": "Fallback ladder drill",
+      "description": "The cockpit workload while each controller in turn fails: the AI advisor hangs (10 s), then the solver hangs (22 s), faults clear (34 s), the whole studio hangs for 8 s (44 s), and finally memgov itself hangs (60 s). Control must step down one level each time and the cluster must keep every frame.",
+      "seconds": 80,
+      "config": "memgov-battery.conf",
+      "advisor": true,
+      "workloads": [
+        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
+        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
+        { "name": "plugin-host", "args": ["--pattern", "leak", "--base-mib", "8", "--rate-mib", "4", "--seconds", "{seconds}"] },
+        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "40", "--peak-mib", "200", "--step-mib", "30", "--seed", "5", "--seconds", "{seconds}"] }
+      ],
+      "faults": [
+        { "at_s": 10, "fault": "advisor-hang" },
+        { "at_s": 22, "fault": "solver-hang" },
+        { "at_s": 34, "fault": "clear" },
+        { "at_s": 44, "fault": "studio-hang 8" },
+        { "at_s": 60, "fault": "memgov-hang" }
+      ],
+      "expect": [
+        { "metric": "control_fallbacks", "op": ">=", "value": 2, "why": "advisor -> solver and solver -> rules both happen" },
+        { "metric": "lease_fallbacks", "op": ">=", "value": 2, "why": "memgov falls back when the lease is released and when it expires" },
+        { "metric": "memgov_restarts", "op": ">=", "value": 1, "why": "memgov-guard restarts the hung memgov" },
+        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" }
+      ]
+    }
+  ]
+}
