@@ -208,7 +208,7 @@ fn parse_args() -> Args {
         advisor: None,
         advisor_deadline_ms: 2000,
         solver_deadline_ms: 1500,
-        retry_s: 20.0,
+        retry_s: 10.0,
         battery: None,
         only: vec![],
         modes: None,
@@ -806,6 +806,7 @@ fn battery(a: Arc<Args>) {
     for sc in &list {
         let modes: Vec<String> = match &a.modes {
             Some(m) => m.clone(),
+            None if sc["modes"].is_array() => sc["modes"].as_array().unwrap().iter().filter_map(|m| m.as_str().map(str::to_string)).collect(),
             None if sc["ab"] == true => vec!["baseline".into(), "managed".into()],
             None => vec!["managed".into()],
         };
@@ -814,7 +815,7 @@ fn battery(a: Arc<Args>) {
             let _ = std::io::stdout().flush();
             match scenario::run(&shared, &a, &host, &shared.battery, sc, &mode) {
                 Ok(r) => {
-                    let verdict = if mode == "baseline" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
+                    let verdict = if mode != "managed" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
                     println!("  -> {verdict} ({})", r["session"].as_str().unwrap_or(""));
                     results.push(r);
                 }
@@ -839,7 +840,7 @@ fn battery(a: Arc<Args>) {
     let names = scenario::all_names(&shared.battery);
     let _ = ssh_run(&a, "root", &host, &format!("for p in memgov-guard memgov {}; do slay -s TERM $p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state", names.join(" ")), Duration::from_secs(30));
     finish(&shared, json!({"stopped": "battery"}));
-    let failed = results.iter().filter(|r| r["mode"] != "baseline" && r["pass"] != true).count();
+    let failed = results.iter().filter(|r| r["mode"] == "managed" && r["pass"] != true).count();
     std::process::exit(if failed > 0 { 1 } else { 0 });
 }
 

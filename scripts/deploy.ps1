@@ -4,7 +4,7 @@
 # qnxuser: ~/memgov-demo            the workloads, installed under their use-case names:
 #   cluster, nav-cache                          (their own programs)
 #   media-indexer, ota-update                   (copies of mem-hog)
-#   camera-pipeline, voice-assistant, telemetry-logger, browser, map-updater, plugin-host, ipc-broker
+#   camera-pipeline, voice-assistant, hmi-app, telemetry-logger, browser, map-updater, plugin-host, ipc-broker
 #                                               (copies of memload; the pattern comes from the arguments)
 param([string]$HostAddress = '', [switch]$NoBuild)
 
@@ -37,6 +37,6 @@ Invoke-Vm $HostAddress 'root' 'cd /data/home/root/memgov; chmod 755 memgov memgo
 Invoke-Vm $HostAddress 'qnxuser' 'mkdir -p memgov-demo' | Out-Null
 Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload')) 'memgov-demo/'
 $install = 'cd memgov-demo; for n in media-indexer ota-update; do cp mem-hog $n; done; ' +
-    'for n in camera-pipeline voice-assistant telemetry-logger browser map-updater plugin-host ipc-broker; do cp memload $n; done; chmod 755 *; ls'
+    'for n in camera-pipeline voice-assistant hmi-app telemetry-logger browser map-updater plugin-host ipc-broker; do cp memload $n; done; chmod 755 *; ls'
 $listing = Invoke-Vm $HostAddress 'qnxuser' $install
 Write-Host ("installed workloads: " + (($listing -split "`n") -join ' '))
