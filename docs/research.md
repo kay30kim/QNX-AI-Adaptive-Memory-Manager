@@ -1,6 +1,6 @@
 # Research: RAM management in QNX 8.0 and what a policy service can add
 
-Status: Phase 1 research, 2026-11-29. Input for [architecture.md](architecture.md). Implemented since; findings unchanged.
+Status: Phase 1 research, 2026-11-29. Input for [architecture.md](architecture.md). Implemented since; findings 1–8 unchanged. Sections (e) and (f) were added with the solver and the fallback chain.
 
 ## Method
 
@@ -152,9 +152,62 @@ Layers by latency:
 
 If memgov or the host disappears, the kernel tiers stay in force.
 
-## Still to verify (needs root on the VM)
+## (e) Planner: which solver, and why
 
-- `prlimit()` on another process as root: setting `RLIMIT_DATA` and `RLIMIT_FREEMEM` on a running process of another user.
+Added after the first implementation, when the team asked for a solver and a fallback chain.
+
+The planning decision is: one RAM budget (`RLIMIT_DATA` cap, or none) per normal/background process
+and one tier per class, judged over the next 30 s. That is a **time-indexed multiple-choice knapsack**:
+discrete choices, effects that add up linearly (memory held per class, memory refused at a tier,
+reserve shortfall), and (options per process)^(processes) combinations.
+
+| Option | Fit | Verdict |
+|---|---|---|
+| Exhaustive search over a small grid (what we had) | Exact over its grid, ~20 µs; but only 2^k freezes with k ≤ 3, no budgets | Kept as the fast heuristic, the warm start and the mock advisor |
+| **MILP with HiGHS** | Natural formulation; HiGHS is the strongest open-source MILP solver (MIT license; used by SciPy and JuMP); C++ library with a Rust binding (`good_lp`) | **Chosen** |
+| MILP with CBC, GLPK, lp_solve | Older, slower; GLPK is GPL (the repository is MIT) | No |
+| CP-SAT (OR-Tools) | Excellent for scheduling, but a very large C++ dependency, weak Rust bindings, and no gain for a linear model | No |
+| Pure-Rust MILP (`microlp`) | No native build; slower branch and bound | Kept as a build option (`--features microlp`) for machines without CMake |
+| Heuristics (simulated annealing, genetic) | No optimality bound, harder to explain to a safety reviewer | No |
+
+What we measured with `memgov-studio bench` (8 preloaded cases, this host): on quiet cases the MILP
+solves in about 2 ms; with growing processes in 28–370 ms to optimality; with 12 and 41 processes it
+stops at the 0.5% gap or the 0.8 s limit. Because it is warm-started with the grid's plan it is never
+worse than the grid. It is clearly better when several processes grow at once (12 processes: cost
+8,340 vs 30,642) or when a budget beats a freeze (a 20 MiB/s leak: 789 vs 2,324), because the grid can
+only freeze.
+
+Two modelling details came from comparing the MILP with the simulation:
+
+- `RLIMIT_FREEMEM` checks **system-wide** use, so the normal tier must see background memory too. A
+  first version that only counted higher classes chose plans the simulation scored worse than the grid.
+- A cap's own cost must be counted (we charge a quarter of the class weight for memory a planned
+  budget holds back). Otherwise a freeze costs nothing and a solver would freeze normal applications to
+  protect the reserve.
+
+Three more came from the scenario battery on the target:
+
+- **Steps are not trends.** A 160 MiB cache filled in one second fitted as 65 MiB/s over 10 s, and the
+  solver budgeted the cache and froze a browser with 400 MiB free. The slope now counts only sustained
+  growth (every third of the window grows), the same test as memgov's leak rule.
+- **Demand is censored at a cap.** A leak held at its budget looks flat, so the solver removed the
+  "unneeded" cap and the leak ran into CRITICAL. A process pinned at its cap keeps its earlier trend,
+  and removal is only considered once usage drops below the cap.
+- **The reserve must sit above CRITICAL.** 128 MiB is 12.5% of 1 GiB, on the CRITICAL boundary (12%); a
+  10 MiB forecast error crossed it. The reserve is now at least CRITICAL exit (15%) + 16 MiB.
+
+## (f) Found while building the fallback chain
+
+| # | Finding | Basis |
+|---|---|---|
+| 9 | `rename()` does not work inside `/dev/shmem` on our image (`mv` succeeds because it copies). State files there must be written in place, in one `write()`. | Verified |
+| 10 | `/tmp` on our image is a symlink to `/data/var/tmp`, on disk (63 MB), not RAM. | Verified |
+| 11 | `TimerTimeout(_NTO_TIMEOUT_SEND \| _NTO_TIMEOUT_REPLY)` before a `devctl()` detects a stopped resource manager in exactly the timeout: a `SIGSTOP`ped memgov was reported "status request not received within 1500 ms". A server stuck *inside* a handler stays reply-blocked (it never handles the unblock pulse), so memgov-guard also watches the probe thread. | Doc + Verified |
+| 12 | `prlimit()` from root on another user's running process works for both `RLIMIT_DATA` and `RLIMIT_FREEMEM` (every enforcing run). | Verified |
+| 13 | Shared memory (`shm_open` + `ftruncate` + `mmap(MAP_SHARED)`) is **not** in a process's `PRIVATE_MEM` (0.56 MiB reported while holding 564 MiB) and is **not** capped by `RLIMIT_DATA` (an 8 MiB cap: the process kept growing from 40 to 130 MiB with no failure). It **is** stopped by `RLIMIT_FREEMEM`: the background tier (75%) made its allocations fail at 75% system use (318 failures). Tiers are therefore the defense against shared-memory leaks. | Verified (scenario `shm-gap` and a direct test) |
+
+## Still to verify
+
 - Reading `/proc/<pid>/exefile` and `cmdline` with the abilities we keep after dropping root.
 - Whether `procmgr_ability()` can keep `RLIMIT_PEER` + `SIGNAL` + `PATHSPACE` + `XPROCESS_QUERY` after `setuid()` to a non-root user.
 - `PROCMGR_EVENT_CONTIG_ALLOC_FAIL` delivery (low priority).

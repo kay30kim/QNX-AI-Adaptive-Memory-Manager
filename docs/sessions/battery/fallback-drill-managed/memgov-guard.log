@@ -1,0 +1,7 @@
+memgov: enforcing on /dev/memgov, 500 ms sampling, 1073278976 bytes RAM, 32 processes
+{"type":"guard","t_ns":30011107609028,"guard_pid":51109919,"memgov_pid":51126304,"state":"watching","restarts":0,"last_reason":"","last_cleared":0,"last_recovery_ms":0.0}
+{"type":"guard","t_ns":30087187505012,"guard_pid":51109919,"memgov_pid":-1,"state":"plain","restarts":0,"last_reason":"memgov hung: no reply for 1658 ms","last_cleared":5,"last_recovery_ms":5.3}
+memgov: enforcing on /dev/memgov, 500 ms sampling, 1073278976 bytes RAM, 37 processes
+{"type":"guard","t_ns":30087440456662,"guard_pid":51109919,"memgov_pid":51322913,"state":"watching","restarts":1,"last_reason":"memgov hung: no reply for 1658 ms","last_cleared":5,"last_recovery_ms":5.3}
+memgov: stopped, limits restored
+{"type":"guard","t_ns":30105694374499,"guard_pid":51109919,"memgov_pid":-1,"state":"stopped","restarts":1,"last_reason":"memgov hung: no reply for 1658 ms","last_cleared":5,"last_recovery_ms":5.3}

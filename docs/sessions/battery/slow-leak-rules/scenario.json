@@ -1,0 +1,74 @@
+{
+  "mode": "rules",
+  "name": "slow-leak",
+  "pass": true,
+  "results": [],
+  "session": "sessions\\20261129-131047-slow-leak-rules",
+  "summary": {
+    "caps": 1,
+    "caps_by_class": {
+      "normal": 1
+    },
+    "caps_by_process": {
+      "hmi-app": 1
+    },
+    "caps_by_source": {
+      "rules": 1
+    },
+    "cluster_frames": 5306,
+    "cluster_frames_late": 215,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 4813850,
+    "decision_latency_p50_ns": 155950,
+    "decision_latency_p99_ns": 4813850,
+    "decisions": 9,
+    "decisions_applied": 9,
+    "decisions_refused": 0,
+    "duration_ns": 91995181458,
+    "failed_allocations": {
+      "camera-pipeline": 0,
+      "cluster": 0,
+      "hmi-app": 287
+    },
+    "free_trigger_latency_max_ns": 246461,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 4,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 102369793,
+    "memgov_cpu_percent_x1000": 111,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 127512576,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 0,
+    "optimizer_median_us": null,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "camera-pipeline": 51015680,
+      "cluster": 4751360,
+      "hmi-app": 681390080
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "planners": {},
+    "samples": 185,
+    "session": "20261129-131047-slow-leak-rules",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 3,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 16501065694,
+    "time_low_ns": 26496002133,
+    "uncaps": 1
+  },
+  "title": "A slow leak the rules cannot see",
+  "vm_after": "pages_free=0x34418 (836.093MB)"
+}

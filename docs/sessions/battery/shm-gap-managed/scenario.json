@@ -1,0 +1,99 @@
+{
+  "mode": "managed",
+  "name": "shm-gap",
+  "pass": true,
+  "results": [
+    {
+      "actual": 0.0,
+      "metric": "cluster_frames_lost_to_memory",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical renderer never loses a frame to memory"
+    },
+    {
+      "actual": 264134656.0,
+      "metric": "min_free_bytes",
+      "op": ">=",
+      "pass": true,
+      "value": 33554432.0,
+      "why": "the shared-memory leak is stopped before RAM runs out"
+    },
+    {
+      "actual": 585728.0,
+      "metric": "peak_private.ipc-broker",
+      "op": "<=",
+      "pass": true,
+      "value": 16777216.0,
+      "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+    }
+  ],
+  "session": "sessions\\20261129-131726-shm-gap-managed",
+  "summary": {
+    "caps": 1,
+    "caps_by_class": {
+      "background": 1
+    },
+    "caps_by_process": {
+      "ipc-broker": 1
+    },
+    "caps_by_source": {
+      "rules": 1
+    },
+    "cluster_frames": 2612,
+    "cluster_frames_late": 117,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 4189152,
+    "decision_latency_p50_ns": 61433,
+    "decision_latency_p99_ns": 4189152,
+    "decisions": 6,
+    "decisions_applied": 6,
+    "decisions_refused": 0,
+    "duration_ns": 46998972010,
+    "failed_allocations": {
+      "cluster": 0,
+      "ipc-broker": 300
+    },
+    "free_trigger_latency_max_ns": 135400,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 2,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 72119169,
+    "memgov_cpu_percent_x1000": 153,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 264134656,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 10,
+    "optimizer_median_us": 1192,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "cluster": 4751360,
+      "ipc-broker": 585728
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "planners": {
+      "milp": 10
+    },
+    "samples": 95,
+    "session": "20261129-131726-shm-gap-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 2,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 0,
+    "time_low_ns": 17017383500,
+    "uncaps": 1
+  },
+  "title": "Known gap: a leak through shared memory",
+  "vm_after": "pages_free=0x33f98 (831.593MB)"
+}

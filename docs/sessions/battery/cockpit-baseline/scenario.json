@@ -1,0 +1,81 @@
+{
+  "mode": "baseline",
+  "name": "cockpit",
+  "pass": true,
+  "results": [],
+  "session": "sessions\\20261129-130827-cockpit-baseline",
+  "summary": {
+    "caps": 5,
+    "caps_by_class": {
+      "background": 3,
+      "normal": 2
+    },
+    "caps_by_process": {
+      "media-indexer": 1,
+      "nav-cache": 2,
+      "ota-update": 2
+    },
+    "caps_by_source": {
+      "rules": 5
+    },
+    "cluster_frames": 3570,
+    "cluster_frames_late": 54,
+    "cluster_frames_lost_to_memory": 1774,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 4511468,
+    "decision_latency_p50_ns": 39721,
+    "decision_latency_p99_ns": 4511468,
+    "decisions": 24,
+    "decisions_applied": 0,
+    "decisions_refused": 0,
+    "duration_ns": 62000916914,
+    "failed_allocations": {
+      "cluster": 1774,
+      "media-indexer": 288,
+      "nav-cache": 59,
+      "ota-update": 97
+    },
+    "free_trigger_latency_max_ns": 59684,
+    "leak_frozen_after_ns": 3996427357,
+    "lease_fallbacks": 0,
+    "level_changes": 12,
+    "media_indexer_failed_allocations": 288,
+    "memgov_cpu_ns": 56543350,
+    "memgov_cpu_percent_x1000": 91,
+    "memgov_mode": "dry-run (observe only)",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 315392,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 13,
+    "optimizer_median_us": 1689,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_update_failed_allocations": 97,
+    "peak_private": {
+      "cluster": 4751360,
+      "media-indexer": 612048896,
+      "nav-cache": 168411136,
+      "ota-update": 343089152
+    },
+    "peak_private_media_indexer": 612048896,
+    "peak_private_nav_cache": 168411136,
+    "peak_private_ota_update": 343089152,
+    "planners": {
+      "milp": 13
+    },
+    "samples": 125,
+    "session": "20261129-130827-cockpit-baseline",
+    "stale_limits_cleared": 0,
+    "terminations": 1,
+    "tier_assignments": 4,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 33004129256,
+    "time_low_ns": 1991765851,
+    "uncaps": 2
+  },
+  "title": "Digital cockpit: leak + OTA burst",
+  "vm_after": "pages_free=0x3440a (836.039MB)"
+}

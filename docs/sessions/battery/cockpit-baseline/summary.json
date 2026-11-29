@@ -1,0 +1,15 @@
+{
+  "decisions": 24,
+  "duration_ns": 64588556430,
+  "ended_utc": "20261129-130932",
+  "extra": {
+    "mode": "baseline",
+    "pass": true,
+    "scenario": "cockpit",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29417356816257,
+  "last_t_ns": 29481945372687,
+  "records": 460,
+  "samples": 125
+}

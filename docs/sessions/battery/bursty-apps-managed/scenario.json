@@ -1,0 +1,97 @@
+{
+  "mode": "managed",
+  "name": "bursty-apps",
+  "pass": true,
+  "results": [
+    {
+      "actual": 0.0,
+      "metric": "cluster_frames_lost_to_memory",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical renderer never loses a frame to memory"
+    },
+    {
+      "actual": 0.0,
+      "metric": "caps_by_class.normal",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "normal apps are never capped when nothing leaks"
+    },
+    {
+      "actual": 0.0,
+      "metric": "failed_allocations.voice-assistant",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the voice assistant always gets its inference buffer"
+    }
+  ],
+  "session": "sessions\\20261129-131407-bursty-apps-managed",
+  "summary": {
+    "caps": 0,
+    "caps_by_class": {},
+    "caps_by_process": {},
+    "caps_by_source": {},
+    "cluster_frames": 3503,
+    "cluster_frames_late": 108,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 4086434,
+    "decision_latency_p50_ns": 4052780,
+    "decision_latency_p99_ns": 4086434,
+    "decisions": 9,
+    "decisions_applied": 9,
+    "decisions_refused": 0,
+    "duration_ns": 61499583668,
+    "failed_allocations": {
+      "browser": 0,
+      "cluster": 0,
+      "nav-cache": 0,
+      "voice-assistant": 0
+    },
+    "free_trigger_latency_max_ns": null,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 0,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 41982956,
+    "memgov_cpu_percent_x1000": 68,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 355635200,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 12,
+    "optimizer_median_us": 11406,
+    "optimizer_proposals": 2,
+    "optimizer_sent": 2,
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "browser": 242229248,
+      "cluster": 4751360,
+      "nav-cache": 168411136,
+      "voice-assistant": 126660608
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 168411136,
+    "peak_private_ota_update": 0,
+    "planners": {
+      "milp": 12
+    },
+    "samples": 124,
+    "session": "20261129-131407-bursty-apps-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 7,
+    "tier_changes_by_request": 2,
+    "time_critical_ns": 0,
+    "time_low_ns": 0,
+    "uncaps": 0
+  },
+  "title": "Bursty normal apps, no leak",
+  "vm_after": "pages_free=0x34416 (836.085MB)"
+}

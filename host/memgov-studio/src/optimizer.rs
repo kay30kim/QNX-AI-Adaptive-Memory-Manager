@@ -543,10 +543,18 @@ pub fn proposals(obs: &Observation, out: &Outcome) -> Vec<Proposal> {
         } else {
             format!("budget {} MiB ({} MiB above now)", mib(*cap as f64), mib(headroom))
         };
+        // say what the model saw: a trend, a recurring peak, or neither
+        let seen = if m.slope > 0.5 * MIB {
+            format!("{} grows {:.1} MiB/s", m.name, m.slope / MIB)
+        } else if m.peak - m.current > 32.0 * MIB {
+            format!("{} peaks at {} MiB", m.name, mib(m.peak))
+        } else {
+            m.name.clone()
+        };
         caps.push((headroom, Proposal {
             target: format!("pid:{pid}"),
             command: format!("set-proc {pid} cap={cap}"),
-            reason: format!("{} grows {:.1} MiB/s; {} | {}", m.name, m.slope / MIB, what, why),
+            reason: format!("{seen}; {what} | {why}"),
         }));
     }
     caps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
