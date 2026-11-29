@@ -1,6 +1,6 @@
 # Integration tests for memgov on the QNX VM, over SSH. Each check prints PASS or FAIL.
 #   scripts\test-memgov.ps1 [-HostAddress <ip>] [-NoBuild]
-# Needs root SSH (key) and qnxuser SSH. Uses about 60 MiB of the VM for about 40 s.
+# Needs root SSH (key) and qnxuser SSH. Uses about 60 MiB of the VM for about 80 s.
 param([string]$HostAddress = '', [switch]$NoBuild)
 
 $ErrorActionPreference = 'Stop'
@@ -34,10 +34,10 @@ if (-not $NoBuild) {
 }
 $qnx = Join-Path $Root '.build\qnx'
 $ErrorActionPreference = 'Continue'
-& scp @Ssh (Join-Path $qnx 'memgov') (Join-Path $qnx 'memgovctl') (Join-Path $qnx 'memgov_policy_test') (Join-Path $Root 'config\memgov-cockpit.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+& scp @Ssh (Join-Path $qnx 'memgov') (Join-Path $qnx 'memgovctl') (Join-Path $qnx 'memgov-guard') (Join-Path $qnx 'memgov_policy_test') (Join-Path $Root 'config\memgov-cockpit.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
 & scp @Ssh (Join-Path $qnx 'mem-hog') "qnxuser@${HostAddress}:memgov-demo/media-indexer" 2>&1 | Out-Null
 $ErrorActionPreference = 'Stop'
-Remote 'root' "chmod 755 $Dir/memgov $Dir/memgovctl $Dir/memgov_policy_test; for p in memgov media-indexer; do slay -s TERM `$p >/dev/null 2>&1; done; sleep 1" | Out-Null
+Remote 'root' "chmod 755 $Dir/memgov $Dir/memgovctl $Dir/memgov-guard $Dir/memgov_policy_test; for p in memgov-guard memgov media-indexer; do slay -s TERM `$p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state" | Out-Null
 Remote 'qnxuser' 'chmod 755 memgov-demo/media-indexer' | Out-Null
 
 Write-Host "`n== engine unit tests on the target"
@@ -95,6 +95,42 @@ Check '/dev/memgov is gone' ($out -match 'No such file') $out
 Start-Sleep -Seconds 2
 $c = Remote 'qnxuser' 'tail -1 /tmp/memgov-test-leak.log'
 Check 'released leaker can allocate again' ((& $held $c) -gt (& $held $b)) "$b | $c"
+Remote 'root' 'slay -s TERM media-indexer >/dev/null 2>&1; sleep 1; grep pages_free /proc/vm/stats' | Write-Host
+
+Write-Host "`n== control lease (fallback when the host controller stops)"
+$out = Remote 'root' "cd $Dir; rm -f /dev/shmem/memgov.state; (nohup ./memgov -c memgov-cockpit.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; ./memgovctl lease 1500 holder=test mode=solver; ./memgovctl set-tier background 650 source=solver reason=test; ./memgovctl status"
+$r = Reply $out
+$hello = ($out -split "`n") | Where-Object { $_ -match '^\{"type":"hello"' } | Select-Object -Last 1 | ConvertFrom-Json
+Check 'lease is granted and the controller can change a tier' ($out -match 'granted test/solver' -and $hello.tiers.background -eq 650 -and $hello.lease.active) $out
+Start-Sleep -Seconds 3
+$s = (Remote 'root' "$Dir/memgovctl status") | ConvertFrom-Json
+Check 'expired lease: memgov puts the tier back and counts a fallback' ($s.tiers.background -eq 750 -and -not $s.lease.active -and $s.fallbacks -ge 1) ($s | ConvertTo-Json -Compress)
+Remote 'qnxuser' '(nohup memgov-demo/media-indexer --rate-mib 4 --seconds 40 > /tmp/memgov-test-leak2.log 2>&1 < /dev/null &); echo ok' | Out-Null
+Start-Sleep -Seconds 2
+$pidLeak = (Remote 'root' "pidin -F '%a %N' | awk '`$2 ~ /^media-indexer`$/ {print `$1}' | head -1").Trim()
+$out = Remote 'root' "cd $Dir; ./memgovctl lease 5000 holder=test mode=solver; ./memgovctl set-proc $pidLeak cap=20000000 source=solver reason=test; sleep 1; ./memgovctl lease 0 holder=test mode=solver; sleep 1; ./memgovctl stream 60 > /tmp/memgov-test-stream.ndjson 2>&1 < /dev/null & p=`$!; sleep 1; kill `$p; wait; grep -c 'source.:.fallback.*action.:.uncap' /tmp/memgov-test-stream.ndjson; rm -f /tmp/memgov-test-stream.ndjson"
+Check 'released lease: memgov removes the remote cap at once' (($out -split "`n" | Select-Object -Last 1).Trim() -match '^[1-9]') $out
+
+Write-Host "`n== crash recovery (memgov killed with limits in force)"
+Start-Sleep -Seconds 1
+$out = Remote 'root' "cat /dev/shmem/memgov.state; slay -s KILL memgov; sleep 1; ls /dev/shmem"
+Check 'memgov keeps a state file with the limits in force' ($out -match 'freemem 750 media-indexer') $out
+Check 'a SIGKILLed memgov leaves the state file behind' ($out -match 'memgov.state') $out
+$out = Remote 'root' "cd $Dir; (nohup ./memgov -c memgov-cockpit.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; ./memgovctl stream 400 > /tmp/memgov-test-stream.ndjson 2>&1 < /dev/null & p=`$!; sleep 1; kill `$p; wait; grep 'stale_limits_cleared' /tmp/memgov-test-stream.ndjson; rm -f /tmp/memgov-test-stream.ndjson; cat /tmp/memgov-test.log"
+$ev = ($out -split "`n") | Where-Object { $_ -match 'stale_limits_cleared' } | Select-Object -First 1
+Check 'the next memgov clears the stale limits before it starts' ($ev -and ($ev | ConvertFrom-Json).cleared -ge 1) $out
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+
+Write-Host "`n== memgov-guard (memgov hangs or dies)"
+$out = Remote 'root' "cd $Dir; rm -f /dev/shmem/memgov.state; (nohup ./memgov-guard -- ./memgov -c memgov-cockpit.conf > /tmp/memgov-test-guard.log 2>&1 < /dev/null &); sleep 2; ./memgovctl status"
+$before = (($out -split "`n") | Where-Object { $_ -match '^\{"type":"hello"' } | Select-Object -Last 1 | ConvertFrom-Json).memgov_pid
+$out = Remote 'root' "cd $Dir; ./memgovctl fault hang-memgov; sleep 4; tail -3 /tmp/memgov-test-guard.log; ./memgovctl status"
+$after = (($out -split "`n") | Where-Object { $_ -match '^\{"type":"hello"' } | Select-Object -Last 1 | ConvertFrom-Json).memgov_pid
+Check 'guard detects a hung memgov (SIGSTOP) and restarts it' ($out -match 'memgov hung' -and $after -and $after -ne $before) $out
+$out = Remote 'root' "cd $Dir; ./memgovctl fault kill-memgov; sleep 2; tail -2 /tmp/memgov-test-guard.log; cat /dev/shmem/memgov-guard.status"
+Check 'guard restarts a killed memgov (SIGKILL)' ($out -match 'killed by signal 9' -and $out -match '"state":"watching"') $out
+$out = Remote 'root' 'slay -s TERM memgov-guard; sleep 2; tail -2 /tmp/memgov-test-guard.log; pidin -F %N | grep -c ^memgov'
+Check 'stopping the guard stops memgov cleanly' ($out -match 'limits restored' -and ($out -split "`n" | Select-Object -Last 1).Trim() -eq '0') $out
 Remote 'root' 'slay -s TERM media-indexer >/dev/null 2>&1; sleep 1; grep pages_free /proc/vm/stats' | Write-Host
 
 Write-Host "`n$script:passed passed, $script:failed failed"

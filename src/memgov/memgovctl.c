@@ -8,12 +8,18 @@
  *                                         command lines on stdin (the host link) and exits at EOF.
  *   memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text...>]
  *   memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text...>]
+ *   memgovctl lease <ms> [holder=<h>] [mode=<m>]   hold the control lease (0 releases it)
+ *   memgovctl fault <hang-memgov|kill-memgov|resume-memgov>
+ *                                         fault injection for the fallback demo: SIGSTOP / SIGKILL /
+ *                                         SIGCONT memgov (memgov-guard is expected to recover)
  *
- * Stdin commands use the same syntax as set-proc / set-tier; each gets one {"type":"reply"} line.
+ * Stdin commands use the same syntax as set-proc / set-tier / lease / fault; each gets one
+ * {"type":"reply"} line.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,15 +54,24 @@ static void json_str(FILE *f, const char *s) {
     fputc('"', f);
 }
 
+/* One "hello" JSON line: memgov's status, its pid and who holds the control lease. */
 static int print_status(int fd) {
     memgov_status_t s;
     int err = devctl(fd, DCMD_MEMGOV_STATUS, &s, sizeof s, NULL);
     if (err != EOK) { fprintf(stderr, "memgovctl: status: %s\n", strerror(err)); return 1; }
+    s.lease_holder[sizeof s.lease_holder - 1] = 0;
+    s.lease_mode[sizeof s.lease_mode - 1] = 0;
     printf("{\"type\":\"hello\",\"version\":%u,\"t_ns\":%llu,\"total\":%llu,\"free\":%llu,\"level\":\"%s\",\"seq\":%llu,"
-           "\"tracked\":%u,\"subscribers\":%u,\"tiers\":{\"normal\":%u,\"background\":%u},\"dry_run\":%s,\"interval_ms\":%u}\n",
+           "\"tracked\":%u,\"subscribers\":%u,\"tiers\":{\"normal\":%u,\"background\":%u},\"dry_run\":%s,\"interval_ms\":%u,"
+           "\"memgov_pid\":%d,\"lease\":{\"active\":%s,\"holder\":",
            s.version, (unsigned long long)s.t_ns, (unsigned long long)s.total_bytes, (unsigned long long)s.free_bytes,
            s.level < 3 ? level_names[s.level] : "?", (unsigned long long)s.seq, s.tracked, s.subscribers,
-           s.tier[MEMGOV_CLASS_NORMAL], s.tier[MEMGOV_CLASS_BACKGROUND], s.dry_run ? "true" : "false", s.interval_ms);
+           s.tier[MEMGOV_CLASS_NORMAL], s.tier[MEMGOV_CLASS_BACKGROUND], s.dry_run ? "true" : "false", s.interval_ms,
+           (int)s.pid, s.lease_active ? "true" : "false");
+    json_str(stdout, s.lease_holder);
+    printf(",\"mode\":");
+    json_str(stdout, s.lease_mode);
+    printf(",\"ms_left\":%u},\"fallbacks\":%u}\n", s.lease_ms_left, s.fallbacks);
     fflush(stdout);
     return 0;
 }
@@ -115,9 +130,44 @@ static int run_command(int fd, char *line) {
             if (err == EOK) { res = m.out; err = res.result; }
             else snprintf(res.message, sizeof res.message, "devctl: %s", strerror(err));
         }
+    } else if (strcmp(cmd, "lease") == 0) {
+        memgov_lease_msg_t m;
+        memset(&m, 0, sizeof m);
+        tok = strtok_r(NULL, " \t\r\n", &save);
+        int bad = !tok;
+        if (!bad) { char *end; m.in.ms = (uint32_t)strtoul(tok, &end, 10); bad = *end != 0; }
+        snprintf(m.in.holder, sizeof m.in.holder, "memgovctl");
+        while (!bad && (tok = strtok_r(NULL, " \t\r\n", &save))) {
+            if (strncmp(tok, "holder=", 7) == 0) snprintf(m.in.holder, sizeof m.in.holder, "%s", tok + 7);
+            else if (strncmp(tok, "mode=", 5) == 0) snprintf(m.in.mode, sizeof m.in.mode, "%s", tok + 5);
+            else bad = 1;
+        }
+        if (bad) snprintf(res.message, sizeof res.message, "usage: lease <ms> [holder=<h>] [mode=<m>]");
+        else {
+            err = devctl(fd, DCMD_MEMGOV_LEASE, &m, sizeof m, NULL);
+            if (err == EOK) { res = m.out; err = res.result; }
+            else snprintf(res.message, sizeof res.message, "devctl: %s", strerror(err));
+        }
+    } else if (strcmp(cmd, "fault") == 0) {
+        /* Demo fault injection: stop, kill or resume memgov itself. The pid comes from the status. */
+        tok = strtok_r(NULL, " \t\r\n", &save);
+        int sig = !tok ? 0 : strcmp(tok, "hang-memgov") == 0 ? SIGSTOP : strcmp(tok, "kill-memgov") == 0 ? SIGKILL :
+                  strcmp(tok, "resume-memgov") == 0 ? SIGCONT : 0;
+        memgov_status_t st;
+        if (!sig) snprintf(res.message, sizeof res.message, "usage: fault <hang-memgov|kill-memgov|resume-memgov>");
+        else if ((err = devctl(fd, DCMD_MEMGOV_STATUS, &st, sizeof st, NULL)) != EOK) snprintf(res.message, sizeof res.message, "status: %s", strerror(err));
+        else {
+            pid = st.pid;
+            err = kill(st.pid, sig) == -1 ? errno : 0;
+            res.applied = err == 0;
+            snprintf(res.message, sizeof res.message, "%s sent to memgov (pid %d)", sig == SIGSTOP ? "SIGSTOP" : sig == SIGKILL ? "SIGKILL" : "SIGCONT", (int)st.pid);
+        }
     } else {
         snprintf(res.message, sizeof res.message, "unknown command \"%s\"", cmd);
     }
+    /* A lease renewal every second would flood the telemetry: only grants, releases and errors
+     * are reported. */
+    if (strcmp(cmd, "lease") == 0 && err == 0 && strncmp(res.message, "renewed", 7) == 0) return 0;
     pthread_mutex_lock(&out_lock);
     printf("{\"type\":\"reply\",\"cmd\":");
     json_str(stdout, cmd);
@@ -192,7 +242,9 @@ static void usage(void) {
             "       memgovctl top [interval_ms]\n"
             "       memgovctl stream [backlog] [--commands]\n"
             "       memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]\n"
-            "       memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]\n");
+            "       memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]\n"
+            "       memgovctl lease <ms> [holder=<h>] [mode=<m>]\n"
+            "       memgovctl fault <hang-memgov|kill-memgov|resume-memgov>\n");
 }
 
 int main(int argc, char **argv) {
@@ -210,7 +262,8 @@ int main(int argc, char **argv) {
         }
         return stream(backlog, commands);
     }
-    if (strcmp(argv[1], "set-proc") == 0 || strcmp(argv[1], "set-tier") == 0) {
+    if (strcmp(argv[1], "set-proc") == 0 || strcmp(argv[1], "set-tier") == 0 || strcmp(argv[1], "lease") == 0 ||
+        strcmp(argv[1], "fault") == 0) {
         char line[512];
         size_t len = 0;
         for (int i = 1; i < argc && len < sizeof line - 2; ++i)

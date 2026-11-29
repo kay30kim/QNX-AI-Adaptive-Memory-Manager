@@ -32,6 +32,7 @@ enum { MG_CAP_NONE, MG_CAP_LEAK, MG_CAP_PRESSURE, MG_CAP_REMOTE };
 static const char *const mg_class_names[MG_NCLASS] __attribute__((unused)) = { "critical", "normal", "background", "unmanaged" };
 static const char *const mg_level_names[3] __attribute__((unused)) = { "ok", "low", "critical" };
 static const char *const mg_action_names[5] __attribute__((unused)) = { "tier", "cap", "uncap", "terminate", "level" };
+static const char *const mg_cap_reason_names[4] __attribute__((unused)) = { "none", "leak", "pressure", "remote" };
 
 typedef struct {
     char pattern[MG_NAME];
@@ -535,6 +536,81 @@ static inline int mg_remote_set_tier(mg_config *c, mg_state *st, int cls, uint32
              v != tier ? " (clamped to class bounds)" : "");
     if (!dry_run) c->tier[cls] = v;
     return 0;
+}
+
+/* ---------- controller lease (fallback when the host controller stops) ----------
+ *
+ * A host controller (memgov-studio's advisor or solver) holds a lease that it renews about once a
+ * second. Its tier and cap changes only make sense while it is alive: if it hangs, crashes or loses
+ * the link, the lease expires and memgov falls back to its own rules. The fallback puts every
+ * class tier back to its configured value and removes every cap set remotely; caps memgov set
+ * itself (leak, pressure) stay. */
+
+#define MG_HOLDER 16
+
+typedef struct {
+    int active;
+    char holder[MG_HOLDER], mode[MG_HOLDER];
+    uint64_t granted_ns, renewed_ns, expires_ns;
+    uint32_t ms;
+    uint64_t renewals;
+} mg_lease;
+
+enum { MG_LEASE_RENEWED = 0, MG_LEASE_GRANTED = 1, MG_LEASE_RELEASED = 2, MG_LEASE_NONE = 3 };
+
+/* Records a configuration's tiers as the ones a fallback returns to. Call after loading it. */
+static inline void mg_config_commit(mg_config *c, uint32_t base[MG_NCLASS]) {
+    for (int k = 0; k < MG_NCLASS; ++k) base[k] = c->tier[k];
+}
+
+/* Grants, renews (same holder and mode) or releases (ms = 0) the lease.
+ * Returns MG_LEASE_GRANTED for a new holder or mode (worth an event), MG_LEASE_RENEWED for a plain
+ * renewal, MG_LEASE_RELEASED when an active lease is given up, MG_LEASE_NONE for a release without one. */
+static inline int mg_lease_update(mg_lease *l, const char *holder, const char *mode, uint32_t ms, uint64_t now) {
+    if (!ms) {
+        if (!l->active) return MG_LEASE_NONE;
+        l->active = 0;
+        return MG_LEASE_RELEASED;
+    }
+    int same = l->active && strncmp(l->holder, holder, MG_HOLDER) == 0 && strncmp(l->mode, mode, MG_HOLDER) == 0;
+    if (!same) {
+        snprintf(l->holder, MG_HOLDER, "%s", holder);
+        snprintf(l->mode, MG_HOLDER, "%s", mode);
+        l->granted_ns = now;
+        l->renewals = 0;
+    } else {
+        l->renewals++;
+    }
+    l->active = 1;
+    l->ms = ms;
+    l->renewed_ns = now;
+    l->expires_ns = now + (uint64_t)ms * MG_MS;
+    return same ? MG_LEASE_RENEWED : MG_LEASE_GRANTED;
+}
+
+static inline int mg_lease_expired(const mg_lease *l, uint64_t now) {
+    return l->active && now > l->expires_ns;
+}
+
+/* Undoes what remote controllers changed: tiers back to base, remote caps removed. Writes the
+ * UNCAP actions (tier changes follow from the next mg_decide()). Returns the number of actions;
+ * *tiers_reverted gets how many class tiers changed. */
+static inline int mg_fallback(mg_config *c, const uint32_t base[MG_NCLASS], mg_proc *procs, int nprocs, uint64_t now,
+                              mg_action *out, int max, int *tiers_reverted) {
+    int n = 0, t = 0;
+    for (int k = MG_NORMAL; k <= MG_BACKGROUND; ++k)
+        if (c->tier[k] != base[k]) { c->tier[k] = base[k]; t++; }
+    for (int i = 0; i < nprocs; ++i) {
+        mg_proc *p = &procs[i];
+        if (!p->cap || p->cap_reason != MG_CAP_REMOTE) continue;
+        mg_action *a = mg_push(out, max, &n, MG_ACT_UNCAP, p->pid, p->cap, 0);
+        if (!a) break;
+        snprintf(a->reason, MG_REASON, "controller gone: remote cap removed, memgov rules decide again");
+        p->cap = 0; p->cap_reason = MG_CAP_NONE; p->cap_ns = now;
+        p->remote_ns = 0;               /* the next controller is not held back by the old cooldown */
+    }
+    if (tiers_reverted) *tiers_reverted = t;
+    return n;
 }
 
 #endif
