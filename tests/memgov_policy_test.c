@@ -1,0 +1,305 @@
+/* Unit tests for src/memgov/memgov_policy.h. Builds on the host (gcc) and on QNX (qcc). */
+#include "../src/memgov/memgov_policy.h"
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
+
+#define S (1000 * MG_MS)
+static const uint64_t TOTAL = 1024 * MG_MIB;
+
+static mg_config config_with_rules(void) {
+    mg_config c;
+    char err[128];
+    mg_config_default(&c);
+    CHECK(mg_config_line(&c, "rule=cluster:critical", err, sizeof err));
+    CHECK(mg_config_line(&c, "rule=nav-*:normal", err, sizeof err));
+    CHECK(mg_config_line(&c, "rule=media-indexer:background:killable", err, sizeof err));
+    CHECK(mg_config_line(&c, "rule=ota-*:background", err, sizeof err));
+    return c;
+}
+
+static int count_kind(const mg_action *a, int n, int kind, int pid) {
+    int k = 0;
+    for (int i = 0; i < n; ++i) if (a[i].kind == kind && (pid < 0 || a[i].pid == pid)) k++;
+    return k;
+}
+
+static const mg_action *find(const mg_action *a, int n, int kind, int pid) {
+    for (int i = 0; i < n; ++i) if (a[i].kind == kind && a[i].pid == pid) return &a[i];
+    return NULL;
+}
+
+static void test_config(void) {
+    mg_config c;
+    char err[128];
+    mg_config_default(&c);
+    CHECK(mg_config_validate(&c, err, sizeof err));
+    CHECK(mg_config_line(&c, "  # comment only", err, sizeof err));
+    CHECK(mg_config_line(&c, "", err, sizeof err));
+    CHECK(mg_config_line(&c, "tier.background=700 # trailing comment", err, sizeof err));
+    CHECK(c.tier[MG_BACKGROUND] == 700);
+    CHECK(mg_config_line(&c, "leak.growth_mib=16", err, sizeof err));
+    CHECK(c.leak_growth == 16 * MG_MIB);
+    CHECK(mg_config_line(&c, "leak.window_ms=4000", err, sizeof err));
+    CHECK(c.leak_window_ns == 4000 * MG_MS);
+    CHECK(mg_config_line(&c, "protect=foo*, bar", err, sizeof err));
+    CHECK(mg_is_protected(&c, "foobar") && mg_is_protected(&c, "bar") && !mg_is_protected(&c, "baz"));
+    CHECK(mg_config_line(&c, "default=normal", err, sizeof err) && c.default_class == MG_NORMAL);
+    CHECK(!mg_config_line(&c, "default=critical", err, sizeof err));
+    CHECK(!mg_config_line(&c, "rule=x:superuser", err, sizeof err));
+    CHECK(!mg_config_line(&c, "rule=x:normal:sometimes", err, sizeof err));
+    CHECK(!mg_config_line(&c, "tier.normal=abc", err, sizeof err));
+    CHECK(!mg_config_line(&c, "no_such_key=1", err, sizeof err));
+    CHECK(!mg_config_line(&c, "missing equals", err, sizeof err));
+    CHECK(mg_config_line(&c, "tier.normal=990", err, sizeof err));
+    CHECK(!mg_config_validate(&c, err, sizeof err));     /* above tier_max 950 */
+    mg_config_default(&c);
+    CHECK(mg_config_line(&c, "level.low=10", err, sizeof err));
+    CHECK(!mg_config_validate(&c, err, sizeof err));     /* low below critical_exit */
+}
+
+static void test_glob_and_classes(void) {
+    CHECK(mg_glob("*", "anything"));
+    CHECK(mg_glob("nav-*", "nav-cache"));
+    CHECK(!mg_glob("nav-*", "navcache"));
+    CHECK(mg_glob("io-sock*", "io-sock"));
+    CHECK(mg_glob("d?vc-*", "devc-ser8250"));
+    CHECK(mg_glob("*indexer", "media-indexer"));
+    CHECK(!mg_glob("*indexer", "media-indexer2"));
+    mg_config c = config_with_rules();
+    mg_proc p;
+    mg_proc_init(&c, &p, 10, "cluster");
+    CHECK(p.cls == MG_CRITICAL && p.src == MG_SRC_RULE && !p.protected_);
+    mg_proc_init(&c, &p, 11, "media-indexer");
+    CHECK(p.cls == MG_BACKGROUND && p.killable);
+    mg_proc_init(&c, &p, 12, "sshd");
+    CHECK(p.protected_ && p.cls == MG_UNMANAGED);
+    mg_proc_init(&c, &p, 13, "some-app");
+    CHECK(!p.protected_ && p.cls == MG_UNMANAGED && p.src == MG_SRC_DEFAULT);
+    char err[64];
+    CHECK(mg_config_line(&c, "rule=sh:background", err, sizeof err));
+    mg_proc_init(&c, &p, 14, "sh");
+    CHECK(!p.protected_ && p.cls == MG_BACKGROUND);   /* an explicit rule beats the protect list */
+}
+
+static void test_levels(void) {
+    mg_config c;
+    mg_config_default(&c);
+    uint64_t pct = TOTAL / 100;
+    CHECK(mg_level_next(&c, MG_OK, 40 * pct, TOTAL) == MG_OK);
+    CHECK(mg_level_next(&c, MG_OK, 24 * pct, TOTAL) == MG_LOW);
+    CHECK(mg_level_next(&c, MG_LOW, 27 * pct, TOTAL) == MG_LOW);     /* hysteresis */
+    CHECK(mg_level_next(&c, MG_OK, 27 * pct, TOTAL) == MG_OK);
+    CHECK(mg_level_next(&c, MG_LOW, 31 * pct, TOTAL) == MG_OK);
+    CHECK(mg_level_next(&c, MG_LOW, 11 * pct, TOTAL) == MG_CRIT);
+    CHECK(mg_level_next(&c, MG_CRIT, 13 * pct, TOTAL) == MG_CRIT);
+    CHECK(mg_level_next(&c, MG_CRIT, 16 * pct, TOTAL) == MG_LOW);
+    CHECK(mg_level_next(&c, MG_CRIT, 40 * pct, TOTAL) == MG_OK);
+}
+
+static void test_tiers_on_discovery(void) {
+    mg_config c = config_with_rules();
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_proc procs[4];
+    mg_proc_init(&c, &procs[0], 1, "cluster");
+    mg_proc_init(&c, &procs[1], 2, "nav-cache");
+    mg_proc_init(&c, &procs[2], 3, "media-indexer");
+    mg_proc_init(&c, &procs[3], 4, "sshd");
+    mg_action a[16];
+    int n = mg_decide(&c, &st, procs, 4, 1 * S, a, 16);
+    CHECK(n == 3);
+    CHECK(find(a, n, MG_ACT_TIER, 1) && find(a, n, MG_ACT_TIER, 1)->new_value == 0);
+    CHECK(find(a, n, MG_ACT_TIER, 2) && find(a, n, MG_ACT_TIER, 2)->new_value == 900);
+    CHECK(find(a, n, MG_ACT_TIER, 3) && find(a, n, MG_ACT_TIER, 3)->new_value == 750);
+    CHECK(!find(a, n, MG_ACT_TIER, 4));                        /* protected: never touched */
+    n = mg_decide(&c, &st, procs, 4, 2 * S, a, 16);
+    CHECK(n == 0);                                              /* nothing changes twice */
+    c.tier[MG_BACKGROUND] = 650;
+    n = mg_decide(&c, &st, procs, 4, 3 * S, a, 16);
+    CHECK(n == 1 && a[0].kind == MG_ACT_TIER && a[0].pid == 3 && a[0].old_value == 750 && a[0].new_value == 650);
+}
+
+/* Feeds a process a series: value(t) for t = 0, 0.5 s, ... up to `seconds`, deciding at each step. */
+static int run_series(mg_config *c, mg_state *st, mg_proc *p, uint64_t (*value)(uint64_t), uint64_t seconds_x2, int *first_cap_step) {
+    mg_action a[16];
+    int caps = 0;
+    *first_cap_step = -1;
+    for (uint64_t i = 0; i <= seconds_x2; ++i) {
+        uint64_t t = i * S / 2;
+        mg_hist_push(p, t + S, value(t));
+        int n = mg_decide(c, st, p, 1, t + S, a, 16);
+        int k = count_kind(a, n, MG_ACT_CAP, p->pid);
+        if (k && *first_cap_step < 0) *first_cap_step = (int)i;
+        caps += k;
+    }
+    return caps;
+}
+
+static uint64_t leak_20mib_s(uint64_t t) { return 8 * MG_MIB + t / MG_MS * 20 * MG_MIB / 1000; }
+static uint64_t spike_hold(uint64_t t) { return t < 1 * S ? 8 * MG_MIB + t / MG_MS * 160 * MG_MIB / 1000 : 168 * MG_MIB; }
+static uint64_t flat(uint64_t t) { (void)t; return 64 * MG_MIB; }
+static uint64_t slow_leak(uint64_t t) { return 8 * MG_MIB + t / MG_MS * 2 * MG_MIB / 1000; }   /* 2 MiB/s */
+/* Seen on the target: flat for 4 s, then a 160 MiB route cache filled in under a second. */
+static uint64_t late_step(uint64_t t) { return t < 4 * S ? 1 * MG_MIB : t < 5 * S ? 1 * MG_MIB + (t - 4 * S) / MG_MS * 160 * MG_MIB / 1000 : 161 * MG_MIB; }
+/* Seen on the target: an OTA buffer that jumps by 32 MiB at once after a long idle period. */
+static uint64_t sudden_jump(uint64_t t) { return t < 5 * S ? 1 * MG_MIB : 33 * MG_MIB; }
+
+static void test_leak_detection(void) {
+    mg_config c = config_with_rules();
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_proc p;
+    int step;
+    mg_proc_init(&c, &p, 3, "media-indexer");
+    CHECK(run_series(&c, &st, &p, leak_20mib_s, 20, &step) == 1);  /* 10 s */
+    CHECK(p.leak && p.cap_reason == MG_CAP_LEAK);
+    CHECK(step >= 8 && step <= 11);                                 /* ~4-5.5 s: one window */
+    CHECK(p.cap > 0 && p.cap <= p.priv + c.cap_headroom);           /* frozen near usage at detection */
+
+    mg_proc_init(&c, &p, 2, "nav-cache");
+    CHECK(run_series(&c, &st, &p, spike_hold, 20, &step) == 0);     /* rise then hold is a spike */
+    CHECK(!p.leak);
+
+    mg_proc_init(&c, &p, 2, "nav-cache");
+    CHECK(run_series(&c, &st, &p, flat, 20, &step) == 0);
+
+    mg_proc_init(&c, &p, 3, "media-indexer");
+    CHECK(run_series(&c, &st, &p, slow_leak, 20, &step) == 0);      /* 10 MiB per 5 s < 32 MiB */
+
+    mg_proc_init(&c, &p, 2, "nav-cache");
+    CHECK(run_series(&c, &st, &p, late_step, 20, &step) == 0);      /* a step is not a leak */
+    CHECK(!p.leak);
+
+    mg_proc_init(&c, &p, 4, "ota-update");
+    CHECK(run_series(&c, &st, &p, sudden_jump, 20, &step) == 0);
+    CHECK(!p.leak);
+
+    mg_proc_init(&c, &p, 1, "cluster");
+    CHECK(run_series(&c, &st, &p, leak_20mib_s, 20, &step) == 0);   /* critical is never capped */
+}
+
+static void test_pressure_freeze_and_release(void) {
+    mg_config c = config_with_rules();
+    mg_proc procs[3];
+    mg_proc_init(&c, &procs[0], 1, "cluster");
+    mg_proc_init(&c, &procs[1], 2, "nav-cache");
+    mg_proc_init(&c, &procs[2], 3, "ota-update");
+    for (int i = 0; i < 3; ++i) mg_hist_push(&procs[i], 0, (uint64_t)(i + 1) * 50 * MG_MIB);
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_action a[16];
+    int n = mg_decide(&c, &st, procs, 3, 1 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_CAP, -1) == 0);
+
+    st.free = TOTAL * 20 / 100;                                     /* LOW */
+    n = mg_decide(&c, &st, procs, 3, 2 * S, a, 16);
+    CHECK(find(a, n, MG_ACT_LEVEL, 0) && find(a, n, MG_ACT_LEVEL, 0)->new_value == MG_LOW);
+    CHECK(find(a, n, MG_ACT_CAP, 3) && find(a, n, MG_ACT_CAP, 3)->new_value == 150 * MG_MIB + c.cap_headroom);
+    CHECK(!find(a, n, MG_ACT_CAP, 2) && !find(a, n, MG_ACT_CAP, 1));
+
+    st.free = TOTAL * 10 / 100;                                     /* CRITICAL */
+    n = mg_decide(&c, &st, procs, 3, 3 * S, a, 16);
+    CHECK(find(a, n, MG_ACT_CAP, 2) && !find(a, n, MG_ACT_CAP, 1));
+    CHECK(count_kind(a, n, MG_ACT_TERM, -1) == 0);                  /* not killable, and too early */
+
+    st.free = TOTAL * 40 / 100;                                     /* back to OK */
+    n = mg_decide(&c, &st, procs, 3, 4 * S, a, 16);
+    CHECK(find(a, n, MG_ACT_LEVEL, 0) && count_kind(a, n, MG_ACT_UNCAP, -1) == 0);   /* cooldown */
+    n = mg_decide(&c, &st, procs, 3, 9 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_UNCAP, -1) == 2);
+    CHECK(procs[1].cap == 0 && procs[2].cap == 0);
+}
+
+static void test_leak_cap_is_sticky(void) {
+    mg_config c = config_with_rules();
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_proc p;
+    int step;
+    mg_proc_init(&c, &p, 3, "media-indexer");
+    run_series(&c, &st, &p, leak_20mib_s, 20, &step);
+    mg_action a[16];
+    int n = mg_decide(&c, &st, &p, 1, 60 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_UNCAP, -1) == 0 && p.cap_reason == MG_CAP_LEAK);
+}
+
+static void test_terminate_last_resort(void) {
+    mg_config c = config_with_rules();
+    mg_proc procs[3];
+    mg_proc_init(&c, &procs[0], 1, "cluster");
+    mg_proc_init(&c, &procs[1], 3, "media-indexer");         /* killable */
+    mg_proc_init(&c, &procs[2], 4, "ota-update");             /* background, not killable, larger */
+    mg_hist_push(&procs[0], 0, 400 * MG_MIB);
+    mg_hist_push(&procs[1], 0, 100 * MG_MIB);
+    mg_hist_push(&procs[2], 0, 300 * MG_MIB);
+    mg_state st = { .total = TOTAL, .free = TOTAL * 5 / 100 };
+    mg_action a[16];
+    int n = mg_decide(&c, &st, procs, 3, 10 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_TERM, -1) == 0);
+    n = mg_decide(&c, &st, procs, 3, 12 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_TERM, -1) == 0);           /* 2 s < kill_after 3 s */
+    n = mg_decide(&c, &st, procs, 3, 13 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_TERM, -1) == 1 && find(a, n, MG_ACT_TERM, 3));
+    n = mg_decide(&c, &st, procs, 3, 20 * S, a, 16);
+    CHECK(count_kind(a, n, MG_ACT_TERM, -1) == 0);           /* no other killable process */
+}
+
+static void test_remote_guards(void) {
+    mg_config c = config_with_rules();
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    mg_proc crit, nav, bg, sshd;
+    mg_proc_init(&c, &crit, 1, "cluster");
+    mg_proc_init(&c, &nav, 2, "nav-cache");
+    mg_proc_init(&c, &bg, 3, "media-indexer");
+    mg_proc_init(&c, &sshd, 4, "sshd");
+    mg_action cap;
+    int has;
+    char msg[160];
+    uint64_t t = 100 * S;
+    CHECK(mg_remote_set_proc(&c, &st, &sshd, MG_BACKGROUND, -1, 0, t, &cap, &has, msg, sizeof msg) != 0);
+    CHECK(mg_remote_set_proc(&c, &st, &nav, MG_CRITICAL, -1, 0, t, &cap, &has, msg, sizeof msg) != 0);
+    CHECK(mg_remote_set_proc(&c, &st, &crit, MG_BACKGROUND, -1, 0, t, &cap, &has, msg, sizeof msg) != 0);
+    CHECK(mg_remote_set_proc(&c, &st, &crit, -1, 64 * MG_MIB, 0, t, &cap, &has, msg, sizeof msg) != 0);
+    /* dry-run changes nothing and does not use the rate budget */
+    CHECK(mg_remote_set_proc(&c, &st, &nav, MG_BACKGROUND, 64 * MG_MIB, 1, t, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(nav.cls == MG_NORMAL && nav.cap == 0 && !has && strstr(msg, "dry-run"));
+    /* accepted, with the cap raised to cap.min */
+    CHECK(mg_remote_set_proc(&c, &st, &nav, MG_BACKGROUND, 1024, 0, t, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(nav.cls == MG_BACKGROUND && nav.src == MG_SRC_REMOTE && has && cap.kind == MG_ACT_CAP && cap.new_value == c.cap_min);
+    /* the same process again within the cooldown */
+    CHECK(mg_remote_set_proc(&c, &st, &nav, -1, 0, 0, t + 1 * S, &cap, &has, msg, sizeof msg) == 16);
+    /* rate limit: 2 per second in total */
+    CHECK(mg_remote_set_proc(&c, &st, &bg, -1, 32 * MG_MIB, 0, t, &cap, &has, msg, sizeof msg) == 0);
+    mg_proc other;
+    mg_proc_init(&c, &other, 5, "ota-update");
+    CHECK(mg_remote_set_proc(&c, &st, &other, -1, 32 * MG_MIB, 0, t, &cap, &has, msg, sizeof msg) == 11);
+    CHECK(mg_remote_set_proc(&c, &st, &other, -1, 32 * MG_MIB, 0, t + 2 * S, &cap, &has, msg, sizeof msg) == 0);
+    /* uncap after the cooldown */
+    CHECK(mg_remote_set_proc(&c, &st, &nav, -1, 0, 0, t + 10 * S, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(has && cap.kind == MG_ACT_UNCAP && nav.cap == 0);
+}
+
+static void test_remote_tier(void) {
+    mg_config c = config_with_rules();
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2 };
+    char msg[160];
+    CHECK(mg_remote_set_tier(&c, &st, MG_CRITICAL, 500, 0, 1 * S, msg, sizeof msg) != 0);
+    CHECK(mg_remote_set_tier(&c, &st, MG_BACKGROUND, 100, 1, 1 * S, msg, sizeof msg) == 0 && c.tier[MG_BACKGROUND] == 750);
+    CHECK(mg_remote_set_tier(&c, &st, MG_BACKGROUND, 100, 0, 1 * S, msg, sizeof msg) == 0 && c.tier[MG_BACKGROUND] == 600);
+    CHECK(strstr(msg, "clamped") != NULL);
+    CHECK(mg_remote_set_tier(&c, &st, MG_NORMAL, 920, 0, 1 * S, msg, sizeof msg) == 0 && c.tier[MG_NORMAL] == 920);
+    CHECK(mg_remote_set_tier(&c, &st, MG_NORMAL, 900, 0, 1 * S, msg, sizeof msg) == 11);   /* third in 1 s */
+}
+
+int main(void) {
+    test_config();
+    test_glob_and_classes();
+    test_levels();
+    test_tiers_on_discovery();
+    test_leak_detection();
+    test_pressure_freeze_and_release();
+    test_leak_cap_is_sticky();
+    test_terminate_last_resort();
+    test_remote_guards();
+    test_remote_tier();
+    if (failures) { printf("MEMGOV_POLICY_TEST_FAIL %d\n", failures); return 1; }
+    printf("MEMGOV_POLICY_TEST_PASS\n");
+    return 0;
+}
