@@ -1,0 +1,41 @@
+# qnx_primitives_probe run, 2026-11-29, QNX 8.0.0 (2026/10/30) x86_64, VirtualBox VM with 1 GiB RAM, user qnxuser (uid 1000)
+# Source: src/probes/qnx_primitives_probe.c. Note: the proc_pid_vmstat cost is the cost of a failed open (file not readable as qnxuser).
+RESULT identity: pid=1560600 uid=1000 euid=1000 page_size=4096
+RESULT rlimit_DATA: cur=inf max=inf
+RESULT rlimit_AS: cur=inf max=inf
+RESULT rlimit_FREEMEM: cur=inf max=inf
+RESULT sc_rct_mem: -1
+RESULT value_free_mem_handle: ok (needed MsgRegisterEvent for SIGEV_NONE: no)
+RESULT free_sources_bytes: value_free_mem=885141504 value_free_mem_sub1=885141504 pages_free=885141504 vmem_avail=885141504 page_count=1073278976
+RESULT value_private_mem_self: ok
+RESULT proc_self_vmstat_readable: no
+RESULT wired_malloc_64MiB: ok=yes free_drop_at_malloc=67710976 free_drop_at_touch=0 vmem_avail_drop_at_malloc=67710976 private_rise_at_malloc=67112960 private_rise_at_touch=0
+RESULT wired_vmstat: unavailable (/proc/<pid>/vmstat not readable)
+RESULT free_after_free_64MiB: returned_to_system=67571712
+RESULT data_usage_bytes: private_mem_with_32MiB_held=34115584
+RESULT setrlimit_data_below_usage: accepted (limit=17338368 usage=34115584)
+RESULT below_usage_effect: held_memory_kept=yes private_mem_after=34115584 new_1MiB_alloc=Not enough memory
+RESULT after_release_below_limit: new_1MiB_alloc=succeeded private_mem=1609728
+RESULT setrlimit_data_usage_plus_16MiB: accepted (usage=561152)
+RESULT data_cap_enforced: mmap_32MiB=Not enough memory mmap_8MiB=succeeded malloc_32MiB=Not enough memory
+RESULT setrlimit_data_restore: ok
+RESULT setrlimit_as_below_usage: accepted
+RESULT as_below_usage_effect: new_1MiB_alloc=Not enough memory
+RESULT freemem_tier_set: accepted tier=207 (=222168748 bytes) system_used=188276736 headroom=33892012
+RESULT freemem_tier_enforced: mmap_8MiB=succeeded mmap_64MiB_beyond_tier=Not enough memory
+RESULT freemem_restore: ok
+RESULT event_process_create: registered
+RESULT event_process_death: registered
+RESULT create_event_pid: matched child=1564697 latency_us=555.2
+RESULT value_private_mem_other_same_uid: ok
+RESULT value_private_mem_pid1: ok
+RESULT proc_other_vmstat_readable: Operation not permitted
+RESULT prlimit_get_other: ok
+RESULT prlimit_set_other_same_uid: Operation not permitted
+RESULT death_event_pid: matched latency_us=511.7
+RESULT free_trigger_down_register: ok
+RESULT free_trigger_down_first: fired spurious_before=no alloc_us=9167.3 event_after_alloc_start_us=9171.1 event_after_alloc_return_us=3.8 pulse_value=0
+RESULT free_trigger_up_after_release: fired
+RESULT free_trigger_down_second_crossing: fired again
+RESULT cost_per_read_us: procmgr_value_current=4.15 proc_vm_stats=32.01 proc_pid_vmstat=9.39
+RESULT done: all memory released
