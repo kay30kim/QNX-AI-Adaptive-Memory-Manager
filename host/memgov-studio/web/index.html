@@ -27,6 +27,7 @@
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --other: #5a5a5a; --wash: rgba(255,255,255,0.05);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; }
 .viz-root { min-height: 100vh; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px 24px 40px; }
 header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -173,7 +174,8 @@ function ingest(rec) {
     case "sample": {
       state.samples.push(rec);
       if (state.samples.length > 20000) state.samples.shift();
-      for (const p of rec.procs) if (managed(p)) colorOf(p.name);
+      const rank = { critical: 0, normal: 1, background: 2 };
+      rec.procs.filter(managed).sort((a, b) => (rank[a.class] ?? 3) - (rank[b.class] ?? 3) || a.name.localeCompare(b.name)).forEach((p) => colorOf(p.name));
       break;
     }
     case "decision":
@@ -309,13 +311,13 @@ function drawSystem() {
     { v: total * (tiers.normal || 900) / 1000, label: "normal tier " + ((tiers.normal || 900) / 10).toFixed(1) + "%", dash: [6, 4] },
     { v: total * (1 - lv.low / 100), label: "LOW: " + lv.low + "% free", dash: [2, 3] },
     { v: total * (1 - lv.critical / 100), label: "CRITICAL: " + lv.critical + "% free", dash: [2, 3] },
-  ].sort((a, b) => a.v - b.v);
-  let lastY = Infinity;
-  for (const ln of lines.reverse()) {
-    const y = Y(c, ln.v, yMax);
-    const off = lastY - y < 13 ? lastY - 13 - y : 0;
-    refLine(c, y, ln.label, ln.dash, Math.min(0, off) || 0);
-    lastY = y + Math.min(0, off);
+  ];
+  const placed = lines.map((ln) => ({ ...ln, y: Y(c, ln.v, yMax) })).sort((a, b) => a.y - b.y);
+  let prevLabel = -Infinity;
+  for (const ln of placed) {
+    const ly = Math.max(ln.y, prevLabel + 13);
+    refLine(c, ln.y, ln.label, ln.dash, ly - ln.y);
+    prevLabel = ly;
   }
   // legend + direct labels
   $("legend-sys").innerHTML = layers.map((L) => `<span><i style="background:var(${L.color})"></i>${esc(L.label)}</span>`).join("");
@@ -375,7 +377,7 @@ function drawCluster() {
   if (w && d.length) { const tMin = d[d.length - 1].t - w * 1e9; d = d.filter((p) => p.t >= tMin); }
   if (!d.length) { $("cluster-note").textContent = "No reports from the cluster process yet."; return; }
   const x0 = d[0].t, x1 = Math.max(d[d.length - 1].t, x0 + 1e9);
-  const yMax = Math.max(5, niceMax(Math.max(...d.map((p) => p.lost + p.late))));
+  const yMax = Math.max(4, Math.ceil(Math.max(...d.map((p) => p.lost + p.late)) / 4) * 4);
   axes(c, x0, x1, yMax, (v) => v.toFixed(0));
   const { g } = c;
   const bw = Math.max(2, (c.w - c.pad.l - c.pad.r) / Math.max(d.length, 1) - 2);
@@ -451,6 +453,7 @@ function tiles() {
     $("t-cpu").textContent = cpu.toFixed(2) + "% CPU";
     $("t-cpu-note").textContent = `${fmtMiB(s.memgov.private)} private, pid ${s.memgov.pid}`;
   }
+  for (const id of ["tn", "tb", "apply-tiers"]) $(id).disabled = st.mode !== "live";
   if (document.activeElement !== $("tn")) $("tn").value = s.tiers?.normal ?? "";
   if (document.activeElement !== $("tb")) $("tb").value = s.tiers?.background ?? "";
 }
@@ -474,7 +477,7 @@ function procsTable() {
   $("procs").innerHTML = list.map((p) => {
     const color = managed(p) ? colorOf(p.name) : null;
     const flags = [p.leak ? "leak" : "", p.cap ? "capped" : "", p.protected ? "protected" : ""].filter(Boolean).map((f) => `<span class="tag">${f}</span>`).join(" ");
-    const action = managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
+    const action = state.status.mode === "live" && managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
     return `<tr><td>${color ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${color})"></i> ` : ""}${esc(p.name)}</td><td class="num">${p.pid}</td><td>${esc(p.protected ? "protected" : p.class)}</td>` +
       `<td class="num" title="${p.private.toLocaleString()} bytes">${fmtMiB(p.private)}</td><td class="num" title="${p.cap ? p.cap.toLocaleString() + " bytes" : ""}">${p.cap ? fmtMiB(p.cap) : "-"}</td>` +
       `<td class="num">${p.tier ? (p.tier / 10).toFixed(1) + "%" : "-"}</td><td>${flags}</td><td>${action}</td></tr>`;
@@ -522,6 +525,8 @@ $("theme-btn").addEventListener("click", () => {
   document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
   render();
 });
+const themeParam = new URLSearchParams(location.search).get("theme");
+if (themeParam === "light" || themeParam === "dark") document.documentElement.dataset.theme = themeParam;
 $("window").addEventListener("change", render);
 window.addEventListener("resize", render);
 poll();
