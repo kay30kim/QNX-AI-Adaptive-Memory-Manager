@@ -31,11 +31,14 @@ if (-not $HostAddress) {
 }
 if (-not $NoBuild) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { throw 'QNX test build failed' }
 }
 $qnx = Join-Path $Root '.build\qnx'
 $ErrorActionPreference = 'Continue'
 & scp @Ssh (Join-Path $qnx 'memgov') (Join-Path $qnx 'memgovctl') (Join-Path $qnx 'memgov-guard') (Join-Path $qnx 'memgov_policy_test') (Join-Path $Root 'config\memgov-cockpit.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not install fresh policy test binaries' }
 & scp @Ssh (Join-Path $qnx 'mem-hog') "qnxuser@${HostAddress}:memgov-demo/media-indexer" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not install the test workload' }
 $ErrorActionPreference = 'Stop'
 Remote 'root' "chmod 755 $Dir/memgov $Dir/memgovctl $Dir/memgov-guard $Dir/memgov_policy_test; for p in memgov-guard memgov media-indexer; do slay -s TERM `$p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state" | Out-Null
 Remote 'qnxuser' 'chmod 755 memgov-demo/media-indexer' | Out-Null

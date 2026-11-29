@@ -1,4 +1,4 @@
-param([string]$PythonExe)
+param([string]$PythonExe, [string]$HostAddress)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (!$PythonExe) { $PythonExe = $env:QNX_PYTHON }
@@ -16,5 +16,7 @@ if (!$PythonExe) { throw 'Install Python 3.10+ or supply -PythonExe <python.exe>
 $version = & $PythonExe -c 'import sys; print(310 if sys.version_info >= (3,10) else 0)'
 if ($LASTEXITCODE -ne 0 -or $version -notcontains '310') { throw 'A working Python 3.10+ interpreter is required.' }
 Write-Output "Testing with Python: $PythonExe"
-& $PythonExe (Join-Path $PSScriptRoot 'test-memory-workload.py')
+$options = @()
+if ($HostAddress) { $options = @('--host', $HostAddress) }
+& $PythonExe (Join-Path $PSScriptRoot 'test-memory-workload.py') @options
 exit $LASTEXITCODE

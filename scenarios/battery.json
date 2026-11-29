@@ -2,6 +2,23 @@
   "about": "Preloaded scenario battery for memgov on a 1 GiB QNX 8.0 VM. Each scenario restarts memgov (under memgov-guard) with its config, starts the workloads as qnxuser, injects the listed faults, records a session and checks the expectations. Sizes assume 1 GiB of RAM. Workload names are installed copies of memload, mem-hog, nav-cache and cluster (scripts/deploy.ps1).",
   "scenarios": [
     {
+      "name": "ota-footprint",
+      "alternate_starts": true,
+      "title": "OTA verification with a bounded working buffer",
+      "description": "Two fresh processes under the same memory class verify the same disk image. QNX samples each PID while its fully used buffer is resident. Both must finish the entire fixture with the reference CRC.",
+      "seconds": 10,
+      "config": "memgov-battery.conf",
+      "workloads": [
+        {"name": "ota-whole", "args": ["whole", "ota-fixture.bin"]},
+        {"name": "ota-stream", "args": ["stream", "ota-fixture.bin"], "start_s": 4}
+      ],
+      "expect": [
+        {"metric":"ota_ram.bytes","op":"==","value":8388645,"why":"both strategies consume the complete image including the last 37 bytes"},
+        {"metric":"ota_ram.crc32","op":"==","value":3953109707,"why":"both produce the fixture CRC independently verified with zlib"},
+        {"metric":"ota_ram.private_factor","op":">=","value":4,"why":"the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"}
+      ]
+    },
+    {
       "name": "cockpit",
       "title": "Digital cockpit: leak + OTA burst",
       "description": "The cluster renders at 60 fps while nav-cache spikes, media-indexer leaks 20 MiB/s and at 25 s an OTA download asks for 600 MiB at once. Run as A/B: baseline (memgov observes only) vs managed.",
@@ -47,6 +64,8 @@
         }
       ],
       "expect": [
+        {"metric": "caps_by_process.media-indexer", "op": ">=", "value": 1, "why": "the leaking process actually gets capped"},
+        {"metric": "peak_reported_held.ota-update", "op": ">=", "value": 16777216, "why": "the competing OTA workload reached its allocation phase"},
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -113,6 +132,7 @@
         }
       ],
       "expect": [
+        {"metric": "caps_by_process.hmi-app", "op": ">=", "value": 1, "why": "the growing HMI received a budget"},
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -198,6 +218,7 @@
         }
       ],
       "expect": [
+        {"metric": "peak_reported_held.voice-assistant", "op": ">=", "value": 100663296, "why": "the voice burst actually occurred"},
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -292,6 +313,8 @@
         }
       ],
       "expect": [
+        {"metric": "peak_reported_held.map-updater", "op": ">=", "value": 268435456, "why": "the map update consumed at least 256 MiB"},
+        {"metric": "peak_reported_held.ota-update", "op": ">=", "value": 16777216, "why": "the OTA burst actually used memory"},
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",
@@ -354,6 +377,7 @@
         }
       ],
       "expect": [
+        {"metric": "peak_reported_held.telemetry-logger", "op": ">=", "value": 104857600, "why": "the uncapped logger actually grew past 100 MiB"},
         {
           "metric": "caps_by_process.telemetry-logger",
           "op": "==",
@@ -403,6 +427,8 @@
         }
       ],
       "expect": [
+        {"metric": "peak_reported_held.ipc-broker", "op": ">=", "value": 268435456, "why": "the broker held at least 256 MiB in shared objects"},
+        {"metric": "failed_allocations.ipc-broker", "op": ">=", "value": 1, "why": "allocation pressure eventually stopped further growth"},
         {
           "metric": "cluster_frames_lost_to_memory",
           "op": "==",

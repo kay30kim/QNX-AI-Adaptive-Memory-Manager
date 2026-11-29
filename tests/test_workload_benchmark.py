@@ -98,6 +98,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(list((output / 'raw').glob('*.csv'))), 12)
         pool = next(g for g in report['groups'] if g['mode'] == 'pool')
         self.assertEqual(pool['paired_change_percent']['allocations']['mean'], -50)
+        self.assertEqual(pool['metrics']['baseline_over_peak_payload']['mean'], 1.0)
         self.assertEqual(pool['metrics']['allocations']['n'], 2)
         self.assertIsNone(pool['metrics']['cache_hit_ratio']['mean'])
         self.assertIn('Per-run p99', (output / 'report.html').read_text())

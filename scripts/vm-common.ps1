@@ -21,6 +21,6 @@ function Invoke-Vm([string]$HostAddress, [string]$User, [string]$Command) {
 
 function Copy-ToVm([string]$HostAddress, [string]$User, [string[]]$Files, [string]$Dest) {
     $ErrorActionPreference = 'Continue'
-    & scp @script:Ssh @Files "$User@${HostAddress}:$Dest" 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "scp to $User@${HostAddress}:$Dest failed" }
+    $transfer = & scp @script:Ssh @Files "$User@${HostAddress}:$Dest" 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "scp to $User@${HostAddress}:$Dest failed: $transfer" }
 }

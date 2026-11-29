@@ -35,8 +35,20 @@ Copy-ToVm $HostAddress 'root' @((Join-Path $qnx 'memgov'), (Join-Path $qnx 'memg
     (Join-Path $Root 'config\memgov-cockpit.conf'), (Join-Path $Root 'config\memgov-battery.conf')) '/data/home/root/memgov/'
 Invoke-Vm $HostAddress 'root' 'cd /data/home/root/memgov; chmod 755 memgov memgovctl memgov-guard memgov_policy_test' | Out-Null
 Invoke-Vm $HostAddress 'qnxuser' 'mkdir -p memgov-demo' | Out-Null
-Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload')) 'memgov-demo/'
-$install = 'cd memgov-demo; for n in media-indexer ota-update; do cp mem-hog $n; done; ' +
-    'for n in camera-pipeline voice-assistant hmi-app telemetry-logger browser map-updater plugin-host ipc-broker; do cp memload $n; done; chmod 755 *; ls'
+# Deterministic 8 MiB + 37 byte fixture, with a partial final chunk.
+$imagePath = Join-Path $qnx 'ota-fixture.bin'
+$block = New-Object byte[] 65536
+for ($i = 0; $i -lt $block.Length; $i++) { $block[$i] = $i -band 255 }
+$file = [IO.File]::Create($imagePath)
+try {
+    for ($i = 0; $i -lt 128; $i++) { $file.Write($block, 0, $block.Length) }
+    $file.Write($block, 0, 37)
+} finally { $file.Dispose() }
+Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload'), (Join-Path $qnx 'ota-verify'), $imagePath) 'memgov-demo/'
+$install = 'set -e; cd memgov-demo; chmod 755 cluster nav-cache memload mem-hog ota-verify; chmod 644 ota-fixture.bin; ' +
+    'link_as() { if ! test $1 -ef $2; then ln -f $1 $2; fi; }; ' +
+    'for n in ota-whole ota-stream; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; ' +
+    'for n in camera-pipeline voice-assistant hmi-app telemetry-logger browser map-updater plugin-host ipc-broker; do link_as memload $n; done; ls'
 $listing = Invoke-Vm $HostAddress 'qnxuser' $install
+if ($LASTEXITCODE -ne 0) { throw "Installing workloads failed: $listing" }
 Write-Host ("installed workloads: " + (($listing -split "`n") -join ' '))

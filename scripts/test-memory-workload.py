@@ -1,4 +1,7 @@
 """Compile and test workload + telemetry in QNX/QEMU using the sibling SDP/VM."""
+import argparse
+import json
+import uuid
 import csv
 import io
 import os
@@ -13,6 +16,18 @@ VM = ROOT.parent / "qnx-hello-vm"
 SDK = ROOT.parent / "qnx800"
 BUILD = ROOT / ".build" / "workload-tests"
 QEMU = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "qemu/qemu-system-x86_64.exe"
+if not __debug__:
+    raise RuntimeError("Assertions must be enabled for the workload test suite")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--host", help="Run the same cases on an existing QNX VM via qnxuser SSH instead of booting QEMU")
+parser.add_argument("--sdk-env", type=Path)
+args = parser.parse_args()
+if args.host and (args.host.startswith("-") or not re.fullmatch(r"[A-Za-z0-9.:-]+", args.host)):
+    parser.error("invalid target host")
+sdk_env = args.sdk_env or SDK / "qnxsdp-env.bat"
+if args.host and not args.sdk_env and (ROOT / "qnx.local.json").exists():
+    config = json.loads((ROOT / "qnx.local.json").read_text(encoding="utf-8-sig"))
+    sdk_env = Path(config.get("SdkEnv") or sdk_env)
 BUILD.mkdir(parents=True, exist_ok=True)
 
 cases = {
@@ -60,8 +75,8 @@ cases = {
     "overflow_cache": "--mode cache --cache-bytes 4294967296",
 }
 script = ["#!/bin/sh"]
-for name, args in cases.items():
-    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {args}",
+for name, options in cases.items():
+    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {options}",
                'echo EXIT=$?', f"echo END_{name}"]
 script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 10000 --interval-ms 10 --metrics-csv &",
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_interrupted",
@@ -73,16 +88,17 @@ script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 1000
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_cache_interrupted",
            "echo BEGIN_cache_unit", "/proc/boot/cache_test", "echo EXIT=$?", "echo END_cache_unit", "echo STEP1_TESTS_DONE"]
 (BUILD / "cases.sh").write_text("\n".join(script) + "\n", encoding="ascii", newline="\n")
-base = (VM / "output/build/ifs.build").read_text()
-assert "\n/proc/boot/hello\n" in base, "Expected Hello World startup entry"
-base = base.replace("\n/proc/boot/hello\n", "\n/proc/boot/sh /proc/boot/cases.sh\n", 1)
-base += (f"\n[uid=0 gid=0 perms=0755] /proc/boot/memory_workload={BUILD.as_posix()}/memory_workload\n"
-         f"[uid=0 gid=0 perms=0444] /proc/boot/cases.sh={BUILD.as_posix()}/cases.sh\n")
-base += f"[uid=0 gid=0 perms=0755] /proc/boot/telemetry_test={BUILD.as_posix()}/telemetry_test\n"
-base += f"[uid=0 gid=0 perms=0755] /proc/boot/pool_test={BUILD.as_posix()}/pool_test\n"
-base += f"[uid=0 gid=0 perms=0755] /proc/boot/cache_test={BUILD.as_posix()}/cache_test\n"
-(BUILD / "test.build").write_text(base, encoding="ascii")
-batch = ["@echo off", f'call "{SDK / "qnxsdp-env.bat"}" >nul', "@echo off",
+if not args.host:
+    base = (VM / "output/build/ifs.build").read_text()
+    assert "\n/proc/boot/hello\n" in base, "Expected Hello World startup entry"
+    base = base.replace("\n/proc/boot/hello\n", "\n/proc/boot/sh /proc/boot/cases.sh\n", 1)
+    base += (f"\n[uid=0 gid=0 perms=0755] /proc/boot/memory_workload={BUILD.as_posix()}/memory_workload\n"
+             f"[uid=0 gid=0 perms=0444] /proc/boot/cases.sh={BUILD.as_posix()}/cases.sh\n")
+    base += f"[uid=0 gid=0 perms=0755] /proc/boot/telemetry_test={BUILD.as_posix()}/telemetry_test\n"
+    base += f"[uid=0 gid=0 perms=0755] /proc/boot/pool_test={BUILD.as_posix()}/pool_test\n"
+    base += f"[uid=0 gid=0 perms=0755] /proc/boot/cache_test={BUILD.as_posix()}/cache_test\n"
+    (BUILD / "test.build").write_text(base, encoding="ascii")
+batch = ["@echo off", f'call "{sdk_env}" >nul', "@echo off",
          "if errorlevel 1 exit /b 1",
          f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.cpp"}" -o "{BUILD / "memory_workload"}"',
          "if errorlevel 1 exit /b 1",
@@ -91,7 +107,9 @@ batch = ["@echo off", f'call "{SDK / "qnxsdp-env.bat"}" >nul', "@echo off",
          f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/buffer_pool.cpp"}" -o "{BUILD / "pool_test"}"',
          "if errorlevel 1 exit /b 1",
          f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.cpp"}" -o "{BUILD / "cache_test"}"',
-         "if errorlevel 1 exit /b 1", f'cd /d "{VM}"',
+         "if errorlevel 1 exit /b 1"]
+if not args.host:
+    batch += [f'cd /d "{VM}"',
          'set "MKFS_PATH=../qnx800/target/qnx/x86_64;../qnx800/target/qnx/x86_64/boot/sys;../qnx800/target/qnx;."',
          'set "PROCESSOR=x86_64"',
          f'mkifs -o "{BUILD}" "{BUILD / "test.build"}" "{BUILD / "test.bin"}"',
@@ -99,24 +117,39 @@ batch = ["@echo off", f'call "{SDK / "qnxsdp-env.bat"}" >nul', "@echo off",
 (BUILD / "build.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
 subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "build.cmd")], check=True)
 log_path = BUILD / "qnx-test.log"
-with log_path.open("wb") as log:
-    proc = subprocess.Popen([str(QEMU), "-cpu", "max", "-m", "1024", "-smp", "2",
-                             "-display", "none", "-serial", "stdio", "-monitor", "none",
-                             "-nic", "none", "-kernel", str(BUILD / "test.bin")],
-                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+if args.host:
+    remote_dir = "/tmp/memgov-workload-test-" + uuid.uuid4().hex
+    dest = "qnxuser@" + args.host
+    options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "MACs=hmac-sha2-512"]
+    ssh = ["ssh", *options, dest]
+    files = ["cases.sh", "memory_workload", "telemetry_test", "pool_test", "cache_test"]
+    (BUILD / "cases.sh").write_text(("\n".join(script) + "\n").replace("/proc/boot/", "./"), encoding="ascii", newline="\n")
+    subprocess.run([*ssh, "mkdir " + remote_dir], check=True, timeout=10)
     try:
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            if "STEP1_TESTS_DONE" in log_path.read_text(errors="replace"):
-                break
-            if proc.poll() is not None:
-                raise RuntimeError("QEMU exited before tests completed")
-            time.sleep(0.2)
-        else:
-            raise RuntimeError(f"QNX test timeout; inspect {log_path}")
+        subprocess.run(["scp", *options, *(str(BUILD / name) for name in files), dest + ":" + remote_dir + "/"], check=True, timeout=60)
+        with log_path.open("wb") as log:
+            subprocess.run([*ssh, f"cd {remote_dir} && chmod 755 * && sh cases.sh 2>&1"], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
     finally:
-        proc.terminate()
-        proc.wait(timeout=10)
+        subprocess.run([*ssh, "cd " + remote_dir + " && rm -f " + " ".join(files) + " && rmdir " + remote_dir], check=True, timeout=10)
+else:
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen([str(QEMU), "-cpu", "max", "-m", "1024", "-smp", "2",
+                                 "-display", "none", "-serial", "stdio", "-monitor", "none",
+                                 "-nic", "none", "-kernel", str(BUILD / "test.bin")],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                if "STEP1_TESTS_DONE" in log_path.read_text(errors="replace"):
+                    break
+                if proc.poll() is not None:
+                    raise RuntimeError("QEMU exited before tests completed")
+                time.sleep(0.2)
+            else:
+                raise RuntimeError(f"QNX test timeout; inspect {log_path}")
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
 
 output = log_path.read_text(errors="replace").replace("\r", "")
 chunks = {}

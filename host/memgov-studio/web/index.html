@@ -790,10 +790,11 @@ $("bench-run").addEventListener("click", async () => {
   const r = await (await fetch("/api/bench")).json();
   $("bench").innerHTML = r.map((c) => c.rows.map((row, i) => {
     const best = Math.min(...c.rows.filter((x) => x.cost != null).map((x) => x.cost));
+    const time = row.including_grid_us ?? row.time_us;
     return `<tr class="${row.cost === best && i > 0 ? "chosen" : ""}"><td>${i ? "" : `<b>${esc(c.case)}</b><div class="why">${esc(c.what)}</div>`}</td><td>${esc(row.planner)}</td>` +
       `<td class="num">${row.cost ?? esc(row.error)}</td><td class="num">${row.min_free_mib != null ? row.min_free_mib + " MiB" : ""}</td>` +
       `<td>${row.keeps_reserve == null ? "" : row.keeps_reserve ? '<span class="status">' + ICON.ok + 'kept</span>' : '<span class="status">' + ICON.warn + 'short</span>'}</td>` +
-      `<td class="num">${row.caps ?? ""}</td><td class="num">${!row.time_us ? "-" : row.time_us < 1000 ? row.time_us + " us" : (row.time_us / 1000).toFixed(1) + " ms"}</td></tr>`;
+      `<td class="num">${row.caps ?? ""}</td><td class="num">${!time ? "-" : time < 1000 ? time + " us" : (time / 1000).toFixed(1) + " ms"}</td></tr>`;
   }).join("")).join("");
 });
 $("theme-btn").addEventListener("click", () => {

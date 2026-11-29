@@ -23,10 +23,17 @@ one bonus.
 |---|---|
 | Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe state file, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); 27/27 integration checks on QNX; engine tests on host and target; 31 studio tests |
 | Design | Fallback ladder with one-click fault injection, live UI with a who-was-in-control timeline, preloaded scenario battery that checks itself, record/replay/report, dry-run, documented API |
-| Potential Impact | Cockpit A/B: 1,774 → 0 cluster frames lost, 32.5 s → 0 s at CRITICAL, < 0.1% CPU; seven automotive use cases recorded on the target |
+| Potential Impact | Original cockpit A/B recorded 1,774 → 0 allocation failures, 33.0 s → 0 s at CRITICAL, and 0.114% of one core with enforcement. Two additional counterbalanced pairs improved the share of attempted frames delivered on time by 48.56 and 49.41 percentage points. |
 | Innovation & AI Creativity | A planner ladder (AI slot → MILP → kernel-side rules → plain QNX) where no level can leave the system worse than the one below it; the solver budgets every process at once. **Weak spot:** the AI advisor slot exists (protocol, deadline, overruling, fallback) but the AI model is not built yet |
 
 ## Self-assessment (0–100, chance of placing)
+
+QNX describes this as its [first global hackathon](https://qnx.software/en/press-release/2026/qnx-launches-global-developer-hackathon).
+Its [earlier winners catalog](https://qnx.software/en/blog/2026/qnx-hackathon-projects-2026h1) lists
+AgniSense for vehicle cockpit safety. [Praxis](https://qnx.software/en/blog/2026/how-hack-the-6ix-winners-built-praxis)
+won first overall and Best Use of QNX at Hack the 6ix with a rehabilitation measurement platform.
+Our benchmark follows that emphasis on a concrete user outcome. It measures how often the instrument
+cluster finishes a frame before its deadline and preserves both sides of each comparison for review.
 
 An honest score against the four equally weighted criteria, assuming a good video. Without a public
 repository and a video the submission is not eligible at all.
@@ -76,7 +83,7 @@ repository and a video the submission is not eligible at all.
 >
 > In a 60-second digital-cockpit scenario on the same QNX 8.0 VM, the cluster renderer lost 1,774
 > frames to failed allocations without enforcement and none with memgov. Free RAM never fell below
-> 236 MiB, against 0.3 MiB without enforcement. memgov used under 0.1% of one core and 3 MiB.
+> 236 MiB, against 0.3 MiB without enforcement. memgov used 0.114% of one core and 3 MiB.
 >
 > QNX files to look at:
 >

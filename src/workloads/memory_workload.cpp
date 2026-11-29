@@ -245,6 +245,8 @@ int main(int argc, char** argv) {
         cleanup_frees = cache->stats().frees - before;
         post_cleanup_owned = cache->stats().live_bytes + cache->stats().retained_bytes;
     }
+    // SSH/serial captures may merge both streams. Flush the final trace row before the summary.
+    if (o.trace && std::fflush(stdout) != 0) { std::perror("trace output"); return 1; }
     FILE* report = (o.trace || o.metrics_csv) ? stderr : stdout;
     std::fprintf(report, "mode=%s pattern=%s seed=%u requests=%u keys=%u bytes=%u interval_ms=%u\n",
         o.trace_only ? "trace-only" : o.mode, o.pattern, o.seed, o.requests, o.keys, o.bytes, o.interval_ms);
