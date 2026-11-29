@@ -24,6 +24,7 @@ fn case(free_mib: f64, tiers: (u32, u32), procs: Vec<ProcObs>) -> Observation {
         bounds_normal: (850, 950),
         bounds_background: (600, 850),
         dry_run: false,
+        crit_exit_pct: None,
         procs,
     }
 }

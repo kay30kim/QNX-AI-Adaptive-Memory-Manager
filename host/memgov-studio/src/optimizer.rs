@@ -82,7 +82,18 @@ pub struct Observation {
     /// memgov itself runs in dry-run (nothing it receives is applied)
     #[allow(dead_code)]
     pub dry_run: bool,
+    /// memgov's CRITICAL exit level, % of RAM free (from its start event), if known
+    pub crit_exit_pct: Option<f64>,
     pub procs: Vec<ProcObs>,
+}
+
+impl Observation {
+    /// The reserve planners keep free: at least `floor`, and never less than memgov's CRITICAL exit
+    /// level plus 16 MiB, so that a forecast error of a few MiB does not land the system in CRITICAL.
+    pub fn reserve(&self, floor: f64) -> f64 {
+        let crit = self.crit_exit_pct.map(|p| self.total as f64 * p / 100.0 + 16.0 * MIB).unwrap_or(0.0);
+        floor.max(crit)
+    }
 }
 
 fn u(v: &Value, k: &str) -> u64 {
@@ -135,6 +146,7 @@ pub fn observe(samples: &[&Value], start: Option<&Value>, window_s: f64) -> Opti
         bounds_normal: bounds(start, "normal", (850, 950)),
         bounds_background: bounds(start, "background", (600, 850)),
         dry_run: last.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+        crit_exit_pct: start.and_then(|s| s.pointer("/config/levels_pct_free/critical_exit")).and_then(Value::as_f64),
         procs,
     })
 }
@@ -176,6 +188,11 @@ impl Model {
         } else {
             d
         }
+    }
+
+    /// Usage is at its cap: what it would take without the cap cannot be observed any more.
+    pub fn pinned(&self) -> bool {
+        self.cap > 0.0 && self.current >= self.cap - 2.0 * MIB
     }
 
     /// A planner may set or remove this process's cap (memgov's own leak and pressure caps stay).
@@ -241,7 +258,17 @@ pub fn models(obs: &Observation) -> Vec<Model> {
         .map(|p| {
             let current = p.series.last().unwrap().1 as f64;
             let peak = p.series.iter().map(|s| s.1).max().unwrap_or(0) as f64;
-            let s = slope(&p.series, 10.0);
+            // A process held at its cap stops growing because of the cap, not because it stopped
+            // wanting memory (censored demand): use its trend from before it reached the cap.
+            let pinned_at = if p.cap > 0 && current >= p.cap as f64 - 2.0 * MIB {
+                p.series.iter().position(|q| q.1 as f64 >= p.cap as f64 - 2.0 * MIB)
+            } else {
+                None
+            };
+            let s = match pinned_at {
+                Some(i) => slope(&p.series[..=i.min(p.series.len() - 1)], 10.0),
+                None => slope(&p.series, 10.0),
+            };
             Model {
                 pid: p.pid,
                 name: p.name.clone(),
@@ -615,6 +642,7 @@ pub mod tests {
             bounds_normal: (850, 950),
             bounds_background: (600, 850),
             dry_run: false,
+            crit_exit_pct: None,
             procs,
         }
     }
@@ -730,6 +758,23 @@ pub mod tests {
         assert!((slope(&leak, 10.0) / MIB - 20.0).abs() < 0.5, "{}", slope(&leak, 10.0) / MIB);
         let slow: Vec<(f64, u64)> = (0..20).map(|i| (i as f64 * 0.5, ((200.0 + 2.5 * i as f64) * MIB) as u64)).collect();
         assert!((slope(&slow, 10.0) / MIB - 5.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn a_process_held_at_its_cap_keeps_its_trend() {
+        // grew 5 MiB/s for 10 s, then held at its 300 MiB cap for 6 s: it still wants 5 MiB/s
+        let s: Vec<(f64, f64)> = (0..32).map(|i| { let t = i as f64 * 0.5; (t, (250.0 + 5.0 * t).min(300.0)) }).collect();
+        let mut p = proc_(7, "hmi-app", Class::Normal, s);
+        p.cap = (300.0 * MIB) as u64;
+        p.cap_reason = "remote".into();
+        let o = obs(300.0, 900, 750, vec![p]);
+        let m = &models(&o)[0];
+        assert!(m.pinned());
+        assert!((m.slope / MIB - 5.0).abs() < 0.3, "{}", m.slope / MIB);
+        let mut o2 = o.clone();
+        o2.crit_exit_pct = Some(15.0);
+        assert!((o2.reserve(128.0 * MIB) / MIB - (1024.0 * 0.15 + 16.0)).abs() < 0.01);
+        assert_eq!(o.reserve(128.0 * MIB), 128.0 * MIB);
     }
 
     #[test]

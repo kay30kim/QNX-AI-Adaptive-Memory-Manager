@@ -171,6 +171,7 @@ pub fn run_mock() {
                     bounds_normal: b("normal", (850, 950)),
                     bounds_background: b("background", (600, 850)),
                     dry_run: false,
+                    crit_exit_pct: None,
                     procs: vec![],
                 };
                 let ms: Vec<Model> = v["models"].as_array().into_iter().flatten().filter_map(Model::from_json).collect();

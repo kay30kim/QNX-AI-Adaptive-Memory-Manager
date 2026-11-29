@@ -386,8 +386,10 @@ fn link_loop(shared: Arc<Shared>, host: String) {
     }
 }
 
-fn settings(a: &Args) -> Settings {
-    Settings { horizon_s: 30, reserve_bytes: a.reserve_mib * optimizer::MIB }
+/// Planning settings for one observation: the reserve is --reserve-mib, raised to memgov's CRITICAL
+/// exit level plus 16 MiB when that is higher.
+fn settings(a: &Args, obs: &optimizer::Observation) -> Settings {
+    Settings { horizon_s: 30, reserve_bytes: obs.reserve(a.reserve_mib * optimizer::MIB) }
 }
 
 /// The solver on its own thread with a deadline (and the fault flags applied).
@@ -395,7 +397,7 @@ fn run_solver(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outc
     let hang = shared.faults.solver_hang.load(Ordering::Relaxed);
     let error = shared.faults.solver_error.load(Ordering::Relaxed);
     let deadline = Duration::from_millis(shared.args.solver_deadline_ms);
-    let reserve = shared.args.reserve_mib;
+    let reserve = settings(&shared.args, obs).reserve_bytes;
     let obs = obs.clone();
     control::run_with_deadline(deadline, move || {
         if hang {
@@ -404,7 +406,7 @@ fn run_solver(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outc
         if error {
             return Err("injected fault: solver error".into());
         }
-        let s = Settings { horizon_s: 30, reserve_bytes: reserve * optimizer::MIB };
+        let s = Settings { horizon_s: 30, reserve_bytes: reserve };
         let t = Instant::now();
         let grid = optimizer::optimize(&obs, &s);
         let grid_us = t.elapsed().as_micros() as u64;
@@ -418,7 +420,7 @@ fn run_solver(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outc
 /// checks the advisor's plan and overrules it when its own is clearly cheaper.
 fn run_advisor(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outcome, String> {
     let mut adv = shared.ctl.lock().unwrap().advisor.take().ok_or("no advisor configured")?;
-    let s = settings(&shared.args);
+    let s = settings(&shared.args, obs);
     let ms = optimizer::models(obs);
     let msg = advisor::observation_message(obs, &ms, &s);
     let t = Instant::now();
@@ -550,7 +552,7 @@ fn cycle(shared: &Arc<Shared>, guards: &mut Guards, started: Instant) -> Option<
         };
         listed.push(json!({"target": p.target, "command": p.command, "reason": p.reason, "verdict": verdict}));
     }
-    let s = settings(&shared.args);
+    let s = settings(&shared.args, &obs);
     let rec = json!({
         "type": "optimizer",
         "t_ns": obs.t_ns,
