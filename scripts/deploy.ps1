@@ -47,7 +47,7 @@ try {
 Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload'), (Join-Path $qnx 'ota-verify'), $imagePath) 'memgov-demo/'
 $install = 'set -e; cd memgov-demo; chmod 755 cluster nav-cache memload mem-hog ota-verify; chmod 644 ota-fixture.bin; ' +
     'link_as() { if ! test $1 -ef $2; then ln -f $1 $2; fi; }; ' +
-    'for n in ota-whole ota-stream; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; ' +
+    'for n in ota-whole ota-stream ota-adaptive; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; ' +
     'for n in camera-pipeline voice-assistant hmi-app telemetry-logger browser map-updater plugin-host ipc-broker; do link_as memload $n; done; ls'
 $listing = Invoke-Vm $HostAddress 'qnxuser' $install
 if ($LASTEXITCODE -ne 0) { throw "Installing workloads failed: $listing" }

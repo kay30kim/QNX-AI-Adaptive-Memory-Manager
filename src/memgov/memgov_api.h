@@ -117,4 +117,19 @@ typedef struct { uint32_t backlog; } memgov_stream_t;
 #define DCMD_MEMGOV_STREAM    __DIOT(_DCMD_MISC, 0x45, memgov_stream_t)
 #define DCMD_MEMGOV_LEASE     __DIOTF(_DCMD_MISC, 0x46, memgov_lease_msg_t)
 
+/* DCMD_MEMGOV_POLICY: the caller's own memory policy, refreshed for this request (memgov re-reads
+ * the caller's program name and applies its rules first, so a process that asks right after exec
+ * gets its real class). A budget-aware process sizes its working set to fit cap_bytes (or
+ * budget_bytes). In dry-run nothing is enforced: enforced is 0 and budget/cap read 0. */
+typedef struct {
+    int32_t cls;            /* enum memgov_class */
+    uint32_t level;         /* enum memgov_level */
+    uint32_t tier;          /* RLIMIT_FREEMEM in force, tenths of a percent (0 = none) */
+    uint32_t enforced;      /* 0 in dry-run */
+    uint64_t budget_bytes;  /* the rule's budget (0 = none) */
+    uint64_t cap_bytes;     /* RLIMIT_DATA cap in force now (0 = none); may be tighter than the budget */
+    uint64_t private_bytes; /* the caller's private memory as memgov reads it now */
+} memgov_policy_t;
+#define DCMD_MEMGOV_POLICY    __DIOF(_DCMD_MISC, 0x47, memgov_policy_t)
+
 #endif

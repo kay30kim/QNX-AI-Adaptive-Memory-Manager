@@ -27,17 +27,18 @@ enum { MG_CRITICAL = 0, MG_NORMAL = 1, MG_BACKGROUND = 2, MG_UNMANAGED = 3, MG_N
 enum { MG_OK = 0, MG_LOW = 1, MG_CRIT = 2 };
 enum { MG_SRC_DEFAULT = 0, MG_SRC_RULE = 1, MG_SRC_REMOTE = 2 };
 enum { MG_ACT_TIER, MG_ACT_CAP, MG_ACT_UNCAP, MG_ACT_TERM, MG_ACT_LEVEL };
-enum { MG_CAP_NONE, MG_CAP_LEAK, MG_CAP_PRESSURE, MG_CAP_REMOTE };
+enum { MG_CAP_NONE, MG_CAP_LEAK, MG_CAP_PRESSURE, MG_CAP_REMOTE, MG_CAP_BUDGET };
 
 static const char *const mg_class_names[MG_NCLASS] __attribute__((unused)) = { "critical", "normal", "background", "unmanaged" };
 static const char *const mg_level_names[3] __attribute__((unused)) = { "ok", "low", "critical" };
 static const char *const mg_action_names[5] __attribute__((unused)) = { "tier", "cap", "uncap", "terminate", "level" };
-static const char *const mg_cap_reason_names[4] __attribute__((unused)) = { "none", "leak", "pressure", "remote" };
+static const char *const mg_cap_reason_names[5] __attribute__((unused)) = { "none", "leak", "pressure", "remote", "budget" };
 
 typedef struct {
     char pattern[MG_NAME];
     int cls;
     int killable;
+    uint64_t budget;                /* RLIMIT_DATA budget from the rule, bytes; 0 = none */
 } mg_rule;
 
 typedef struct {
@@ -66,6 +67,7 @@ typedef struct {
     int pid;
     char name[MG_NAME];
     int cls, src, killable, protected_;
+    uint64_t budget;                /* the rule's memory budget, bytes (0 = none) */
     uint64_t priv;                  /* current private memory, bytes */
     uint64_t hist[MG_HIST], hist_t[MG_HIST];
     int hist_n, hist_head;          /* ring: hist_head is the next slot */
@@ -169,19 +171,34 @@ static inline int mg_config_line(mg_config *c, const char *input, char *err, siz
     mg_trim(key); mg_trim(val);
     uint64_t n = 0;
     if (strcmp(key, "rule") == 0) {
-        /* rule=<pattern>:<class>[:killable] */
+        /* rule=<pattern>:<class>[:killable][:budget=<MiB>] */
         char *a = strchr(val, ':');
         if (!a || c->nrules >= MG_MAX_RULES) { snprintf(err, errn, "bad rule \"%s\"", val); return 0; }
         *a++ = 0;
-        char *b = strchr(a, ':');
-        if (b) *b++ = 0;
+        char *flags = strchr(a, ':');
+        if (flags) *flags++ = 0;
         int cls = mg_class_from_name(a);
         if (cls < 0 || !val[0]) { snprintf(err, errn, "bad rule class \"%s\"", a); return 0; }
-        if (b && strcmp(b, "killable") != 0) { snprintf(err, errn, "bad rule flag \"%s\"", b); return 0; }
+        int killable = 0;
+        uint64_t budget = 0;
+        while (flags && *flags) {
+            char *next = strchr(flags, ':');
+            if (next) *next++ = 0;
+            uint64_t mib = 0;
+            if (strcmp(flags, "killable") == 0) killable = 1;
+            else if (strncmp(flags, "budget=", 7) == 0 && mg_parse_u64(flags + 7, &mib) && mib > 0 && mib < 1024 * 1024) budget = mib * MG_MIB;
+            else { snprintf(err, errn, "bad rule flag \"%s\"", flags); return 0; }
+            flags = next;
+        }
+        if (budget && (cls == MG_CRITICAL || cls == MG_UNMANAGED)) {
+            snprintf(err, errn, "a %s process cannot have a budget", mg_class_names[cls]);
+            return 0;
+        }
         mg_rule *r = &c->rules[c->nrules++];
         snprintf(r->pattern, MG_NAME, "%s", val);
         r->cls = cls;
-        r->killable = b != NULL;
+        r->killable = killable;
+        r->budget = budget;
         return 1;
     }
     if (strcmp(key, "protect") == 0) {
@@ -277,6 +294,7 @@ static inline void mg_classify(const mg_config *c, mg_proc *p) {
         if (mg_glob(c->rules[i].pattern, p->name)) {
             p->cls = c->rules[i].cls;
             p->killable = c->rules[i].killable;
+            p->budget = c->rules[i].budget;
             p->src = MG_SRC_RULE;
             p->protected_ = 0;
             return;
@@ -285,6 +303,7 @@ static inline void mg_classify(const mg_config *c, mg_proc *p) {
     p->protected_ = mg_is_protected(c, p->name);
     p->cls = p->protected_ ? MG_UNMANAGED : c->default_class;
     p->killable = 0;
+    p->budget = 0;
     p->src = MG_SRC_DEFAULT;
 }
 
@@ -420,6 +439,14 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
             }
         }
         if (p->cls == MG_CRITICAL) continue;
+        /* A budget from the configuration is a ceiling the process lives under from the start. */
+        if (p->budget && !p->cap) {
+            mg_action *a = mg_push(out, max, &n, MG_ACT_CAP, p->pid, 0, p->budget);
+            if (a) {
+                snprintf(a->reason, MG_REASON, "budget: the rule for %s gives it %llu MiB", p->name, (unsigned long long)(p->budget / MG_MIB));
+                p->cap = p->budget; p->cap_reason = MG_CAP_BUDGET; p->cap_ns = now;
+            }
+        }
         uint64_t span = 0, growth = mg_leak_growth(c, p, now, &span);
         if (growth && !p->leak) {
             p->leak = 1;
@@ -434,9 +461,10 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
             }
         }
         int pressure = (st->level >= MG_LOW && p->cls == MG_BACKGROUND) || (st->level == MG_CRIT && p->cls == MG_NORMAL);
-        if (pressure && !p->cap) {
-            uint64_t v = mg_freeze_value(c, p);
-            mg_action *a = mg_push(out, max, &n, MG_ACT_CAP, p->pid, 0, v);
+        uint64_t frz = mg_freeze_value(c, p);
+        if (pressure && (!p->cap || (p->cap_reason == MG_CAP_BUDGET && frz < p->cap))) {
+            uint64_t v = frz;
+            mg_action *a = mg_push(out, max, &n, MG_ACT_CAP, p->pid, p->cap, v);
             if (a) {
                 snprintf(a->reason, MG_REASON, "pressure %s: %s processes frozen at current usage", mg_level_names[st->level], mg_class_names[p->cls]);
                 p->cap = v; p->cap_reason = MG_CAP_PRESSURE; p->cap_ns = now;
@@ -446,11 +474,12 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
         /* A process frozen again and again waits longer each time: 1x, 2x, 4x ... 16x the cooldown. */
         uint64_t wait = c->unfreeze_cooldown_ns << (p->freezes > 1 ? (p->freezes - 1 < 4 ? p->freezes - 1 : 4) : 0);
         if (!pressure && p->cap && p->cap_reason == MG_CAP_PRESSURE && st->level == MG_OK && now - p->cap_ns >= wait) {
-            mg_action *a = mg_push(out, max, &n, MG_ACT_UNCAP, p->pid, p->cap, 0);
+            /* released back to its budget, if the rule gives one */
+            mg_action *a = mg_push(out, max, &n, p->budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, p->budget);
             if (a) {
-                snprintf(a->reason, MG_REASON, "pressure cleared; released after %llu ms frozen (freeze #%d)",
-                         (unsigned long long)((now - p->cap_ns) / MG_MS), p->freezes);
-                p->cap = 0; p->cap_reason = MG_CAP_NONE; p->cap_ns = now;
+                snprintf(a->reason, MG_REASON, "pressure cleared; released after %llu ms frozen (freeze #%d)%s",
+                         (unsigned long long)((now - p->cap_ns) / MG_MS), p->freezes, p->budget ? ", back to its budget" : "");
+                p->cap = p->budget; p->cap_reason = p->budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
             }
         }
     }
@@ -505,10 +534,12 @@ static inline int mg_remote_set_proc(const mg_config *c, mg_state *st, mg_proc *
     uint64_t new_cap = cap < 0 ? p->cap : (uint64_t)cap;
     int clamped = 0;
     if (cap > 0 && new_cap < c->cap_min) { new_cap = c->cap_min; clamped = 1; }
+    /* The rule's budget is a ceiling: a remote cap can only be tighter, and removing it restores it. */
+    if (cap >= 0 && p->budget && (new_cap == 0 || new_cap > p->budget)) { new_cap = p->budget; clamped = 2; }
     int new_cls = cls < 0 ? p->cls : cls;
     snprintf(msg, msgn, "%s%s (%d): class %s -> %s, cap %llu -> %llu%s", dry_run ? "dry-run, would set " : "", p->name, p->pid,
              mg_class_names[p->cls], mg_class_names[new_cls], (unsigned long long)p->cap, (unsigned long long)new_cap,
-             clamped ? " (raised to cap.min)" : "");
+             clamped == 1 ? " (raised to cap.min)" : clamped == 2 ? " (kept within its budget)" : "");
     if (dry_run) return 0;
     p->remote_ns = now;
     if (new_cls != p->cls) { p->cls = new_cls; p->src = MG_SRC_REMOTE; }
@@ -520,7 +551,7 @@ static inline int mg_remote_set_proc(const mg_config *c, mg_state *st, mg_proc *
         cap_action->new_value = new_cap;
         *has_cap_action = 1;
         p->cap = new_cap;
-        p->cap_reason = new_cap ? MG_CAP_REMOTE : MG_CAP_NONE;
+        p->cap_reason = !new_cap ? MG_CAP_NONE : (p->budget && new_cap == p->budget) ? MG_CAP_BUDGET : MG_CAP_REMOTE;
         p->cap_ns = now;
     }
     return 0;
@@ -603,10 +634,10 @@ static inline int mg_fallback(mg_config *c, const uint32_t base[MG_NCLASS], mg_p
     for (int i = 0; i < nprocs; ++i) {
         mg_proc *p = &procs[i];
         if (!p->cap || p->cap_reason != MG_CAP_REMOTE) continue;
-        mg_action *a = mg_push(out, max, &n, MG_ACT_UNCAP, p->pid, p->cap, 0);
+        mg_action *a = mg_push(out, max, &n, p->budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, p->budget);
         if (!a) break;
-        snprintf(a->reason, MG_REASON, "controller gone: remote cap removed, memgov rules decide again");
-        p->cap = 0; p->cap_reason = MG_CAP_NONE; p->cap_ns = now;
+        snprintf(a->reason, MG_REASON, "controller gone: remote cap removed%s, memgov rules decide again", p->budget ? " (back to its budget)" : "");
+        p->cap = p->budget; p->cap_reason = p->budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
         p->remote_ns = 0;               /* the next controller is not held back by the old cooldown */
     }
     if (tiers_reverted) *tiers_reverted = t;

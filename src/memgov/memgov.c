@@ -511,6 +511,23 @@ static void emit_sample(uint64_t now) {
     record_end(&j, "sample");
 }
 
+/* Re-reads a process's program name; after an exec it is classified again from the rules. */
+static void recheck_name(int i) {
+    char name[MG_NAME];
+    if (read_name(procs[i].pid, name, sizeof name) != 0 || strcmp(name, procs[i].name) == 0) return;
+    char old[MG_NAME];
+    snprintf(old, sizeof old, "%s", procs[i].name);
+    snprintf(procs[i].name, MG_NAME, "%s", name);
+    if (procs[i].src != MG_SRC_REMOTE) mg_classify(&cfg, &procs[i]);
+    if (procs[i].pid == getpid()) { procs[i].protected_ = 1; procs[i].cls = MG_UNMANAGED; }
+    disarm_grow(i);
+    char extra[128];
+    jbuf ej = { extra, sizeof extra, 0, 0 };
+    jb(&ej, "\"old_name\":");
+    jb_str(&ej, old);
+    emit_proc_event("process_exec", &procs[i], procs[i].pid, extra);
+}
+
 static void on_tick_work(uint64_t now) {
     if (mg_lease_expired(&lease, now)) {
         char why[96];
@@ -528,20 +545,7 @@ static void on_tick_work(uint64_t now) {
          * QNX sends a create event for the shell but keeps the PID across exec. */
         if (qs[i].name_checks > 0 || !strcmp(procs[i].name, "sh") || !strcmp(procs[i].name, "ksh")) {
             if (qs[i].name_checks > 0) qs[i].name_checks--;
-            char name[MG_NAME];
-            if (read_name(procs[i].pid, name, sizeof name) == 0 && strcmp(name, procs[i].name) != 0) {
-                char old[MG_NAME];
-                snprintf(old, sizeof old, "%s", procs[i].name);
-                snprintf(procs[i].name, MG_NAME, "%s", name);
-                if (procs[i].src != MG_SRC_REMOTE) mg_classify(&cfg, &procs[i]);
-                if (procs[i].pid == getpid()) { procs[i].protected_ = 1; procs[i].cls = MG_UNMANAGED; }
-                disarm_grow(i);
-                char extra[128];
-                jbuf ej = { extra, sizeof extra, 0, 0 };
-                jb(&ej, "\"old_name\":");
-                jb_str(&ej, old);
-                emit_proc_event("process_exec", &procs[i], procs[i].pid, extra);
-            }
+            recheck_name(i);
         }
     }
     run_rules(now, "tick", now);
@@ -857,6 +861,34 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
         out = sizeof(memgov_result_t);
         break;
     }
+    case (unsigned)DCMD_MEMGOV_POLICY: {
+        /* The caller's own policy, made current first: its name (it may have just exec'd), its
+         * private memory and the rules (which apply its tier and budget). */
+        int pid = ctp->info.pid;
+        int i = find_proc(pid);
+        if (i < 0) i = add_proc(pid, now, "process_found");
+        if (i < 0) return ESRCH;
+        recheck_name(i);
+        long long v = value_now(qs[i].read_id);
+        if (v >= 0) mg_hist_push(&procs[i], now, (uint64_t)v);
+        run_rules(now, "request", now);
+        i = find_proc(pid);
+        if (i < 0) return ESRCH;
+        memgov_policy_t *pol = data;
+        memset(pol, 0, sizeof *pol);
+        mg_proc *p = &procs[i];
+        pol->cls = p->protected_ ? MEMGOV_CLASS_UNMANAGED : p->cls;
+        pol->level = (uint32_t)st.level;
+        pol->enforced = !dry_run;
+        if (!dry_run) {
+            pol->tier = p->tier_set ? p->tier_applied : 0;
+            pol->budget_bytes = p->budget;
+            pol->cap_bytes = p->cap;
+        }
+        pol->private_bytes = p->priv;
+        out = sizeof *pol;
+        break;
+    }
     case (unsigned)DCMD_MEMGOV_STREAM: {
         uint32_t backlog = in >= sizeof(memgov_stream_t) ? ((memgov_stream_t *)data)->backlog : 0;
         uint64_t avail = ring_next - ring_oldest();
@@ -1030,7 +1062,8 @@ int main(int argc, char **argv) {
         for (int r = 0; r < cfg.nrules; ++r) {
             jb(&j, "%s{\"pattern\":", r ? "," : "");
             jb_str(&j, cfg.rules[r].pattern);
-            jb(&j, ",\"class\":\"%s\",\"killable\":%d}", mg_class_names[cfg.rules[r].cls], cfg.rules[r].killable);
+            jb(&j, ",\"class\":\"%s\",\"killable\":%d,\"budget\":%llu}", mg_class_names[cfg.rules[r].cls], cfg.rules[r].killable,
+               (unsigned long long)cfg.rules[r].budget);
         }
         jb(&j, "]}");
         if (restart_note) { jb(&j, ",\"restart_note\":"); jb_str(&j, restart_note); }

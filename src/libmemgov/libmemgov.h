@@ -93,6 +93,18 @@ static inline int memgov_wait(memgov_client_t *c, unsigned timeout_ms) {
 }
 
 /* Reports released bytes and up to MEMGOV_REPORT_ITEMS named counters. */
+/* The calling process's own policy (class, tier, budget, cap in force, level). No subscription is
+ * needed. Returns 0, or -1 if memgov is not running. A budget-aware process sizes its working set
+ * from cap_bytes (or budget_bytes) minus private_bytes. */
+static inline int memgov_my_policy(memgov_policy_t *out) {
+    int fd = open(MEMGOV_PATH, O_RDONLY);
+    if (fd == -1) return -1;
+    int err = devctl(fd, DCMD_MEMGOV_POLICY, out, sizeof *out, NULL);
+    close(fd);
+    if (err != EOK) { errno = err; return -1; }
+    return 0;
+}
+
 static inline int memgov_report(memgov_client_t *c, uint64_t released, int count, const char *const *keys, const int64_t *values) {
     if (c->fd == -1) return -1;
     memgov_report_t r;

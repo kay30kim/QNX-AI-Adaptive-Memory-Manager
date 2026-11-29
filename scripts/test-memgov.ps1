@@ -136,5 +136,19 @@ $out = Remote 'root' 'slay -s TERM memgov-guard; sleep 2; tail -2 /tmp/memgov-te
 Check 'stopping the guard stops memgov cleanly' ($out -match 'limits restored' -and ($out -split "`n" | Select-Object -Last 1).Trim() -eq '0') $out
 Remote 'root' 'slay -s TERM media-indexer >/dev/null 2>&1; sleep 1; grep pages_free /proc/vm/stats' | Write-Host
 
+Write-Host "`n== budgets and DCMD_MEMGOV_POLICY (needs scripts\deploy.ps1 for ota-adaptive and its fixture)"
+$ErrorActionPreference = 'Continue'
+& scp @Ssh (Join-Path $Root 'config\memgov-battery.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+$ErrorActionPreference = 'Stop'
+$out = Remote 'root' "cd $Dir; rm -f /dev/shmem/memgov.state; (nohup ./memgov -c memgov-battery.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; echo started"
+$out = Remote 'qnxuser' 'cd memgov-demo && ./ota-adaptive adaptive ota-fixture.bin'
+$r = ($out -split "`n") | Where-Object { $_ -match '^\{"strategy"' } | Select-Object -Last 1 | ConvertFrom-Json
+Check 'a budget-aware process learns its 2 MiB budget from memgov' ($r -and $r.memgov -eq 'enforcing' -and $r.limit_bytes -eq 2097152) $out
+Check 'it sizes its buffer to fit and still verifies the whole image' ($r -and $r.buffer_bytes -le 1048576 -and $r.bytes -eq 8388645 -and $r.crc32 -eq 3953109707) $out
+$out = Remote 'root' 'slay -s TERM memgov; sleep 1; grep -c budget /tmp/memgov-test.log; echo done'
+$out = Remote 'qnxuser' 'cd memgov-demo && ./ota-adaptive adaptive ota-fixture.bin'
+$r = ($out -split "`n") | Where-Object { $_ -match '^\{"strategy"' } | Select-Object -Last 1 | ConvertFrom-Json
+Check 'without memgov the same program buffers the whole image (no budget, same CRC)' ($r -and $r.memgov -eq 'absent' -and $r.buffer_bytes -eq 8388645 -and $r.crc32 -eq 3953109707) $out
+
 Write-Host "`n$script:passed passed, $script:failed failed"
 exit $script:failed
