@@ -1,0 +1,14 @@
+[package]
+name = "memgov-studio"
+version = "0.1.0"
+edition = "2021"
+description = "Host viewer, recorder and policy optimizer for memgov on QNX 8.0"
+license = "MIT"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
