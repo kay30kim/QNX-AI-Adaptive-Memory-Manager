@@ -1,0 +1,109 @@
+{
+  "mode": "managed",
+  "name": "slow-leak",
+  "pass": true,
+  "results": [
+    {
+      "actual": 0.0,
+      "metric": "cluster_frames_lost_to_memory",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical renderer never loses a frame to memory"
+    },
+    {
+      "actual": 0.0,
+      "metric": "failed_allocations.camera-pipeline",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical camera never fails an allocation"
+    },
+    {
+      "actual": 0.0,
+      "metric": "time_critical_ns",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "free RAM never falls below the CRITICAL level"
+    },
+    {
+      "actual": 2.0,
+      "metric": "caps_by_source.solver",
+      "op": ">=",
+      "pass": true,
+      "value": 1.0,
+      "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
+    }
+  ],
+  "session": "sessions\\20261129-131227-slow-leak-managed",
+  "summary": {
+    "caps": 2,
+    "caps_by_class": {
+      "normal": 2
+    },
+    "caps_by_process": {
+      "hmi-app": 2
+    },
+    "caps_by_source": {
+      "solver": 2
+    },
+    "cluster_frames": 5357,
+    "cluster_frames_late": 171,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 3223467,
+    "decision_latency_p50_ns": 3186102,
+    "decision_latency_p99_ns": 3223467,
+    "decisions": 10,
+    "decisions_applied": 10,
+    "decisions_refused": 0,
+    "duration_ns": 91500649454,
+    "failed_allocations": {
+      "camera-pipeline": 0,
+      "cluster": 0,
+      "hmi-app": 463
+    },
+    "free_trigger_latency_max_ns": 92576,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 2,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 77265824,
+    "memgov_cpu_percent_x1000": 84,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 176291840,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 18,
+    "optimizer_median_us": 14141,
+    "optimizer_proposals": 5,
+    "optimizer_sent": 4,
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "camera-pipeline": 51015680,
+      "cluster": 4751360,
+      "hmi-app": 633061376
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "planners": {
+      "milp": 18
+    },
+    "samples": 184,
+    "session": "20261129-131227-slow-leak-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 4,
+    "tier_changes_by_request": 2,
+    "time_critical_ns": 0,
+    "time_low_ns": 42503978115,
+    "uncaps": 0
+  },
+  "title": "A slow leak the rules cannot see",
+  "vm_after": "pages_free=0x3441f (836.121MB)"
+}

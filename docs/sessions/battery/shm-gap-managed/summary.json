@@ -1,0 +1,15 @@
+{
+  "decisions": 6,
+  "duration_ns": 49171083810,
+  "ended_utc": "20261129-131815",
+  "extra": {
+    "mode": "managed",
+    "pass": true,
+    "scenario": "shm-gap",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29956646271185,
+  "last_t_ns": 30005817354995,
+  "records": 246,
+  "samples": 95
+}

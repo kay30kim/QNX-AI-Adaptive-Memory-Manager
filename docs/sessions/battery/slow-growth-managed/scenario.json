@@ -1,0 +1,95 @@
+{
+  "mode": "managed",
+  "name": "slow-growth",
+  "pass": true,
+  "results": [
+    {
+      "actual": 0.0,
+      "metric": "caps_by_process.telemetry-logger",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "slow legitimate growth is never capped"
+    },
+    {
+      "actual": 0.0,
+      "metric": "failed_allocations.telemetry-logger",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the logger never fails an allocation"
+    },
+    {
+      "actual": 0.0,
+      "metric": "cluster_frames_lost_to_memory",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical renderer never loses a frame to memory"
+    }
+  ],
+  "session": "sessions\\20261129-131616-slow-growth-managed",
+  "summary": {
+    "caps": 0,
+    "caps_by_class": {},
+    "caps_by_process": {},
+    "caps_by_source": {},
+    "cluster_frames": 3518,
+    "cluster_frames_late": 125,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 5887086,
+    "decision_latency_p50_ns": 5869532,
+    "decision_latency_p99_ns": 5887086,
+    "decisions": 3,
+    "decisions_applied": 3,
+    "decisions_refused": 0,
+    "duration_ns": 62000199061,
+    "failed_allocations": {
+      "camera-pipeline": 0,
+      "cluster": 0,
+      "telemetry-logger": 0
+    },
+    "free_trigger_latency_max_ns": null,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 0,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 38223137,
+    "memgov_cpu_percent_x1000": 61,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 693542912,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "optimizer_cycles": 13,
+    "optimizer_median_us": 1182,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "camera-pipeline": 51015680,
+      "cluster": 4751360,
+      "telemetry-logger": 124559360
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "planners": {
+      "milp": 13
+    },
+    "samples": 125,
+    "session": "20261129-131616-slow-growth-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 3,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 0,
+    "time_low_ns": 0,
+    "uncaps": 0
+  },
+  "title": "Legitimate slow growth (no false positives)",
+  "vm_after": "pages_free=0x3441e (836.117MB)"
+}

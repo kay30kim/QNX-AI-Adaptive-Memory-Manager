@@ -1,0 +1,81 @@
+{
+  "created_utc": "20261129-131227",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "hmi-app (normal class) leaks 5 MiB/s from 280 MiB: below memgov's leak detector (32 MiB in 5 s), and normal processes are only frozen at CRITICAL. With memgov's rules alone the system reaches CRITICAL before anything stops it; the planner's 30 s forecast gives the app a budget before the reserve is touched. Runs twice: rules only, then managed.",
+    "expect": [
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "value": 0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "metric": "time_critical_ns",
+        "op": "==",
+        "value": 0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "metric": "caps_by_source.solver",
+        "op": ">=",
+        "value": 1,
+        "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
+      }
+    ],
+    "modes": [
+      "rules",
+      "managed"
+    ],
+    "name": "slow-leak",
+    "seconds": 90,
+    "title": "A slow leak the rules cannot see",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--pattern",
+          "steady",
+          "--base-mib",
+          "48",
+          "--churn-ms",
+          "33",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "camera-pipeline"
+      },
+      {
+        "args": [
+          "--pattern",
+          "leak",
+          "--base-mib",
+          "280",
+          "--rate-mib",
+          "5",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "hmi-app"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

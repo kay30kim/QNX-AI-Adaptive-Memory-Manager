@@ -1,0 +1,117 @@
+{
+  "created_utc": "20261129-131821",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "advisor": true,
+    "config": "memgov-battery.conf",
+    "description": "The cockpit workload while each controller in turn fails: the AI advisor hangs (10 s), then the solver hangs (20 s); faults clear (28 s) and the ladder climbs back on its own probes; the whole studio hangs for 8 s (55 s), so memgov's lease expires; finally memgov itself hangs (72 s) and memgov-guard restarts it. Control must step down one level each time and the cluster must keep every frame.",
+    "expect": [
+      {
+        "metric": "control_fallbacks",
+        "op": ">=",
+        "value": 2,
+        "why": "advisor -> solver and solver -> rules both happen"
+      },
+      {
+        "metric": "control_recoveries",
+        "op": ">=",
+        "value": 1,
+        "why": "the ladder climbs back after the faults clear"
+      },
+      {
+        "metric": "lease_fallbacks",
+        "op": ">=",
+        "value": 2,
+        "why": "memgov falls back when the lease is released and when it expires"
+      },
+      {
+        "metric": "memgov_restarts",
+        "op": ">=",
+        "value": 1,
+        "why": "memgov-guard restarts the hung memgov"
+      },
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "faults": [
+      {
+        "at_s": 10,
+        "fault": "advisor-hang"
+      },
+      {
+        "at_s": 20,
+        "fault": "solver-hang"
+      },
+      {
+        "at_s": 28,
+        "fault": "clear"
+      },
+      {
+        "at_s": 55,
+        "fault": "studio-hang 8"
+      },
+      {
+        "at_s": 72,
+        "fault": "memgov-hang"
+      }
+    ],
+    "name": "fallback-drill",
+    "seconds": 90,
+    "title": "Fallback ladder drill",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "nav-cache"
+      },
+      {
+        "args": [
+          "--pattern",
+          "leak",
+          "--base-mib",
+          "8",
+          "--rate-mib",
+          "4",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "plugin-host"
+      },
+      {
+        "args": [
+          "--pattern",
+          "randomwalk",
+          "--base-mib",
+          "40",
+          "--peak-mib",
+          "200",
+          "--step-mib",
+          "30",
+          "--seed",
+          "5",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "browser"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

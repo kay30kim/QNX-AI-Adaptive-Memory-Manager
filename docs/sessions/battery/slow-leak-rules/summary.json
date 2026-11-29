@@ -1,0 +1,15 @@
+{
+  "decisions": 9,
+  "duration_ns": 93805061568,
+  "ended_utc": "20261129-131221",
+  "extra": {
+    "mode": "rules",
+    "pass": true,
+    "scenario": "slow-leak",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29557621582802,
+  "last_t_ns": 29651426644370,
+  "records": 511,
+  "samples": 185
+}

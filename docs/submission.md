@@ -21,16 +21,29 @@ one bonus.
 
 | Criterion | Evidence |
 |---|---|
-| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps; 18/18 integration checks on QNX; engine tests on host and target |
-| Design | One-command demo, live UI, record/replay/report, dry-run, documented API |
-| Potential Impact | Cockpit A/B: 1,756 → 0 cluster frames lost, 32 s → 0 s at CRITICAL, 0.12% CPU overhead |
-| Innovation & AI Creativity | Kernel-enforced tiers plus a predictive optimizer that froze a leak 1.6 s after it started; AI advisor designed behind the same guards (not implemented yet) |
+| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe state file, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); 27/27 integration checks on QNX; engine tests on host and target; 31 studio tests |
+| Design | Fallback ladder with one-click fault injection, live UI with a who-was-in-control timeline, preloaded scenario battery that checks itself, record/replay/report, dry-run, documented API |
+| Potential Impact | Cockpit A/B: 1,774 → 0 cluster frames lost, 32.5 s → 0 s at CRITICAL, < 0.1% CPU; seven automotive use cases recorded on the target |
+| Innovation & AI Creativity | A planner ladder (AI slot → MILP → kernel-side rules → plain QNX) where no level can leave the system worse than the one below it; the solver budgets every process at once. **Weak spot:** the AI advisor slot exists (protocol, deadline, overruling, fallback) but the AI model is not built yet |
+
+## Self-assessment (0–100, chance of placing)
+
+An honest score against the four equally weighted criteria, assuming a good video. Without a public
+repository and a video the submission is not eligible at all.
+
+| Criterion | Before the solver and ladder | Now | What would raise it |
+|---|---|---|---|
+| Technological Implementation | 20/25 | 23/25 | Real hardware (Raspberry Pi 4 with QNX 8.0) |
+| Design | 17/25 | 20/25 | Video polish; README screenshots of the ladder |
+| Potential Impact | 17/25 | 18/25 | Hardware run; a scenario sized for a real cockpit SoC |
+| Innovation & AI Creativity | 10/25 | 13/25 | Plug a real AI model into the advisor slot (Claude API or a local model), checked by the solver as designed |
+| **Total** | **64** | **74** | about 85 with the AI advisor and a hardware video |
 
 ## Requirements checklist (Official Rules §4, "Submission Requirements")
 
 | Requirement | Status |
 |---|---|
-| Public GitHub/GitLab/Bitbucket repository with all source, assets and instructions | Code is in branch `nico/memory` of `kay30kim/QNX-AI-Adaptive-Memory-Manager`. **To do:** push, merge into `main`, make the repository public |
+| Public GitHub/GitLab/Bitbucket repository with all source, assets and instructions | Code is in branch `nico/memory` of `kay30kim/QNX-AI-Adaptive-Memory-Manager` (pushed 2026-11-29). **To do:** merge into `main`, make the repository public |
 | Open-source license detectable in the repository's About section | `LICENSE` (MIT) added. **To do:** check that GitHub shows "MIT license" in About after the push |
 | Shows that it genuinely builds for or runs on QNX 8.0 | qcc build script, QNX-specific source (`src/memgov`), test outputs, recorded sessions from the target |
 | Build and run instructions with QNX version, target and toolchain | README "Build and run" (QNX 8.0.0 x86_64, VirtualBox VM, SDP 8.0 qcc `gcc_ntox86_64`) |
@@ -55,17 +68,19 @@ one bonus.
 > - process-creation and process-death events;
 > - pulses that warn cooperative processes to release caches.
 >
-> memgov studio, a Rust tool on the host, shows the system live, records and replays sessions,
-> compares runs, and runs a predictive optimizer that simulates the next 30 seconds for every policy
-> set and proposes the best one through the same guards.
+> memgov studio, a Rust tool on the host, plans on a fallback ladder: an AI advisor slot, then a MILP
+> solver (HiGHS) that gives every process a RAM budget for the next 30 seconds, then memgov's own rules,
+> then plain QNX. A controller that hangs or fails hands control down within seconds: the studio holds
+> a lease that memgov revokes by itself, and memgov-guard clears every limit and restarts memgov if it
+> hangs. A preloaded battery of seven automotive scenarios runs on the target and checks itself.
 >
-> In a 60-second digital-cockpit scenario on the same QNX 8.0 VM, the cluster renderer lost 1,756
+> In a 60-second digital-cockpit scenario on the same QNX 8.0 VM, the cluster renderer lost 1,774
 > frames to failed allocations without enforcement and none with memgov. Free RAM never fell below
-> 240 MiB, against 1.4 MiB without enforcement. memgov used 0.12% of one core and 2.9 MiB, and applied
-> decisions with a median latency of 62 µs.
+> 236 MiB, against 0.3 MiB without enforcement. memgov used under 0.1% of one core and 3 MiB.
 >
 > QNX files to look at:
 >
-> - `src/memgov/memgov.c`: `resmgr_attach`, `procmgr_value_notify_add`, `procmgr_event_notify_add`, `prlimit`, `MsgDeliverEvent`;
+> - `src/memgov/memgov.c`: `resmgr_attach`, `procmgr_value_notify_add`, `procmgr_event_notify_add`, `prlimit`, `MsgDeliverEvent`, the control lease;
+> - `src/memgov/memgov_guard.c`: `TimerTimeout`, `posix_spawn`, stale-limit recovery;
 > - `src/libmemgov/libmemgov.h`;
 > - `scripts/build-qnx.ps1` (qcc, SDP 8.0).

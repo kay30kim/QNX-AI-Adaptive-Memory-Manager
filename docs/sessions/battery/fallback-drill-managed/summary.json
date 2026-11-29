@@ -1,0 +1,15 @@
+{
+  "decisions": 36,
+  "duration_ns": 94590709734,
+  "ended_utc": "20261129-131955",
+  "extra": {
+    "mode": "managed",
+    "pass": true,
+    "scenario": "fallback-drill",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 30011050216495,
+  "last_t_ns": 30105640926229,
+  "records": 675,
+  "samples": 180
+}

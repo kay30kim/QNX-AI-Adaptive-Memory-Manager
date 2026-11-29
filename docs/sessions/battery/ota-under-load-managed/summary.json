@@ -1,0 +1,15 @@
+{
+  "decisions": 28,
+  "duration_ns": 54003267249,
+  "ended_utc": "20261129-131611",
+  "extra": {
+    "mode": "managed",
+    "pass": true,
+    "scenario": "ota-under-load",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29827055154130,
+  "last_t_ns": 29881058421379,
+  "records": 464,
+  "samples": 105
+}
