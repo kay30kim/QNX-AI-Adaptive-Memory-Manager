@@ -73,6 +73,41 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
     opt_us.sort_unstable();
     let proposals: Vec<&Value> = opt.iter().flat_map(|o| o["proposals"].as_array().into_iter().flatten()).collect();
 
+    // Per-process numbers for the scenario expectations (maps keyed by process name).
+    let mut peak = serde_json::Map::new();
+    for p in samples.iter().flat_map(|s| s["procs"].as_array().into_iter().flatten()) {
+        if p["protected"].as_i64().unwrap_or(0) != 0 || p["class"] == "unmanaged" {
+            continue;
+        }
+        let name = p["name"].as_str().unwrap_or("?").to_string();
+        let v = u(p, "private").max(peak.get(&name).and_then(Value::as_u64).unwrap_or(0));
+        peak.insert(name, json!(v));
+    }
+    let mut fails = serde_json::Map::new();
+    for r in recs.iter().filter(|r| r["type"] == "event" && r["kind"] == "report") {
+        let name = r["subscriber"].as_str().or_else(|| r["name"].as_str()).unwrap_or("?").to_string();
+        let f = r["items"]["fails"].as_u64().or_else(|| r["items"]["alloc_fail"].as_u64());
+        if let Some(f) = f {
+            let v = f.max(fails.get(&name).and_then(Value::as_u64).unwrap_or(0));
+            fails.insert(name, json!(v));
+        }
+    }
+    let mut caps_by_process = serde_json::Map::new();
+    let mut caps_by_class = serde_json::Map::new();
+    let mut caps_by_source = serde_json::Map::new();
+    let applied_caps = decisions.iter().filter(|d| d["action"] == "cap" && (d["applied"] == true || d["dry_run"] == true) && d["rejected"] != true);
+    for d in applied_caps {
+        for (map, key) in [(&mut caps_by_process, "name"), (&mut caps_by_class, "class"), (&mut caps_by_source, "source")] {
+            let k = d[key].as_str().unwrap_or("?").to_string();
+            let n = map.get(&k).and_then(Value::as_u64).unwrap_or(0) + 1;
+            map.insert(k, json!(n));
+        }
+    }
+    let control: Vec<&Value> = recs.iter().filter(|r| r["type"] == "control").collect();
+    let event_kind = |k: &str| recs.iter().filter(|r| r["type"] == "event" && r["kind"] == k).count();
+    let restarts = recs.iter().filter(|r| r["type"] == "event" && r["kind"] == "start" && r.get("restart_note").is_some()).count();
+    let stale_cleared: u64 = recs.iter().filter(|r| r["type"] == "event" && r["kind"] == "stale_limits_cleared").map(|r| u(r, "cleared")).sum();
+
     Ok(json!({
         "session": dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         "memgov_mode": if dry_run { "dry-run (observe only)" } else { "enforcing" },
@@ -98,6 +133,18 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
         "memgov_private_bytes_max": mg_private,
         "optimizer_cycles": opt.len(), "optimizer_median_us": pct(&opt_us, 0.5),
         "optimizer_proposals": proposals.len(), "optimizer_sent": proposals.iter().filter(|p| p["verdict"] == "sent").count(),
+        "planners": opt.iter().fold(serde_json::Map::new(), |mut m, o| {
+            let k = o["planner"].as_str().unwrap_or("grid").to_string();
+            let n = m.get(&k).and_then(Value::as_u64).unwrap_or(0) + 1;
+            m.insert(k, json!(n));
+            m
+        }),
+        "peak_private": peak, "failed_allocations": fails,
+        "caps_by_process": caps_by_process, "caps_by_class": caps_by_class, "caps_by_source": caps_by_source,
+        "control_fallbacks": control.iter().filter(|c| c["event"] == "fallback").count(),
+        "control_recoveries": control.iter().filter(|c| c["event"] == "recovered").count(),
+        "lease_fallbacks": event_kind("fallback"),
+        "memgov_restarts": restarts, "stale_limits_cleared": stale_cleared,
     }))
 }
 
