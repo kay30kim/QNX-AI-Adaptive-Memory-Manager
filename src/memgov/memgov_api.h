@@ -1,0 +1,102 @@
+/*
+ * memgov_api.h - the /dev/memgov interface, shared by memgov, memgovctl and libmemgov.
+ *
+ * Every message is a devctl() on a file descriptor opened on /dev/memgov.
+ * Sizes are exact bytes. Tiers are RLIMIT_FREEMEM values in tenths of a percent of total RAM
+ * (0 = unlimited).
+ */
+#ifndef MEMGOV_API_H
+#define MEMGOV_API_H
+
+#include <stdint.h>
+#include <devctl.h>
+#include <sys/siginfo.h>
+
+#define MEMGOV_PATH        "/dev/memgov"
+#define MEMGOV_API_VERSION 1
+
+/* Pressure levels, in order of severity. */
+enum memgov_level { MEMGOV_LEVEL_OK = 0, MEMGOV_LEVEL_LOW = 1, MEMGOV_LEVEL_CRITICAL = 2 };
+
+/* Memory classes. UNMANAGED processes are observed but never changed. */
+enum memgov_class {
+    MEMGOV_CLASS_CRITICAL = 0,
+    MEMGOV_CLASS_NORMAL = 1,
+    MEMGOV_CLASS_BACKGROUND = 2,
+    MEMGOV_CLASS_UNMANAGED = 3,
+    MEMGOV_CLASS_COUNT = 4
+};
+
+/* DCMD_MEMGOV_SUBSCRIBE: be told when the pressure level changes.
+ * Register the event first with MsgRegisterEvent(&event, fd). If the event is updateable
+ * (SIGEV_MAKE_UPDATEABLE), its value carries the new level. */
+typedef struct {
+    struct sigevent event;
+    char name[32];          /* shown in telemetry; defaults to the executable name */
+    uint32_t flags;         /* reserved, 0 */
+} memgov_subscribe_t;
+
+/* DCMD_MEMGOV_STATUS */
+typedef struct {
+    uint32_t version;       /* MEMGOV_API_VERSION */
+    uint32_t level;         /* enum memgov_level */
+    uint64_t t_ns;          /* CLOCK_MONOTONIC */
+    uint64_t total_bytes;
+    uint64_t free_bytes;
+    uint64_t seq;           /* sequence number of the next telemetry record */
+    uint32_t tracked;       /* processes observed */
+    uint32_t subscribers;
+    uint32_t tier[MEMGOV_CLASS_COUNT];
+    uint32_t dry_run;       /* 1: decisions are logged, never applied */
+    uint32_t interval_ms;   /* sampling period */
+} memgov_status_t;
+
+/* DCMD_MEMGOV_REPORT: a subscriber reports what it did or how it is doing. */
+#define MEMGOV_REPORT_ITEMS 6
+typedef struct {
+    uint64_t released_bytes;            /* memory given back since the last report */
+    uint32_t count;                     /* items used */
+    struct { char key[16]; int64_t value; } item[MEMGOV_REPORT_ITEMS];
+} memgov_report_t;
+
+/* Result of a SET request. result is 0 when accepted (or would be, in dry-run), else an errno. */
+typedef struct {
+    int32_t result;
+    uint32_t applied;       /* 1 if limits were changed */
+    char message[120];
+} memgov_result_t;
+
+/* DCMD_MEMGOV_SET_PROC: change one process's class and/or data cap. */
+#define MEMGOV_UNCHANGED (-1)
+typedef struct {
+    int32_t pid;
+    int32_t cls;            /* enum memgov_class, or MEMGOV_UNCHANGED */
+    int64_t cap_bytes;      /* RLIMIT_DATA cap; 0 removes it; MEMGOV_UNCHANGED keeps it */
+    uint32_t dry_run;
+    char source[16];        /* who asks: "manual", "optimizer", ... */
+    char reason[120];
+} memgov_set_proc_t;
+typedef union { memgov_set_proc_t in; memgov_result_t out; } memgov_set_proc_msg_t;
+
+/* DCMD_MEMGOV_SET_TIER: change a class's RLIMIT_FREEMEM tier (normal or background only). */
+typedef struct {
+    int32_t cls;
+    uint32_t tier;
+    uint32_t dry_run;
+    char source[16];
+    char reason[120];
+} memgov_set_tier_t;
+typedef union { memgov_set_tier_t in; memgov_result_t out; } memgov_set_tier_msg_t;
+
+/* DCMD_MEMGOV_STREAM: switch this open file to telemetry mode. read() then blocks until new
+ * NDJSON records exist. The value is how many past records to replay first (0 = only new ones). */
+typedef struct { uint32_t backlog; } memgov_stream_t;
+
+#define DCMD_MEMGOV_SUBSCRIBE __DIOT(_DCMD_MISC, 0x40, memgov_subscribe_t)
+#define DCMD_MEMGOV_STATUS    __DIOF(_DCMD_MISC, 0x41, memgov_status_t)
+#define DCMD_MEMGOV_REPORT    __DIOT(_DCMD_MISC, 0x42, memgov_report_t)
+#define DCMD_MEMGOV_SET_PROC  __DIOTF(_DCMD_MISC, 0x43, memgov_set_proc_msg_t)
+#define DCMD_MEMGOV_SET_TIER  __DIOTF(_DCMD_MISC, 0x44, memgov_set_tier_msg_t)
+#define DCMD_MEMGOV_STREAM    __DIOT(_DCMD_MISC, 0x45, memgov_stream_t)
+
+#endif
