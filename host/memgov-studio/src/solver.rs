@@ -76,8 +76,8 @@ fn options(m: &Model, h: usize, points: &[f64], steps: &[f64]) -> Vec<Opt> {
             v.push(make(cap, false));
         }
     };
-    if m.cap > 0.0 {
-        push(0, &mut v); // remove the cap the controller set earlier
+    if m.cap > 0.0 && !m.pinned() {
+        push(0, &mut v); // remove the cap the controller set earlier, once the process is below it
     }
     for s in steps {
         let cap = m.current + s * MIB;
@@ -423,6 +423,20 @@ mod tests {
         let s = Settings::default();
         let (grid, milp) = solve_with_grid(&o, &s);
         assert!(milp.best_result.cost <= grid.best_result.cost + 1.0, "milp {} vs grid {}", milp.best_result.cost, grid.best_result.cost);
+    }
+
+    #[test]
+    fn a_leak_held_at_its_budget_keeps_the_budget() {
+        // Seen live: once frozen at its budget the leak looked flat, and the solver removed the cap.
+        let s: Vec<(f64, f64)> = (0..32).map(|i| { let t = i as f64 * 0.5; (t, (600.0 + 5.0 * t).min(644.0)) }).collect();
+        let mut p = proc_(7, "hmi-app", Class::Normal, s);
+        p.cap = (643.75 * MIB) as u64;
+        p.cap_reason = "remote".into();
+        let mut o = obs(1024.0 - 220.0 - 48.0 - 644.0, 950, 850, vec![proc_(1, "cluster", Class::Critical, flat(1.0)), proc_(2, "camera-pipeline", Class::Critical, flat(48.0)), p]);
+        o.crit_exit_pct = Some(15.0);
+        let s = Settings { horizon_s: 30, reserve_bytes: o.reserve(128.0 * MIB) };
+        let out = solve(&o, &s, &SolverConfig::default(), None).unwrap();
+        assert_ne!(out.best.cap_for(7), Some(0), "{:?}", out.best);
     }
 
     #[test]

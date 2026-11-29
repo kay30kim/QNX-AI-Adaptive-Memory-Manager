@@ -121,7 +121,9 @@ int main(int argc, char **argv) {
         else if (strcmp(k, "--seconds") == 0) seconds = (unsigned)atoi(v);
         else pattern = -2;
     }
-    if (pattern < 0 || !chunk_mib || chunk_mib > 64 || peak_mib < base_mib || !period_s || !churn_ms) {
+    /* the peak only matters to the patterns that go up and down */
+    int uses_peak = pattern == P_PERIODIC || pattern == P_SAWTOOTH || pattern == P_RANDOMWALK || pattern == P_STEP;
+    if (pattern < 0 || !chunk_mib || chunk_mib > 64 || (uses_peak && peak_mib < base_mib) || !period_s || !churn_ms) {
         fprintf(stderr, "usage: %s --pattern steady|periodic|sawtooth|randomwalk|step|leak|shm-leak [--base-mib N] [--peak-mib N] [--rate-mib N]\n"
                         "       [--step-mib N] [--period-s N] [--hold-s N] [--start-s N] [--churn-ms N] [--chunk-mib N] [--cooperative 0|1] [--seed N] [--seconds N]\n",
                 base_name);
