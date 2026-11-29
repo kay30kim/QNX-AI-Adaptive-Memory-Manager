@@ -348,6 +348,64 @@ static void test_lease_and_fallback(void) {
     CHECK(mg_fallback(&c, base, ps, 3, 21 * S, out, 8, &tiers) == 0 && tiers == 0);
 }
 
+static void test_budgets(void) {
+    mg_config c = config_with_rules();
+    char err[128];
+    CHECK(mg_config_line(&c, "rule=fw-check:background:budget=2", err, sizeof err));
+    CHECK(mg_config_line(&c, "rule=hmi:normal:killable:budget=64", err, sizeof err));
+    CHECK(!mg_config_line(&c, "rule=dash:critical:budget=8", err, sizeof err));     /* critical is never capped */
+    CHECK(!mg_config_line(&c, "rule=x:background:budget=0", err, sizeof err));
+    CHECK(!mg_config_line(&c, "rule=x:background:budget=lots", err, sizeof err));
+    CHECK(!mg_config_line(&c, "rule=x:background:killable:sometimes", err, sizeof err));
+    uint32_t base[MG_NCLASS];
+    mg_config_commit(&c, base);
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2, .level = MG_OK };
+    mg_proc ps[2];
+    mg_proc_init(&c, &ps[0], 1, "fw-check");
+    mg_proc_init(&c, &ps[1], 2, "hmi");
+    CHECK(ps[0].budget == 2 * MG_MIB && ps[1].budget == 64 * MG_MIB && ps[1].killable);
+    mg_hist_push(&ps[0], 1 * S, 600 * 1024);
+    mg_hist_push(&ps[1], 1 * S, 10 * MG_MIB);
+
+    /* discovery: the tier and the budget are applied together */
+    mg_action out[16];
+    int n = mg_decide(&c, &st, ps, 2, 1 * S, out, 16);
+    const mg_action *a = find(out, n, MG_ACT_CAP, 1);
+    CHECK(a && a->new_value == 2 * MG_MIB && ps[0].cap_reason == MG_CAP_BUDGET);
+    CHECK(find(out, n, MG_ACT_TIER, 1) != NULL);
+    CHECK(mg_decide(&c, &st, ps, 2, 2 * S, out, 16) == 0);          /* stable */
+
+    /* At CRITICAL a pressure freeze tightens a budget to the current usage, and releases it back
+     * to the budget, never to unlimited. A freeze never loosens a budget that is already tighter
+     * (fw-check: usage + headroom is below cap.min = 4 MiB > its 2 MiB budget). */
+    st.free = TOTAL / 10;
+    mg_hist_push(&ps[1], 3 * S, 10 * MG_MIB);
+    n = mg_decide(&c, &st, ps, 2, 3 * S, out, 16);
+    a = find(out, n, MG_ACT_CAP, 2);
+    CHECK(a && a->old_value == 64 * MG_MIB && a->new_value == 11 * MG_MIB && ps[1].cap_reason == MG_CAP_PRESSURE);
+    CHECK(!find(out, n, MG_ACT_CAP, 1) && ps[0].cap == 2 * MG_MIB && ps[0].cap_reason == MG_CAP_BUDGET);
+    st.free = TOTAL / 2;
+    n = mg_decide(&c, &st, ps, 2, 4 * S, out, 16);                    /* level back to ok */
+    n = mg_decide(&c, &st, ps, 2, 20 * S, out, 16);
+    a = find(out, n, MG_ACT_CAP, 2);
+    CHECK(a && a->new_value == 64 * MG_MIB && ps[1].cap_reason == MG_CAP_BUDGET && !find(out, n, MG_ACT_UNCAP, 2));
+
+    /* a remote cap can only be tighter than the budget; removing it restores the budget */
+    char msg[160];
+    mg_action cap;
+    int has;
+    CHECK(mg_remote_set_proc(&c, &st, &ps[1], -1, 256 * MG_MIB, 0, 30 * S, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(!has && ps[1].cap == 64 * MG_MIB && strstr(msg, "within its budget"));
+    CHECK(mg_remote_set_proc(&c, &st, &ps[1], -1, 32 * MG_MIB, 0, 40 * S, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(has && ps[1].cap == 32 * MG_MIB && ps[1].cap_reason == MG_CAP_REMOTE);
+    /* the controller disappears: back to the budget, not to unlimited */
+    n = mg_fallback(&c, base, ps, 2, 50 * S, out, 16, NULL);
+    a = find(out, n, MG_ACT_CAP, 2);
+    CHECK(n == 1 && a && a->new_value == 64 * MG_MIB && ps[1].cap_reason == MG_CAP_BUDGET);
+    CHECK(mg_remote_set_proc(&c, &st, &ps[1], -1, 0, 0, 60 * S, &cap, &has, msg, sizeof msg) == 0);
+    CHECK(ps[1].cap == 64 * MG_MIB);
+}
+
 int main(void) {
     test_config();
     test_glob_and_classes();
@@ -361,6 +419,7 @@ int main(void) {
     test_remote_guards();
     test_remote_tier();
     test_lease_and_fallback();
+    test_budgets();
     if (failures) { printf("MEMGOV_POLICY_TEST_FAIL %d\n", failures); return 1; }
     printf("MEMGOV_POLICY_TEST_PASS\n");
     return 0;
