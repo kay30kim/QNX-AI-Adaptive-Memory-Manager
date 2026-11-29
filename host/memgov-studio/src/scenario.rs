@@ -119,7 +119,10 @@ fn stop_command(names: &[String]) -> String {
             names.join(" "), names.join("|"))
 }
 
-/// Runs one scenario in `mode` ("managed" or "baseline"). Needs the live link (`live` or `battery`).
+/// Runs one scenario in `mode`. Needs the live link (`live` or `battery`).
+///   managed   memgov enforcing, host planning on the ladder (expectations are checked)
+///   rules     memgov enforcing, host planning off: what memgov's own rules achieve (recorded)
+///   baseline  memgov in dry-run: nothing is enforced (recorded)
 pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Value, mode: &str) -> Result<Value, String> {
     let name = sc["name"].as_str().ok_or("scenario without a name")?.to_string();
     let mut sc = sc.clone();
@@ -130,6 +133,8 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
     let seconds = sc["seconds"].as_f64().unwrap_or(60.0);
     let config = sc["config"].as_str().unwrap_or("memgov-battery.conf");
     let baseline = mode == "baseline";
+    let judged = mode == "managed";
+    let planning_before = shared.optimizer_on.load(Ordering::Relaxed);
     let names = all_names(battery);
     let to = Duration::from_secs(40);
     shared.scenario_running.store(true, Ordering::Relaxed);
@@ -139,6 +144,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         crate::set_advisor(shared, if sc["advisor"] == true { Some("mock") } else { None }, true);
         ssh_run(a, "root", host, &stop_command(&names), to)?;
         shared.dry_run.store(baseline, Ordering::Relaxed);
+        shared.optimizer_on.store(mode != "rules", Ordering::Relaxed);
         let start = format!("cd {ROOT_DIR}; (nohup ./memgov-guard -- ./memgov -c {config}{} > /tmp/memgov-guard.log 2>&1 < /dev/null &); sleep 1; ./memgovctl status",
                             if baseline { " -n" } else { "" });
         let out = ssh_run(a, "root", host, &start, to)?;
@@ -149,8 +155,10 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         loop {
             {
                 let st = shared.store.lock().unwrap();
-                if st.status.connected && st.start_event.as_ref().and_then(|e| e["pid"].as_i64()) == Some(pid) {
-                    break;
+                let streaming = st.hello.as_ref().and_then(|h| h["memgov_pid"].as_i64()) == Some(pid);
+                let started = st.start_event.as_ref().and_then(|e| e["pid"].as_i64()) == Some(pid);
+                if st.status.connected && streaming && (started || t0.elapsed() > Duration::from_secs(8)) {
+                    break; // normally the start event (config) arrives with the backlog; do not wait forever for it
                 }
             }
             if t0.elapsed() > Duration::from_secs(20) {
@@ -186,7 +194,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
             if wait > 0.0 {
                 thread::sleep(Duration::from_secs_f64(wait));
             }
-            if !baseline {
+            if judged {
                 let r = crate::apply_fault(shared, &fault);
                 note(shared, "fault", json!({"name": name, "fault": fault, "result": r.as_ref().map(|s| s.clone()).unwrap_or_else(|e| e.clone())}));
             }
@@ -209,7 +217,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         shared.store.lock().unwrap().status.recording = None;
         let summary = report::summarize(&dir).map_err(|e| format!("cannot read the session: {e}"))?;
         let expect: Vec<Value> = sc["expect"].as_array().cloned().unwrap_or_default();
-        let (pass, rows) = if baseline { (true, vec![]) } else { evaluate(&summary, &expect) };
+        let (pass, rows) = if judged { evaluate(&summary, &expect) } else { (true, vec![]) };
         let result = json!({"name": name, "mode": mode, "title": sc["title"], "pass": pass, "results": rows, "session": dir.display().to_string(),
                             "summary": summary, "vm_after": logs.trim()});
         rec.finish(json!({"stopped": "scenario", "scenario": name, "mode": mode, "pass": pass}))
@@ -218,6 +226,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         Ok(result)
     })();
     shared.dry_run.store(a.dry_run, Ordering::Relaxed);
+    shared.optimizer_on.store(planning_before, Ordering::Relaxed);
     shared.scenario_running.store(false, Ordering::Relaxed);
     match &result {
         Ok(r) => note(shared, "done", json!({"name": name, "mode": mode, "pass": r["pass"], "results": r["results"], "session": r["session"]})),
@@ -241,8 +250,8 @@ pub fn markdown(results: &[Value]) -> String {
             .collect();
         let verdict = if r.get("error").is_some() {
             format!("ERROR: {}", r["error"].as_str().unwrap_or(""))
-        } else if r["mode"] == "baseline" {
-            "recorded (baseline)".to_string()
+        } else if r["mode"] != "managed" {
+            format!("recorded ({})", r["mode"].as_str().unwrap_or(""))
         } else if r["pass"] == true {
             "PASS".to_string()
         } else {

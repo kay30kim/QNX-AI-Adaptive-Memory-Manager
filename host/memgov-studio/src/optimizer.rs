@@ -206,10 +206,20 @@ impl Model {
     }
 }
 
+/// Growth rate over the last `last_s` seconds (least squares, never negative). Only sustained growth
+/// counts, as in memgov's leak rule: every third of the window must grow by at least a sixth of the
+/// total. A cache filled in one second (a step) or a spike is not a trend; `peak` covers it.
 fn slope(series: &[(f64, u64)], last_s: f64) -> f64 {
     let end = series.last().map(|p| p.0).unwrap_or(0.0);
     let pts: Vec<(f64, f64)> = series.iter().filter(|p| p.0 >= end - last_s).map(|p| (p.0, p.1 as f64)).collect();
     if pts.len() < 3 {
+        return 0.0;
+    }
+    let (t0, t1) = (pts[0].0, pts[pts.len() - 1].0);
+    let at = |t: f64| pts.iter().take_while(|p| p.0 <= t).last().map(|p| p.1).unwrap_or(pts[0].1);
+    let edges = [pts[0].1, at(t0 + (t1 - t0) / 3.0), at(t0 + 2.0 * (t1 - t0) / 3.0), pts[pts.len() - 1].1];
+    let growth = edges[3] - edges[0];
+    if growth > 0.0 && edges.windows(2).any(|w| w[1] - w[0] < growth / 6.0) {
         return 0.0;
     }
     let n = pts.len() as f64;
@@ -709,6 +719,17 @@ pub mod tests {
         assert!(matches!(again[0], Verdict::Reject(_))); // cooldown
         let later = g.check(&o, &props[2..3], 120.0);
         assert_eq!(later[0], Verdict::Send);
+    }
+
+    #[test]
+    fn a_cache_fill_is_not_a_trend_but_a_leak_is() {
+        // nav-cache filling 160 MiB within the last second: seen live as "65 MiB/s" before this rule
+        let step: Vec<(f64, u64)> = (0..20).map(|i| (i as f64 * 0.5, if i < 17 { MIB as u64 } else { (161.0 * MIB) as u64 })).collect();
+        assert_eq!(slope(&step, 10.0), 0.0);
+        let leak: Vec<(f64, u64)> = (0..20).map(|i| (i as f64 * 0.5, ((10.0 + 10.0 * i as f64) * MIB) as u64)).collect();
+        assert!((slope(&leak, 10.0) / MIB - 20.0).abs() < 0.5, "{}", slope(&leak, 10.0) / MIB);
+        let slow: Vec<(f64, u64)> = (0..20).map(|i| (i as f64 * 0.5, ((200.0 + 2.5 * i as f64) * MIB) as u64)).collect();
+        assert!((slope(&slow, 10.0) / MIB - 5.0).abs() < 0.2);
     }
 
     #[test]

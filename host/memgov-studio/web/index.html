@@ -163,7 +163,7 @@ tr.chosen td { background: var(--wash); }
       <div class="card-head"><h2>Scenario battery</h2><span class="sub">preloaded use cases, run on the VM and checked against their expectations</span></div>
       <div class="controls" style="margin-top:0">
         <select id="sc-select" style="min-width:260px"></select>
-        <select id="sc-mode"><option value="managed">managed</option><option value="baseline">baseline (dry-run)</option></select>
+        <select id="sc-mode"><option value="managed">managed</option><option value="rules">memgov rules only</option><option value="baseline">baseline (dry-run)</option></select>
         <button id="sc-run">Run on the VM</button>
         <span id="sc-msg" class="sub"></span>
       </div>
@@ -739,7 +739,7 @@ function scenarioPanel() {
   const el = Math.max(0, (lastT - (sc.started || lastT)) / 1e9);
   if (running) $("sc-bar").firstElementChild.style.width = Math.min(100, el * 100 / (sc.seconds || 60)) + "%";
   $("sc-state").innerHTML = `<b>${esc(sc.title || sc.name)}</b> (${esc(sc.mode)}): ` + (running ? `running, ${el.toFixed(0)} of ${sc.seconds} s` :
-    sc.state === "error" ? `<span class="fail">error: ${esc(sc.error)}</span>` : sc.state === "done" ? (sc.mode === "baseline" ? "recorded (baseline, not judged)" : sc.pass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>') + ` &mdash; <span class="mono">${esc(sc.session || "")}</span>` : esc(sc.state));
+    sc.state === "error" ? `<span class="fail">error: ${esc(sc.error)}</span>` : sc.state === "done" ? (sc.mode !== "managed" ? `recorded (${esc(sc.mode)}, not judged)` : sc.pass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>') + ` &mdash; <span class="mono">${esc(sc.session || "")}</span>` : esc(sc.state));
   const results = sc.results && sc.results.length ? sc.results : (sc.expect || []).map((e) => ({ ...e, pending: true }));
   $("sc-checks").innerHTML = results.map((r) => `<tr><td>${esc(r.why || r.metric)}<div class="mono why">${esc(r.metric)} ${esc(r.op)} ${esc(r.value)}</div></td>` +
     `<td class="num">${r.pending ? "" : r.actual == null ? "no data" : esc(r.metric.includes("bytes") ? fmtMiB(r.actual) : r.metric.endsWith("_ns") ? (r.actual / 1e9).toFixed(1) + " s" : r.actual)}</td>` +

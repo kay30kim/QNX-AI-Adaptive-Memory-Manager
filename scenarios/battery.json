@@ -9,34 +9,134 @@
       "config": "memgov-battery.conf",
       "ab": true,
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
-        { "name": "media-indexer", "args": ["--rate-mib", "20", "--seconds", "{seconds}"] },
-        { "name": "ota-update", "args": ["--start-s", "25", "--burst-mib", "600", "--hold-s", "20", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "nav-cache",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "media-indexer",
+          "args": [
+            "--rate-mib",
+            "20",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "ota-update",
+          "args": [
+            "--start-s",
+            "25",
+            "--burst-mib",
+            "600",
+            "--hold-s",
+            "20",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
-        { "metric": "time_critical_ns", "op": "==", "value": 0, "why": "free RAM never falls below the CRITICAL level" },
-        { "metric": "min_free_bytes", "op": ">=", "value": 67108864, "why": "at least half the 128 MiB reserve stays free" }
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "time_critical_ns",
+          "op": "==",
+          "value": 0,
+          "why": "free RAM never falls below the CRITICAL level"
+        },
+        {
+          "metric": "min_free_bytes",
+          "op": ">=",
+          "value": 67108864,
+          "why": "at least half the 128 MiB reserve stays free"
+        }
       ]
     },
     {
       "name": "slow-leak",
       "title": "A slow leak the rules cannot see",
-      "description": "plugin-host leaks 5 MiB/s: below memgov's leak detector (32 MiB in 5 s), so only the planner's forecast catches it. media-indexer leaks fast at the same time; camera-pipeline (critical) recycles 48 MiB of frame buffers.",
-      "seconds": 60,
+      "description": "hmi-app (normal class) leaks 5 MiB/s from 280 MiB: below memgov's leak detector (32 MiB in 5 s), and normal processes are only frozen at CRITICAL. With memgov's rules alone the system reaches CRITICAL before anything stops it; the planner's 30 s forecast gives the app a budget before the reserve is touched. Runs twice: rules only, then managed.",
+      "seconds": 90,
       "config": "memgov-battery.conf",
+      "modes": [
+        "rules",
+        "managed"
+      ],
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "48", "--churn-ms", "33", "--seconds", "{seconds}"] },
-        { "name": "media-indexer", "args": ["--rate-mib", "20", "--seconds", "{seconds}"] },
-        { "name": "plugin-host", "args": ["--pattern", "leak", "--base-mib", "8", "--rate-mib", "5", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "camera-pipeline",
+          "args": [
+            "--pattern",
+            "steady",
+            "--base-mib",
+            "48",
+            "--churn-ms",
+            "33",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "hmi-app",
+          "args": [
+            "--pattern",
+            "leak",
+            "--base-mib",
+            "280",
+            "--rate-mib",
+            "5",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
-        { "metric": "failed_allocations.camera-pipeline", "op": "==", "value": 0, "why": "the critical camera never fails an allocation" },
-        { "metric": "caps_by_process.plugin-host", "op": ">=", "value": 1, "why": "the slow leak gets a cap although the leak rule never fires" },
-        { "metric": "min_free_bytes", "op": ">=", "value": 67108864, "why": "at least half the reserve stays free" }
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "failed_allocations.camera-pipeline",
+          "op": "==",
+          "value": 0,
+          "why": "the critical camera never fails an allocation"
+        },
+        {
+          "metric": "time_critical_ns",
+          "op": "==",
+          "value": 0,
+          "why": "free RAM never falls below the CRITICAL level"
+        },
+        {
+          "metric": "caps_by_source.solver",
+          "op": ">=",
+          "value": 1,
+          "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
+        }
       ]
     },
     {
@@ -46,15 +146,76 @@
       "seconds": 60,
       "config": "memgov-battery.conf",
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
-        { "name": "voice-assistant", "args": ["--pattern", "periodic", "--base-mib", "24", "--peak-mib", "120", "--period-s", "7", "--hold-s", "2", "--cooperative", "1", "--seconds", "{seconds}"] },
-        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "40", "--peak-mib", "260", "--step-mib", "40", "--seed", "7", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "nav-cache",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "voice-assistant",
+          "args": [
+            "--pattern",
+            "periodic",
+            "--base-mib",
+            "24",
+            "--peak-mib",
+            "120",
+            "--period-s",
+            "7",
+            "--hold-s",
+            "2",
+            "--cooperative",
+            "1",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "browser",
+          "args": [
+            "--pattern",
+            "randomwalk",
+            "--base-mib",
+            "40",
+            "--peak-mib",
+            "260",
+            "--step-mib",
+            "40",
+            "--seed",
+            "7",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
-        { "metric": "caps_by_class.normal", "op": "==", "value": 0, "why": "normal apps are never capped when nothing leaks" },
-        { "metric": "failed_allocations.voice-assistant", "op": "==", "value": 0, "why": "the voice assistant always gets its inference buffer" }
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "caps_by_class.normal",
+          "op": "==",
+          "value": 0,
+          "why": "normal apps are never capped when nothing leaks"
+        },
+        {
+          "metric": "failed_allocations.voice-assistant",
+          "op": "==",
+          "value": 0,
+          "why": "the voice assistant always gets its inference buffer"
+        }
       ]
     },
     {
@@ -64,16 +225,91 @@
       "seconds": 50,
       "config": "memgov-battery.conf",
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "64", "--seconds", "{seconds}"] },
-        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "80", "--peak-mib", "200", "--step-mib", "30", "--seed", "3", "--seconds", "{seconds}"] },
-        { "name": "map-updater", "args": ["--pattern", "step", "--base-mib", "8", "--peak-mib", "300", "--start-s", "10", "--hold-s", "20", "--seconds", "{seconds}"] },
-        { "name": "ota-update", "args": ["--start-s", "15", "--burst-mib", "450", "--hold-s", "15", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "camera-pipeline",
+          "args": [
+            "--pattern",
+            "steady",
+            "--base-mib",
+            "64",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "browser",
+          "args": [
+            "--pattern",
+            "randomwalk",
+            "--base-mib",
+            "80",
+            "--peak-mib",
+            "200",
+            "--step-mib",
+            "30",
+            "--seed",
+            "3",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "map-updater",
+          "args": [
+            "--pattern",
+            "step",
+            "--base-mib",
+            "8",
+            "--peak-mib",
+            "300",
+            "--start-s",
+            "10",
+            "--hold-s",
+            "20",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "ota-update",
+          "args": [
+            "--start-s",
+            "15",
+            "--burst-mib",
+            "450",
+            "--hold-s",
+            "15",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
-        { "metric": "failed_allocations.camera-pipeline", "op": "==", "value": 0, "why": "the critical camera never fails an allocation" },
-        { "metric": "time_critical_ns", "op": "==", "value": 0, "why": "free RAM never falls below the CRITICAL level" }
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "failed_allocations.camera-pipeline",
+          "op": "==",
+          "value": 0,
+          "why": "the critical camera never fails an allocation"
+        },
+        {
+          "metric": "time_critical_ns",
+          "op": "==",
+          "value": 0,
+          "why": "free RAM never falls below the CRITICAL level"
+        }
       ]
     },
     {
@@ -83,56 +319,216 @@
       "seconds": 60,
       "config": "memgov-battery.conf",
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "camera-pipeline", "args": ["--pattern", "steady", "--base-mib", "48", "--seconds", "{seconds}"] },
-        { "name": "telemetry-logger", "args": ["--pattern", "sawtooth", "--base-mib", "8", "--peak-mib", "120", "--rate-mib", "3", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "camera-pipeline",
+          "args": [
+            "--pattern",
+            "steady",
+            "--base-mib",
+            "48",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "telemetry-logger",
+          "args": [
+            "--pattern",
+            "sawtooth",
+            "--base-mib",
+            "8",
+            "--peak-mib",
+            "120",
+            "--rate-mib",
+            "3",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "caps_by_process.telemetry-logger", "op": "==", "value": 0, "why": "slow legitimate growth is never capped" },
-        { "metric": "failed_allocations.telemetry-logger", "op": "==", "value": 0, "why": "the logger never fails an allocation" },
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" }
+        {
+          "metric": "caps_by_process.telemetry-logger",
+          "op": "==",
+          "value": 0,
+          "why": "slow legitimate growth is never capped"
+        },
+        {
+          "metric": "failed_allocations.telemetry-logger",
+          "op": "==",
+          "value": 0,
+          "why": "the logger never fails an allocation"
+        },
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        }
       ]
     },
     {
       "name": "shm-gap",
       "title": "Known gap: a leak through shared memory",
-      "description": "ipc-broker leaks 10 MiB/s of shared-memory objects. RLIMIT_DATA does not cover shared mappings, so a cap cannot stop it; this run records what still protects the critical process (tiers, pressure levels, the last-resort kill).",
+      "description": "ipc-broker leaks 20 MiB/s of shared-memory objects. Per-process accounting (PRIVATE_MEM) does not see shared mappings and RLIMIT_DATA does not cap them, so memgov's leak rule and caps are blind; this run records what still protects the critical process (free-RAM levels, tiers, the last-resort kill).",
       "seconds": 45,
       "config": "memgov-battery.conf",
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "ipc-broker", "args": ["--pattern", "shm-leak", "--base-mib", "4", "--rate-mib", "10", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "ipc-broker",
+          "args": [
+            "--pattern",
+            "shm-leak",
+            "--base-mib",
+            "4",
+            "--rate-mib",
+            "20",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "expect": [
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" },
-        { "metric": "min_free_bytes", "op": ">=", "value": 33554432, "why": "the shared-memory leak is stopped before RAM runs out" }
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "min_free_bytes",
+          "op": ">=",
+          "value": 33554432,
+          "why": "the shared-memory leak is stopped before RAM runs out"
+        },
+        {
+          "metric": "peak_private.ipc-broker",
+          "op": "<=",
+          "value": 16777216,
+          "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+        }
       ]
     },
     {
       "name": "fallback-drill",
       "title": "Fallback ladder drill",
-      "description": "The cockpit workload while each controller in turn fails: the AI advisor hangs (10 s), then the solver hangs (22 s), faults clear (34 s), the whole studio hangs for 8 s (44 s), and finally memgov itself hangs (60 s). Control must step down one level each time and the cluster must keep every frame.",
-      "seconds": 80,
+      "description": "The cockpit workload while each controller in turn fails: the AI advisor hangs (10 s), then the solver hangs (20 s); faults clear (28 s) and the ladder climbs back on its own probes; the whole studio hangs for 8 s (55 s), so memgov's lease expires; finally memgov itself hangs (72 s) and memgov-guard restarts it. Control must step down one level each time and the cluster must keep every frame.",
+      "seconds": 90,
       "config": "memgov-battery.conf",
       "advisor": true,
       "workloads": [
-        { "name": "cluster", "args": ["--seconds", "{seconds}"] },
-        { "name": "nav-cache", "args": ["--seconds", "{seconds}"] },
-        { "name": "plugin-host", "args": ["--pattern", "leak", "--base-mib", "8", "--rate-mib", "4", "--seconds", "{seconds}"] },
-        { "name": "browser", "args": ["--pattern", "randomwalk", "--base-mib", "40", "--peak-mib", "200", "--step-mib", "30", "--seed", "5", "--seconds", "{seconds}"] }
+        {
+          "name": "cluster",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "nav-cache",
+          "args": [
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "plugin-host",
+          "args": [
+            "--pattern",
+            "leak",
+            "--base-mib",
+            "8",
+            "--rate-mib",
+            "4",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "browser",
+          "args": [
+            "--pattern",
+            "randomwalk",
+            "--base-mib",
+            "40",
+            "--peak-mib",
+            "200",
+            "--step-mib",
+            "30",
+            "--seed",
+            "5",
+            "--seconds",
+            "{seconds}"
+          ]
+        }
       ],
       "faults": [
-        { "at_s": 10, "fault": "advisor-hang" },
-        { "at_s": 22, "fault": "solver-hang" },
-        { "at_s": 34, "fault": "clear" },
-        { "at_s": 44, "fault": "studio-hang 8" },
-        { "at_s": 60, "fault": "memgov-hang" }
+        {
+          "at_s": 10,
+          "fault": "advisor-hang"
+        },
+        {
+          "at_s": 20,
+          "fault": "solver-hang"
+        },
+        {
+          "at_s": 28,
+          "fault": "clear"
+        },
+        {
+          "at_s": 55,
+          "fault": "studio-hang 8"
+        },
+        {
+          "at_s": 72,
+          "fault": "memgov-hang"
+        }
       ],
       "expect": [
-        { "metric": "control_fallbacks", "op": ">=", "value": 2, "why": "advisor -> solver and solver -> rules both happen" },
-        { "metric": "lease_fallbacks", "op": ">=", "value": 2, "why": "memgov falls back when the lease is released and when it expires" },
-        { "metric": "memgov_restarts", "op": ">=", "value": 1, "why": "memgov-guard restarts the hung memgov" },
-        { "metric": "cluster_frames_lost_to_memory", "op": "==", "value": 0, "why": "the critical renderer never loses a frame to memory" }
+        {
+          "metric": "control_fallbacks",
+          "op": ">=",
+          "value": 2,
+          "why": "advisor -> solver and solver -> rules both happen"
+        },
+        {
+          "metric": "control_recoveries",
+          "op": ">=",
+          "value": 1,
+          "why": "the ladder climbs back after the faults clear"
+        },
+        {
+          "metric": "lease_fallbacks",
+          "op": ">=",
+          "value": 2,
+          "why": "memgov falls back when the lease is released and when it expires"
+        },
+        {
+          "metric": "memgov_restarts",
+          "op": ">=",
+          "value": 1,
+          "why": "memgov-guard restarts the hung memgov"
+        },
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        }
       ]
     }
   ]
