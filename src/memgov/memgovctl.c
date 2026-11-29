@@ -1,0 +1,223 @@
+/*
+ * memgovctl - command-line client for memgov (/dev/memgov).
+ *
+ *   memgovctl status                      one status snapshot as JSON
+ *   memgovctl top [interval_ms]           text view, refreshed (Ctrl+C to quit)
+ *   memgovctl stream [backlog] [--commands]
+ *                                         NDJSON telemetry on stdout. With --commands it also reads
+ *                                         command lines on stdin (the host link) and exits at EOF.
+ *   memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text...>]
+ *   memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text...>]
+ *
+ * Stdin commands use the same syntax as set-proc / set-tier; each gets one {"type":"reply"} line.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "memgov_api.h"
+
+static const char *const class_names[MEMGOV_CLASS_COUNT] = { "critical", "normal", "background", "unmanaged" };
+static const char *const level_names[3] = { "ok", "low", "critical" };
+static pthread_mutex_t out_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int open_memgov(void) {
+    int fd = open(MEMGOV_PATH, O_RDWR);
+    if (fd == -1) fprintf(stderr, "memgovctl: cannot open %s: %s (is memgov running?)\n", MEMGOV_PATH, strerror(errno));
+    return fd;
+}
+
+static int class_from_name(const char *s) {
+    for (int i = 0; i < MEMGOV_CLASS_COUNT; ++i) if (strcmp(s, class_names[i]) == 0) return i;
+    return -2;
+}
+
+static void json_str(FILE *f, const char *s) {
+    fputc('"', f);
+    for (; *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
+        else if (c < 0x20) fprintf(f, "\\u%04x", c);
+        else fputc(c, f);
+    }
+    fputc('"', f);
+}
+
+static int print_status(int fd) {
+    memgov_status_t s;
+    int err = devctl(fd, DCMD_MEMGOV_STATUS, &s, sizeof s, NULL);
+    if (err != EOK) { fprintf(stderr, "memgovctl: status: %s\n", strerror(err)); return 1; }
+    printf("{\"type\":\"hello\",\"version\":%u,\"t_ns\":%llu,\"total\":%llu,\"free\":%llu,\"level\":\"%s\",\"seq\":%llu,"
+           "\"tracked\":%u,\"subscribers\":%u,\"tiers\":{\"normal\":%u,\"background\":%u},\"dry_run\":%s,\"interval_ms\":%u}\n",
+           s.version, (unsigned long long)s.t_ns, (unsigned long long)s.total_bytes, (unsigned long long)s.free_bytes,
+           s.level < 3 ? level_names[s.level] : "?", (unsigned long long)s.seq, s.tracked, s.subscribers,
+           s.tier[MEMGOV_CLASS_NORMAL], s.tier[MEMGOV_CLASS_BACKGROUND], s.dry_run ? "true" : "false", s.interval_ms);
+    fflush(stdout);
+    return 0;
+}
+
+/* Parses "set-proc ..." or "set-tier ..." tokens and sends the request. Prints one reply line. */
+static int run_command(int fd, char *line) {
+    char *save = NULL, *tok, *reason = NULL;
+    char *r = strstr(line, "reason=");
+    if (r) { reason = r + 7; *r = 0; }
+    char *nl = reason ? strpbrk(reason, "\r\n") : NULL;
+    if (nl) *nl = 0;
+    char *cmd = strtok_r(line, " \t\r\n", &save);
+    if (!cmd) return 0;
+    memgov_result_t res;
+    memset(&res, 0, sizeof res);
+    int err = EINVAL, pid = 0;
+    if (strcmp(cmd, "set-proc") == 0) {
+        memgov_set_proc_msg_t m;
+        memset(&m, 0, sizeof m);
+        m.in.cls = MEMGOV_UNCHANGED;
+        m.in.cap_bytes = MEMGOV_UNCHANGED;
+        tok = strtok_r(NULL, " \t\r\n", &save);
+        pid = tok ? atoi(tok) : 0;
+        m.in.pid = pid;
+        int bad = pid <= 0;
+        while (!bad && (tok = strtok_r(NULL, " \t\r\n", &save))) {
+            if (strncmp(tok, "class=", 6) == 0) { m.in.cls = class_from_name(tok + 6); bad = m.in.cls < -1; }
+            else if (strcmp(tok, "cap=none") == 0) m.in.cap_bytes = 0;
+            else if (strncmp(tok, "cap=", 4) == 0) { char *end; m.in.cap_bytes = strtoll(tok + 4, &end, 10); bad = *end || m.in.cap_bytes < 0; }
+            else if (strcmp(tok, "dry") == 0) m.in.dry_run = 1;
+            else if (strncmp(tok, "source=", 7) == 0) snprintf(m.in.source, sizeof m.in.source, "%s", tok + 7);
+            else bad = 1;
+        }
+        if (reason) snprintf(m.in.reason, sizeof m.in.reason, "%s", reason);
+        if (bad) snprintf(res.message, sizeof res.message, "usage: set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]");
+        else {
+            err = devctl(fd, DCMD_MEMGOV_SET_PROC, &m, sizeof m, NULL);
+            if (err == EOK) { res = m.out; err = res.result; }
+            else snprintf(res.message, sizeof res.message, "devctl: %s", strerror(err));
+        }
+    } else if (strcmp(cmd, "set-tier") == 0) {
+        memgov_set_tier_msg_t m;
+        memset(&m, 0, sizeof m);
+        char *cls = strtok_r(NULL, " \t\r\n", &save), *tier = strtok_r(NULL, " \t\r\n", &save);
+        int bad = !cls || !tier;
+        if (!bad) { m.in.cls = class_from_name(cls); m.in.tier = (uint32_t)strtoul(tier, NULL, 10); bad = m.in.cls < 0; }
+        while (!bad && (tok = strtok_r(NULL, " \t\r\n", &save))) {
+            if (strcmp(tok, "dry") == 0) m.in.dry_run = 1;
+            else if (strncmp(tok, "source=", 7) == 0) snprintf(m.in.source, sizeof m.in.source, "%s", tok + 7);
+            else bad = 1;
+        }
+        if (reason) snprintf(m.in.reason, sizeof m.in.reason, "%s", reason);
+        if (bad) snprintf(res.message, sizeof res.message, "usage: set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]");
+        else {
+            err = devctl(fd, DCMD_MEMGOV_SET_TIER, &m, sizeof m, NULL);
+            if (err == EOK) { res = m.out; err = res.result; }
+            else snprintf(res.message, sizeof res.message, "devctl: %s", strerror(err));
+        }
+    } else {
+        snprintf(res.message, sizeof res.message, "unknown command \"%s\"", cmd);
+    }
+    pthread_mutex_lock(&out_lock);
+    printf("{\"type\":\"reply\",\"cmd\":");
+    json_str(stdout, cmd);
+    printf(",\"pid\":%d,\"result\":%d,\"error\":", pid, err);
+    json_str(stdout, err ? strerror(err) : "");
+    printf(",\"applied\":%s,\"message\":", res.applied ? "true" : "false");
+    json_str(stdout, res.message);
+    printf("}\n");
+    fflush(stdout);
+    pthread_mutex_unlock(&out_lock);
+    return err ? 1 : 0;
+}
+
+static void *command_thread(void *arg) {
+    (void)arg;
+    int fd = open_memgov();
+    char line[512];
+    while (fd != -1 && fgets(line, sizeof line, stdin)) run_command(fd, line);
+    exit(0);   /* the host closed the link */
+    return NULL;
+}
+
+static int stream(int backlog, int commands) {
+    int fd = open_memgov();
+    if (fd == -1 || print_status(fd)) return 1;
+    memgov_stream_t s = { .backlog = (uint32_t)backlog };
+    int err = devctl(fd, DCMD_MEMGOV_STREAM, &s, sizeof s, NULL);
+    if (err != EOK) { fprintf(stderr, "memgovctl: stream: %s\n", strerror(err)); return 1; }
+    pthread_t tid;
+    if (commands && pthread_create(&tid, NULL, command_thread, NULL) != 0) { perror("memgovctl: thread"); return 1; }
+    static char buf[65536];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            /* memgov stopped (the connection is gone) or closed the stream: say so in-band. */
+            pthread_mutex_lock(&out_lock);
+            printf("{\"type\":\"end\",\"reason\":");
+            json_str(stdout, n == 0 ? "end of stream" : strerror(errno));
+            printf("}\n");
+            fflush(stdout);
+            pthread_mutex_unlock(&out_lock);
+            return n == 0 ? 0 : 1;
+        }
+        pthread_mutex_lock(&out_lock);
+        size_t w = fwrite(buf, 1, (size_t)n, stdout);
+        int flushed = fflush(stdout);
+        pthread_mutex_unlock(&out_lock);
+        if (w != (size_t)n || flushed) return 0;   /* the reader went away */
+    }
+}
+
+static int top(unsigned interval_ms) {
+    static char buf[65536];
+    for (;;) {
+        int fd = open(MEMGOV_PATH, O_RDONLY);
+        if (fd == -1) { fprintf(stderr, "memgovctl: %s\n", strerror(errno)); return 1; }
+        ssize_t n, len = 0;
+        while ((n = read(fd, buf + len, sizeof buf - 1 - (size_t)len)) > 0) len += n;
+        close(fd);
+        buf[len] = 0;
+        printf("\033[H\033[2J%s", buf);
+        fflush(stdout);
+        struct timespec ts = { interval_ms / 1000, (long)(interval_ms % 1000) * 1000000L };
+        nanosleep(&ts, NULL);
+    }
+}
+
+static void usage(void) {
+    fprintf(stderr,
+            "usage: memgovctl status\n"
+            "       memgovctl top [interval_ms]\n"
+            "       memgovctl stream [backlog] [--commands]\n"
+            "       memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]\n"
+            "       memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]\n");
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) { usage(); return 2; }
+    if (strcmp(argv[1], "status") == 0) {
+        int fd = open_memgov();
+        return fd == -1 ? 1 : print_status(fd);
+    }
+    if (strcmp(argv[1], "top") == 0) return top(argc > 2 ? (unsigned)atoi(argv[2]) : 500);
+    if (strcmp(argv[1], "stream") == 0) {
+        int backlog = 0, commands = 0;
+        for (int i = 2; i < argc; ++i) {
+            if (strcmp(argv[i], "--commands") == 0) commands = 1;
+            else backlog = atoi(argv[i]);
+        }
+        return stream(backlog, commands);
+    }
+    if (strcmp(argv[1], "set-proc") == 0 || strcmp(argv[1], "set-tier") == 0) {
+        char line[512];
+        size_t len = 0;
+        for (int i = 1; i < argc && len < sizeof line - 2; ++i)
+            len += (size_t)snprintf(line + len, sizeof line - len, "%s%s", i > 1 ? " " : "", argv[i]);
+        int fd = open_memgov();
+        return fd == -1 ? 1 : run_command(fd, line);
+    }
+    usage();
+    return 2;
+}
