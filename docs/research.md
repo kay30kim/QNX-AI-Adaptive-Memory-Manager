@@ -1,6 +1,6 @@
 # Research: RAM management in QNX 8.0 and what a policy service can add
 
-Status: Phase 1 research, 2026-11-29. Input for [architecture.md](architecture.md).
+Status: Phase 1 research, 2026-11-29. Input for [architecture.md](architecture.md). Implemented since; findings unchanged.
 
 ## Method
 
@@ -180,4 +180,4 @@ Use-case context:
 - [QNX Cabin](https://qnx.software/en/software/products-and-solutions/qnx-cabin)
 - [QNX OS for Safety](https://www.qnx.com/products/certified_os/safe-kernel.html)
 
-Hackathon rules: `qnx.devpost.com` refuses automated fetches (HTTP 403), so the rules are **not yet reviewed** here.
+Hackathon rules: reviewed from the Official Rules text supplied by the team (the site refuses automated fetches). The category, judging criteria and submission checklist are in [submission.md](submission.md).

@@ -4,5 +4,5 @@ __pycache__/
 measurements/
 menus/ratatui/target/
 menus/bin/
-sessions/
+/sessions/
 host/memgov-studio/target/

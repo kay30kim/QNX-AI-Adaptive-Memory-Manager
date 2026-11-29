@@ -1,0 +1,14 @@
+{
+  "decisions": 22,
+  "duration_ns": 67578869258,
+  "ended_utc": "20261129-064340",
+  "extra": {
+    "duration_s": 68.0,
+    "records_seen": 459,
+    "stopped": "duration"
+  },
+  "first_t_ns": 6245036115272,
+  "last_t_ns": 6312614984530,
+  "records": 459,
+  "samples": 136
+}
