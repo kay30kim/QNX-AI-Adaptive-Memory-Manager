@@ -4,7 +4,7 @@ param([switch]$Check, [switch]$Snapshot, [switch]$NonInteractive, [switch]$Prepa
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $ConfigPath = Join-Path $Root 'qnx.local.json'
-$Config = @{ Vm = 'noname'; Backend = 'auto'; QemuPid = 0; QemuExecutable = ''; QemuArguments = ''; QemuRamMiB = 0; Host = ''; User = 'qnxuser'; Port = 22; SdkEnv = "$env:USERPROFILE\qnx800\qnxsdp-env.bat"; GuestProbe = $true; GuestProbeSeconds = 0.5 }
+$Config = @{ Vm = 'noname'; Backend = 'auto'; QemuPid = 0; QemuExecutable = ''; QemuArguments = ''; QemuRamMiB = 0; Host = ''; User = 'qnxuser'; Port = 22; SdkEnv = "$env:USERPROFILE\qnx800\qnxsdp-env.bat"; GuestProbe = $true; GuestProbeSeconds = 0.5; Python = '' }
 if (Test-Path $ConfigPath) {
     $saved = Get-Content -Raw $ConfigPath | ConvertFrom-Json
     foreach ($property in $saved.PSObject.Properties) { $Config[$property.Name] = $property.Value }
@@ -18,11 +18,27 @@ $VBox = Join-Path ${env:ProgramFiles} 'Oracle\VirtualBox\VBoxManage.exe'
 # LogLevel=ERROR hides client banners (e.g. the post-quantum key exchange warning) that would pollute captured output.
 $SshOptions = @('-o', 'ConnectTimeout=3', '-o', 'MACs=hmac-sha2-512', '-o', 'LogLevel=ERROR')
 $script:MetricsConfiguredFor = ''
+# Programs: src = C/C++ compiled with the QNX SDP and run inside QNX; src-host = run on this PC.
+$QnxExtensions = @('.cpp', '.cc', '.cxx', '.c')
+$HostExtensions = @('.py', '.ps1')
+# Policy file in QNX written by host policies (src-host) and read by policy-aware programs (src).
+$PolicyFile = '/tmp/qnx-policy.conf'
 
 function Get-Sources {
     @(Get-ChildItem (Join-Path $Root 'src') -Recurse -File -Include *.cpp,*.cc,*.cxx,*.c | Where-Object {
         (Get-Content -Raw -LiteralPath $_.FullName) -match '(?m)\bmain\s*\('
     } | Sort-Object FullName)
+}
+function Get-HostSources {
+    $dir = Join-Path $Root 'src-host'
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+    @(Get-ChildItem $dir -Recurse -File -Include *.py,*.ps1 | Where-Object { $_.FullName -notmatch '\\__pycache__\\' } | Sort-Object FullName)
+}
+function Test-HostPath([string]$path) { return $path.StartsWith((Join-Path $Root 'src-host') + '\', [StringComparison]::OrdinalIgnoreCase) }
+function Test-Runnable([string]$path) {
+    $extension = [IO.Path]::GetExtension($path).ToLowerInvariant()
+    if (Test-HostPath $path) { return $extension -in $HostExtensions }
+    return $extension -in $QnxExtensions
 }
 function Get-VmInfo {
     $info = @{}
@@ -111,7 +127,10 @@ function Get-GuestProbeScript([double]$seconds) {
     $memory = 'echo PAGESIZE=$ps; ' + (Get-GuestMemoryCommand) + '; pidin -F "%a %N" | while read pid name; do case "$name" in *' + $hex8 + ') echo "@@PROC $pid $name"; ' +
         ($GuestCommands.Program -f '$pid') + ' | grep -E "^ *[0-9]|[*][*]heap";; esac; done'
     $cpu = $GuestCommands.Cpu + ' | while read line; do case "$line" in "CPU "*) echo "@@CPU $line";; esac; done &'
-    return "ps=`$(getconf PAGESIZE); $cpu while :; do echo @@BEGIN; $memory; echo @@END; sleep $pause; done"
+    # The pause starts before the sample is taken, so the period is max(pause, sampling time) and not
+    # pause + sampling time (that gave about 1.7 Hz instead of 2 Hz). "wait $s" waits only for the
+    # pause: a plain "wait" would also wait for the background top.
+    return "ps=`$(getconf PAGESIZE); $cpu while :; do sleep $pause & s=`$!; echo @@BEGIN; $memory; echo @@END; wait `$s; done"
 }
 function Get-GuestMemoryCommand { return "$($GuestCommands.Procs) | head -2; $($GuestCommands.Ram)" }
 # The host-side source of the VM host figure, as shown in the interfaces.
@@ -281,7 +300,7 @@ if ($Check -or $Snapshot) {
         else { Write-Output 'Guest RAM: unavailable (SSH/pidin)' }
     }
     if ($Snapshot) { Write-Output '--- PROGRAMS ---' }
-    Get-Sources | ForEach-Object { $_.FullName.Substring($Root.Length + 1) }
+    @(Get-Sources) + @(Get-HostSources) | ForEach-Object { $_.FullName.Substring($Root.Length + 1) }
     exit 0
 }
 & (Join-Path $Root 'menus\dashboard.ps1')

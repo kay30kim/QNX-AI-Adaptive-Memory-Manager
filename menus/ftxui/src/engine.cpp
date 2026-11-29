@@ -99,6 +99,8 @@ void Snapshot::add(const std::string& line) {
         for (double v = std::strtod(p, &end); end != p; v = std::strtod(p, &end)) { series.push_back(v); p = end; }
     } else if (key == "src") {
         sources.push_back(value);
+    } else if (key == "app_line") {
+        app_lines.push_back(value);
     } else if (key == "node") {
         auto parts = split_tabs(value, 4);
         if (parts.size() == 4) nodes.push_back({std::atoi(parts[0].c_str()), parts[1] == "1", parts[2] == "1", parts[3]});

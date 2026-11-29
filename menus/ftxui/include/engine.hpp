@@ -26,6 +26,7 @@ struct Snapshot {
     std::vector<double> hist_host;  // VM host resident (MiB), one value per second
     std::vector<TreeNode> nodes;
     std::vector<std::string> sources;
+    std::vector<std::string> app_lines;  // from the QNX program's "@@M" metric lines
 
     std::string get(const std::string& key) const;
     bool flag(const std::string& key) const { return get(key) == "1"; }
@@ -35,7 +36,7 @@ struct Snapshot {
 };
 
 struct LogLine {
-    std::string kind;  // cmd, err, ok, text
+    std::string kind;  // cmd, err, ok, host, text
     std::string text;
 };
 
