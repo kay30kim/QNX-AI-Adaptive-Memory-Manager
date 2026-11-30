@@ -61,6 +61,8 @@ typedef struct {
     uint64_t remote_cooldown_ns;    /* per process */
     uint32_t remote_rate_per_s;     /* all remote changes together */
     int control_uid;                /* besides root, who may send SET requests (-1 = nobody) */
+    uint32_t grant_reserve_pct;     /* grants never take free RAM below this % of total */
+    uint32_t grant_max_pct;         /* largest single grant, % of total */
 } mg_config;
 
 typedef struct {
@@ -68,6 +70,7 @@ typedef struct {
     char name[MG_NAME];
     int cls, src, killable, protected_;
     uint64_t budget;                /* the rule's memory budget, bytes (0 = none) */
+    uint64_t grant;                 /* extra bytes granted on top of the budget (admission, reclaim) */
     uint64_t priv;                  /* current private memory, bytes */
     uint64_t hist[MG_HIST], hist_t[MG_HIST];
     int hist_n, hist_head;          /* ring: hist_head is the next slot */
@@ -131,6 +134,8 @@ static inline void mg_config_default(mg_config *c) {
     c->remote_cooldown_ns = 5000 * MG_MS;
     c->remote_rate_per_s = 2;
     c->control_uid = -1;
+    c->grant_reserve_pct = 20;
+    c->grant_max_pct = 50;
 }
 
 static inline int mg_class_from_name(const char *s) {
@@ -240,6 +245,8 @@ static inline int mg_config_line(mg_config *c, const char *input, char *err, siz
         { "unfreeze_cooldown_ms", NULL, &c->unfreeze_cooldown_ns, MG_MS },
         { "remote.cooldown_ms", NULL, &c->remote_cooldown_ns, MG_MS },
         { "remote.rate_per_s", &c->remote_rate_per_s, NULL, 1 },
+        { "grant.reserve_pct", &c->grant_reserve_pct, NULL, 1 },
+        { "grant.max_pct", &c->grant_max_pct, NULL, 1 },
     };
     for (size_t i = 0; i < sizeof map / sizeof map[0]; ++i) {
         if (strcmp(key, map[i].key) != 0) continue;
@@ -264,6 +271,7 @@ static inline int mg_config_validate(const mg_config *c, char *err, size_t errn)
         return 0;
     }
     if (!c->leak_window_ns || !c->leak_growth) { snprintf(err, errn, "leak window and growth must be > 0"); return 0; }
+    if (c->grant_reserve_pct >= 100 || !c->grant_max_pct || c->grant_max_pct > 100) { snprintf(err, errn, "grant.reserve_pct must be < 100 and grant.max_pct 1..100"); return 0; }
     return 1;
 }
 
@@ -312,6 +320,33 @@ static inline void mg_proc_init(const mg_config *c, mg_proc *p, int pid, const c
     p->pid = pid;
     snprintf(p->name, MG_NAME, "%s", name);
     mg_classify(c, p);
+}
+
+/* The ceiling a budgeted process lives under: its rule's budget plus what it was granted (0 = none).
+ * A grant only raises a budget; a process without a budget is not capped by one. */
+static inline uint64_t mg_budget(const mg_proc *p) { return p->budget ? p->budget + p->grant : 0; }
+
+/* ---------- admission and verified reclaim (memgov.c runs the protocol) ---------- */
+
+/* Verified release: what a process says it freed, never more than its private memory dropped.
+ * Neither the acknowledgement nor a free() alone proves that RAM came back. */
+static inline uint64_t mg_credit(uint64_t acked, uint64_t before, uint64_t after) {
+    uint64_t drop = before > after ? before - after : 0;
+    return acked < drop ? acked : drop;
+}
+
+/* Room for new grants: free RAM above the reserve, minus what earlier grants promised and is not
+ * in use yet (so the same free RAM is never granted twice). Can be negative. */
+static inline int64_t mg_headroom(uint64_t free_bytes, uint64_t reserve, uint64_t outstanding) {
+    return (int64_t)free_bytes - (int64_t)reserve - (int64_t)outstanding;
+}
+
+/* What a request gets: all it wants, or as much as fits if that is still at least its useful
+ * minimum, or nothing. */
+static inline uint64_t mg_grant_size(int64_t headroom, uint64_t want, uint64_t min) {
+    if (headroom <= 0) return 0;
+    uint64_t h = (uint64_t)headroom, g = want < h ? want : h;
+    return g >= min && g ? g : 0;
 }
 
 /* RLIMIT_FREEMEM value this process should have (0 = unlimited). */
@@ -439,12 +474,17 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
             }
         }
         if (p->cls == MG_CRITICAL) continue;
-        /* A budget from the configuration is a ceiling the process lives under from the start. */
-        if (p->budget && !p->cap) {
-            mg_action *a = mg_push(out, max, &n, MG_ACT_CAP, p->pid, 0, p->budget);
+        /* A budget from the configuration is a ceiling the process lives under from the start; a
+         * grant raises it for a while, and when the grant ends the ceiling comes back down. */
+        uint64_t budget = mg_budget(p);
+        if (budget && (!p->cap || (p->cap_reason == MG_CAP_BUDGET && p->cap != budget))) {
+            mg_action *a = mg_push(out, max, &n, MG_ACT_CAP, p->pid, p->cap, budget);
             if (a) {
-                snprintf(a->reason, MG_REASON, "budget: the rule for %s gives it %llu MiB", p->name, (unsigned long long)(p->budget / MG_MIB));
-                p->cap = p->budget; p->cap_reason = MG_CAP_BUDGET; p->cap_ns = now;
+                if (p->grant) snprintf(a->reason, MG_REASON, "budget %llu MiB + grant %llu KiB for %s", (unsigned long long)(p->budget / MG_MIB),
+                                       (unsigned long long)(p->grant / 1024), p->name);
+                else if (p->cap) snprintf(a->reason, MG_REASON, "grant ended: back to the %llu MiB budget of %s", (unsigned long long)(p->budget / MG_MIB), p->name);
+                else snprintf(a->reason, MG_REASON, "budget: the rule for %s gives it %llu MiB", p->name, (unsigned long long)(p->budget / MG_MIB));
+                p->cap = budget; p->cap_reason = MG_CAP_BUDGET; p->cap_ns = now;
             }
         }
         uint64_t span = 0, growth = mg_leak_growth(c, p, now, &span);
@@ -475,11 +515,11 @@ static inline int mg_decide(const mg_config *c, mg_state *st, mg_proc *procs, in
         uint64_t wait = c->unfreeze_cooldown_ns << (p->freezes > 1 ? (p->freezes - 1 < 4 ? p->freezes - 1 : 4) : 0);
         if (!pressure && p->cap && p->cap_reason == MG_CAP_PRESSURE && st->level == MG_OK && now - p->cap_ns >= wait) {
             /* released back to its budget, if the rule gives one */
-            mg_action *a = mg_push(out, max, &n, p->budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, p->budget);
+            mg_action *a = mg_push(out, max, &n, budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, budget);
             if (a) {
                 snprintf(a->reason, MG_REASON, "pressure cleared; released after %llu ms frozen (freeze #%d)%s",
-                         (unsigned long long)((now - p->cap_ns) / MG_MS), p->freezes, p->budget ? ", back to its budget" : "");
-                p->cap = p->budget; p->cap_reason = p->budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
+                         (unsigned long long)((now - p->cap_ns) / MG_MS), p->freezes, budget ? ", back to its budget" : "");
+                p->cap = budget; p->cap_reason = budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
             }
         }
     }
@@ -534,8 +574,10 @@ static inline int mg_remote_set_proc(const mg_config *c, mg_state *st, mg_proc *
     uint64_t new_cap = cap < 0 ? p->cap : (uint64_t)cap;
     int clamped = 0;
     if (cap > 0 && new_cap < c->cap_min) { new_cap = c->cap_min; clamped = 1; }
-    /* The rule's budget is a ceiling: a remote cap can only be tighter, and removing it restores it. */
-    if (cap >= 0 && p->budget && (new_cap == 0 || new_cap > p->budget)) { new_cap = p->budget; clamped = 2; }
+    /* The rule's budget (plus any grant) is a ceiling: a remote cap can only be tighter, and removing it
+     * restores it. */
+    uint64_t budget = mg_budget(p);
+    if (cap >= 0 && budget && (new_cap == 0 || new_cap > budget)) { new_cap = budget; clamped = 2; }
     int new_cls = cls < 0 ? p->cls : cls;
     snprintf(msg, msgn, "%s%s (%d): class %s -> %s, cap %llu -> %llu%s", dry_run ? "dry-run, would set " : "", p->name, p->pid,
              mg_class_names[p->cls], mg_class_names[new_cls], (unsigned long long)p->cap, (unsigned long long)new_cap,
@@ -551,7 +593,7 @@ static inline int mg_remote_set_proc(const mg_config *c, mg_state *st, mg_proc *
         cap_action->new_value = new_cap;
         *has_cap_action = 1;
         p->cap = new_cap;
-        p->cap_reason = !new_cap ? MG_CAP_NONE : (p->budget && new_cap == p->budget) ? MG_CAP_BUDGET : MG_CAP_REMOTE;
+        p->cap_reason = !new_cap ? MG_CAP_NONE : (budget && new_cap == budget) ? MG_CAP_BUDGET : MG_CAP_REMOTE;
         p->cap_ns = now;
     }
     return 0;
@@ -634,10 +676,11 @@ static inline int mg_fallback(mg_config *c, const uint32_t base[MG_NCLASS], mg_p
     for (int i = 0; i < nprocs; ++i) {
         mg_proc *p = &procs[i];
         if (!p->cap || p->cap_reason != MG_CAP_REMOTE) continue;
-        mg_action *a = mg_push(out, max, &n, p->budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, p->budget);
+        uint64_t budget = mg_budget(p);
+        mg_action *a = mg_push(out, max, &n, budget ? MG_ACT_CAP : MG_ACT_UNCAP, p->pid, p->cap, budget);
         if (!a) break;
-        snprintf(a->reason, MG_REASON, "controller gone: remote cap removed%s, memgov rules decide again", p->budget ? " (back to its budget)" : "");
-        p->cap = p->budget; p->cap_reason = p->budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
+        snprintf(a->reason, MG_REASON, "controller gone: remote cap removed%s, memgov rules decide again", budget ? " (back to its budget)" : "");
+        p->cap = budget; p->cap_reason = budget ? MG_CAP_BUDGET : MG_CAP_NONE; p->cap_ns = now;
         p->remote_ns = 0;               /* the next controller is not held back by the old cooldown */
     }
     if (tiers_reverted) *tiers_reverted = t;
