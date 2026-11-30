@@ -24,6 +24,7 @@ $Programs = [ordered]@{
     'ota-verify'         = 'src\demo\ota_verify.c'
     'cluster'            = 'src\demo\cluster.c'
     'nav-cache'          = 'src\demo\nav_cache.c'
+    'tile-service'       = 'src\demo\tile_service.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
 }

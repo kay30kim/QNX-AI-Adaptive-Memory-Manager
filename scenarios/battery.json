@@ -708,6 +708,169 @@
           "why": "the critical renderer never loses a frame to memory"
         }
       ]
+    },
+    {
+      "name": "ram-contract",
+      "title": "Same work, less RAM: fixed budgets vs memgov grants and verified reclaim",
+      "description": "Two elastic tile services (map-tiles, media-thumbs) each need a 192 MiB working set, at different times; the critical cluster preallocates its frame buffers first. plain: no limits (memgov observes). static: memgov gives each service a fixed budget for its peak. adaptive: same binaries under a 16 MiB budget; before each busy phase a service asks memgov for its working set and memgov grants it from free RAM or after the idle service released verified memory. Every mode is judged by the same contract: all requests served with the same answers, mean service time within 0.5 ms (a cache miss costs ~4 ms of CPU), no frame lost to memory, never CRITICAL, nothing killed. Run it at several guest RAM sizes (scripts\\ram-sweep.ps1) to find the smallest RAM each strategy needs.",
+      "seconds": 60,
+      "config": "memgov-elastic.conf",
+      "modes": [
+        "plain",
+        "static",
+        "adaptive"
+      ],
+      "variants": {
+        "plain": {
+          "as": "baseline",
+          "config": "memgov-elastic.conf",
+          "vars": {
+            "policy": "greedy"
+          },
+          "judged": true
+        },
+        "static": {
+          "as": "rules",
+          "config": "memgov-static.conf",
+          "vars": {
+            "policy": "static"
+          },
+          "judged": true
+        },
+        "adaptive": {
+          "as": "rules",
+          "config": "memgov-elastic.conf",
+          "vars": {
+            "policy": "adaptive"
+          },
+          "judged": true
+        }
+      },
+      "workloads": [
+        {
+          "name": "cluster",
+          "args": [
+            "--prealloc",
+            "3",
+            "--seconds",
+            "{seconds}"
+          ]
+        },
+        {
+          "name": "map-tiles",
+          "args": [
+            "--policy",
+            "{policy}",
+            "--period-s",
+            "10",
+            "--lead-s",
+            "2",
+            "--busy-s",
+            "3",
+            "--cycles",
+            "5",
+            "--tiles",
+            "192",
+            "--miss-us",
+            "2000",
+            "--phase-s",
+            "2",
+            "--seed",
+            "11"
+          ]
+        },
+        {
+          "name": "media-thumbs",
+          "args": [
+            "--policy",
+            "{policy}",
+            "--period-s",
+            "10",
+            "--lead-s",
+            "2",
+            "--busy-s",
+            "3",
+            "--cycles",
+            "5",
+            "--tiles",
+            "192",
+            "--miss-us",
+            "2000",
+            "--phase-s",
+            "7",
+            "--seed",
+            "22"
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "metric": "tile_services",
+          "op": "==",
+          "value": 2,
+          "why": "both elastic services reported their contract numbers"
+        },
+        {
+          "metric": "tile_services_incomplete",
+          "op": "==",
+          "value": 0,
+          "why": "every scheduled request was answered: the same useful work"
+        },
+        {
+          "metric": "tile_service_mean_us.map-tiles",
+          "op": "<=",
+          "value": 500,
+          "why": "map answers cost at most 0.5 ms of CPU on average"
+        },
+        {
+          "metric": "tile_service_mean_us.media-thumbs",
+          "op": "<=",
+          "value": 500,
+          "why": "media answers cost at most 0.5 ms of CPU on average"
+        },
+        {
+          "metric": "cluster_frames_lost_to_memory",
+          "op": "==",
+          "value": 0,
+          "why": "the critical renderer never loses a frame to memory"
+        },
+        {
+          "metric": "cluster_prealloc_failed",
+          "op": "==",
+          "value": 0,
+          "why": "its frame buffers were allocated before any elastic memory"
+        },
+        {
+          "metric": "time_critical_ns",
+          "op": "==",
+          "value": 0,
+          "why": "free RAM never falls below the CRITICAL level"
+        },
+        {
+          "metric": "terminations",
+          "op": "==",
+          "value": 0,
+          "why": "nothing is killed to make room"
+        },
+        {
+          "metric": "reclaim_over_credit",
+          "op": "==",
+          "value": 0,
+          "why": "memgov never credited more than a donor really released"
+        }
+      ],
+      "paired": {
+        "metric": "peak_used_bytes",
+        "better": "lower",
+        "against": "adaptive",
+        "also": [
+          "tile_service_mean_us.map-tiles",
+          "tile_service_mean_us.media-thumbs",
+          "reclaim_credited_bytes",
+          "grants_after_reclaim",
+          "min_free_bytes"
+        ]
+      }
     }
   ]
 }

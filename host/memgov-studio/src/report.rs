@@ -300,7 +300,19 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
         "control_recoveries": control.iter().filter(|c| c["event"] == "recovered").count(),
         "lease_fallbacks": event_kind("fallback"),
         "memgov_restarts": restarts, "stale_limits_cleared": stale_cleared,
+        "total_bytes": total_bytes,
+        "cluster_prealloc_failed": u8::from(dir.is_dir() && fs::read_to_string(dir.join("cluster.log")).map(|t| t.contains("preallocated FAILED")).unwrap_or(false)),
     }))
+    .map(|mut v| {
+        if let (Some(o), Ok(e)) = (v.as_object_mut(), crate::elastic::summarize(dir, &recs)) {
+            o.extend(e);
+        }
+        v
+    })
+    .and_then(|v| match crate::elastic::read_services(dir) {
+        Ok(_) => Ok(v),
+        Err(e) => Err(e),
+    })
 }
 
 fn mib(v: &Value) -> String {
