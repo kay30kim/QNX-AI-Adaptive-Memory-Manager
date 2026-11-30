@@ -29,7 +29,9 @@ if (-not $Out) { $Out = Join-Path $Root ('sessions\ram-sweep-' + (Get-Date -Form
 $Ssh = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'MACs=hmac-sha2-512', '-o', 'LogLevel=ERROR')
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-function VmInfo { & $VBox showvminfo $Vm --machinereadable | ForEach-Object { "$_" } }
+# VBoxManage writes progress to stderr; Windows PowerShell would turn that into a terminating error.
+function VBox { $ErrorActionPreference = 'Continue'; & $VBox @args 2>&1 | ForEach-Object { "$_" } }
+function VmInfo { VBox showvminfo $Vm --machinereadable }
 function VmState { ((VmInfo) | Where-Object { $_ -match '^VMState=' }) -replace '^VMState="(.*)"$', '$1' }
 function Remote([string]$command) {
     $ErrorActionPreference = 'Continue'
@@ -39,13 +41,13 @@ function Remote([string]$command) {
 function Stop-Vm {
     if ((VmState) -eq 'poweroff') { return }
     Remote 'sync; sync' | Out-Null
-    & $VBox controlvm $Vm poweroff 2>&1 | Out-Null
+    VBox controlvm $Vm poweroff | Out-Null
     for ($i = 0; $i -lt 60 -and (VmState) -ne 'poweroff'; $i++) { Start-Sleep -Seconds 1 }
     if ((VmState) -ne 'poweroff') { throw "VM $Vm did not power off" }
     Start-Sleep -Seconds 2
 }
 function Start-Vm {
-    & $VBox startvm $Vm --type headless 2>&1 | Out-Null
+    VBox startvm $Vm --type headless | Out-Null
     for ($i = 0; $i -lt 60; $i++) {
         if ((Remote 'echo up') -match 'up') { Start-Sleep -Seconds 10; return }
         Start-Sleep -Seconds 3
@@ -60,7 +62,7 @@ try {
     foreach ($cap in $Capacities) {
         Write-Host "`n== $cap MiB" -ForegroundColor Cyan
         Stop-Vm
-        & $VBox modifyvm $Vm --memory $cap
+        VBox modifyvm $Vm --memory $cap | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "could not set $cap MiB" }
         Start-Vm
         $stats = Remote 'grep -E "page_count|pages_free" /proc/vm/stats'
@@ -81,7 +83,7 @@ try {
 } finally {
     Write-Host "`n== restoring $original MiB" -ForegroundColor Cyan
     Stop-Vm
-    & $VBox modifyvm $Vm --memory $original
+    VBox modifyvm $Vm --memory $original | Out-Null
     if (-not $LeaveOff -or $wasRunning) { Start-Vm }
 }
 $ErrorActionPreference = 'Continue'
