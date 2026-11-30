@@ -1,0 +1,122 @@
+[
+  {
+    "also": [
+      {
+        "managed_median": 803.8499999999999,
+        "metric": "tile_service_mean_us.map-tiles",
+        "reference_median": 76.85
+      },
+      {
+        "managed_median": 800.7,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "reference_median": 18159.8
+      },
+      {
+        "managed_median": 1578631168.0,
+        "metric": "reclaim_credited_bytes",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 8.0,
+        "metric": "grants_after_reclaim",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 67237888.0,
+        "metric": "min_free_bytes",
+        "reference_median": 53700608.0
+      }
+    ],
+    "attempted": 2,
+    "better": "lower",
+    "complete": 2,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": -12251136.0,
+    "max_factor": 1.0370192307692307,
+    "median_delta": -13537280.0,
+    "median_factor": 1.0336832677146917,
+    "metric": "peak_used_bytes",
+    "min_delta": -14823424.0,
+    "min_factor": 1.0303473046601528,
+    "pass": null,
+    "reference": "static",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 479.4,
+            "metric": "tile_service_mean_us.map-tiles",
+            "reference_value": 82.8
+          },
+          {
+            "managed_value": 335.0,
+            "metric": "tile_service_mean_us.media-thumbs",
+            "reference_value": 17816.6
+          },
+          {
+            "managed_value": 1587544064.0,
+            "metric": "reclaim_credited_bytes",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 8.0,
+            "metric": "grants_after_reclaim",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 65601536.0,
+            "metric": "min_free_bytes",
+            "reference_value": 53350400.0
+          }
+        ],
+        "delta": -12251136.0,
+        "factor": 1.0303473046601528,
+        "managed_session": "sessions\\ram-sweep-v3\\448-mib\\20261130-035855-ram-contract-adaptive",
+        "managed_value": 403697664.0,
+        "reference_session": "sessions\\ram-sweep-v3\\448-mib\\20261130-035745-ram-contract-static",
+        "reference_value": 415948800.0,
+        "round": 1
+      },
+      {
+        "also": [
+          {
+            "managed_value": 1128.3,
+            "metric": "tile_service_mean_us.map-tiles",
+            "reference_value": 70.9
+          },
+          {
+            "managed_value": 1266.4,
+            "metric": "tile_service_mean_us.media-thumbs",
+            "reference_value": 18503.0
+          },
+          {
+            "managed_value": 1569718272.0,
+            "metric": "reclaim_credited_bytes",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 8.0,
+            "metric": "grants_after_reclaim",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 68874240.0,
+            "metric": "min_free_bytes",
+            "reference_value": 54050816.0
+          }
+        ],
+        "delta": -14823424.0,
+        "factor": 1.0370192307692307,
+        "managed_session": "sessions\\ram-sweep-v3\\448-mib\\20261130-040006-ram-contract-adaptive",
+        "managed_value": 400424960.0,
+        "reference_session": "sessions\\ram-sweep-v3\\448-mib\\20261130-040117-ram-contract-static",
+        "reference_value": 415248384.0,
+        "round": 2
+      }
+    ],
+    "scenario": "ram-contract"
+  }
+]
