@@ -6,9 +6,10 @@
  *   - hung:    a DCMD_MEMGOV_STATUS request is not answered within the hang timeout (TimerTimeout()
  *              bounds the send; a watchdog on the probe thread catches a server stuck mid-reply);
  *   - stalled: memgov answers but its telemetry sequence stops advancing (its timer no longer runs).
- * Then it kills memgov if needed, clears every limit listed in memgov's state file (so no process
- * stays frozen by a dead policy: plain QNX behaviour), and restarts memgov with a note saying what
- * happened. After too many restarts in a short window it stays in plain mode without memgov.
+ * Then it kills memgov if needed, puts back the original limit of every process listed in memgov's
+ * journal (only where memgov's value is still in force on the same process: same PID, program and
+ * start time; memgov_proc.h), so no process stays frozen by a dead policy, and restarts memgov with a
+ * note saying what happened. After too many restarts in a short window it stays in plain mode without memgov.
  *
  * A clean exit of memgov (status 0, e.g. `slay memgov`) ends the guard too. SIGTERM to the guard is
  * passed on to memgov, which then restores its limits itself.
@@ -37,6 +38,7 @@
 #include <sys/wait.h>
 
 #include "memgov_api.h"
+#include "memgov_proc.h"
 
 extern char **environ;
 
@@ -81,28 +83,13 @@ static void write_status(const char *state) {
     close(fd);
 }
 
-/* Clears every limit in memgov's state file on processes that still run the listed program. */
+/* Restores the original limits journaled by a dead memgov (memgov_proc.h). Returns how many. */
 static int clear_stale_limits(void) {
-    FILE *f = fopen(state_path, "r");
-    if (!f) return 0;
-    char line[256];
-    int cleared = 0;
-    while (fgets(line, sizeof line, f)) {
-        int pid;
-        char kind[16], name[64];
-        unsigned long long value;
-        if (sscanf(line, "%d %15s %llu %63s", &pid, kind, &value, name) != 4) continue;
-        int res = strcmp(kind, "data") == 0 ? RLIMIT_DATA : strcmp(kind, "freemem") == 0 ? RLIMIT_FREEMEM : -1;
-        struct rlimit old, nw;
-        if (res < 0 || prlimit(pid, res, NULL, &old) == -1) continue;   /* process gone */
-        nw = old;
-        nw.rlim_cur = RLIM_INFINITY;
-        if (old.rlim_max != RLIM_INFINITY) nw.rlim_cur = old.rlim_max;
-        if (prlimit(pid, res, &nw, NULL) == 0) cleared++;
-    }
-    fclose(f);
-    unlink(state_path);
-    return cleared;
+    mg_recovery r = mg_recover_journal(state_path);
+    if (r.found || r.damaged || r.unreadable)
+        fprintf(stdout, "memgov-guard: journal: %d limits, %d restored, %d process gone, %d changed since, %d failed, %d damaged slots%s\n",
+                r.found, r.restored, r.gone, r.changed, r.failed, r.damaged, r.unreadable ? ", unreadable: nothing touched" : "");
+    return r.restored;
 }
 
 /* Asks memgov for its status about every period. TimerTimeout() bounds the send phase, so a stopped
