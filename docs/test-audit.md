@@ -31,7 +31,7 @@ changed a measurement are listed first; each one was fixed in the code and is co
 | `tests/memgov_policy_test.c` (host gcc and target qcc) | The policy engine decides correctly | Actions from synthetic observations: config, classes, levels, leak vs spike vs jump vs slow growth, freezes and backoff, termination, remote guards, lease and fallback, budgets | Synthetic time; decisions are not applied | Same code runs on QNX; effects checked in the VM tests | `MEMGOV_POLICY_TEST_PASS` on both |
 | `cargo test` (memgov-studio, 45 + 1 ignored diagnostic) | Host logic is right | Simulator, grid, MILP (never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder and deadlines, advisor validation, scenario judging, paired statistics, footprint parsing, report metrics, archived sessions re-judged from raw evidence | Tests on synthetic data only | One test re-judges every archived VM session (`rejudges_every_archived_scenario_from_raw_evidence`) | 45 passed |
 | `scripts/test-memgov.ps1` (VM, 48 checks) | memgov works on QNX | Registration, leak freeze of another user's process, every guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | Timing-based waits could hide a slow path | Each check reads the effect from the kernel (`memgovctl limits`: soft/hard limit, start time) or from the telemetry ledger (credited = min(acked, observed)), not only a log line | 48 passed |
-| Scenario battery (`scenarios/battery.json`, 9 scenarios) | End-to-end outcomes on the target | Recorded sessions judged by expectations | Workload not running; partial evidence; wrong mode | A4–A6: mode recorded, workloads observed, durations, activity checks, raw-evidence re-judging with `verify` | 9/9 PASS (validation run) |
+| Scenario battery (`scenarios/battery.json`, 10 scenarios) | End-to-end outcomes on the target | Recorded sessions judged by expectations | Workload not running; partial evidence; wrong mode | A4–A6: mode recorded, workloads observed, durations, activity checks, raw-evidence re-judging with `verify` | 10/10 PASS (validation run, 2026-11-30) |
 | `memgov-studio verify` | Anyone can re-judge a recorded run | Re-reads saved scenario definition, stream and terminal logs | — | Fails on any inconsistency (counters, clocks, gaps) | archived sessions pass |
 | Paired comparisons (`--repeat`, `paired.json`) | A/B differences are not order artifacts | Within-round difference and factor on the scenario's metric, plus companion metrics | Few rounds | Report complete/attempted pairs and min/max, not only the median | ota-budget 4/4 pairs |
 | `memgov-studio bench` (8 synthetic cases) | How good the planners' choices are | Plans scored by the planner's own simulation | It cannot show real-world benefit: the model judges itself | Real benefit is measured by `slow-leak` (rules only vs managed) and the forecast error (A3) | MILP ≤ grid in every case |
@@ -63,22 +63,26 @@ Reading:
   announces a large allocation before making it) would let the planner see bursts coming; it is the
   next improvement proposed, not built.
 
-## Final validation run (all 9 scenarios, final binaries)
+## Final validation run (all 10 scenarios, final binaries)
 
-`memgov-studio battery` with every scenario once, after the budget and policy-API changes:
-**9/9 PASS, exit 0** ([summary](sessions/battery-validation/battery.md),
-[paired results](sessions/battery-validation/paired.json); the full sessions are kept locally, the
-archived set in `sessions/battery/` is the earlier identical-scenario run the README tables use).
+`memgov-studio battery` with every scenario once, on 2026-11-30 after the journal, verified-reclaim,
+limiter and sweep changes (commit `70edd5d`), right after the capacity sweep restored the VM to 1 GiB:
+**10/10 scenarios PASS (12 judged runs), exit 0**. The summary is in
+[battery.md](sessions/battery-validation/battery.md) and the paired results in
+[paired.json](sessions/battery-validation/paired.json). All 15 raw sessions are in
+`validation-sessions.zip`. The archived set in `sessions/battery/` is the earlier identical-scenario run
+that the README cockpit tables use.
 
 | Pair | Primary metric | Companion metrics |
 |---|---|---|
-| cockpit, baseline vs managed | on-time frames 2.01x (+48.48 pp) | non-critical peak RAM 867 → 617 MB; peak RAM in use 1,073 → 821 MB; CRITICAL 31.0 → 0 s |
-| ota-budget, baseline vs managed | private RAM 6.98x lower, PASS (min factor 3) | buffer 8,388,645 → 720,896 B; service 26.1 → 18.0 ms |
-| slow-leak, rules only vs managed | CRITICAL 15.5 → 0 s | min free 128 → 175 MB; non-critical peak 688 → 641 MB; on-time frames 96.22% → 91.80% |
+| cockpit, baseline vs managed | on-time frames 2.00x (+43.36 pp) | non-critical peak RAM 874 → 624 MB; peak RAM in use 1,073 → 825 MB; CRITICAL 31.5 → 0 s |
+| ota-budget, baseline vs managed | private RAM 6.98x lower, PASS (min factor 3) | buffer 8,388,645 → 720,896 B; service 41.0 → 39.7 ms |
+| slow-leak, rules only vs managed | CRITICAL 14.0 → 0 s | min free 127 → 174 MB; non-critical peak 694 → 648 MB; on-time frames 83.6% → 84.0% |
+| ram-contract at 1 GiB, plain / static vs adaptive | all three pass; same peak RAM (no reclaim is needed when RAM is plentiful) | mean CPU per answer 82–96 µs in every mode |
 
-The last number is a caution, not a result: in the archived run of the same pair it went the other way
-(95.97% → 96.81%). Single runs on this VM move the on-time share by several points; no frame was lost
-to memory in either run. Use `--repeat` before reading anything into timing on a single pair.
+On-time frame shares move by several points between single runs on this VM (slow-leak: 96% in the
+archived run, 84% here, with no frame lost to memory in either), so timing is compared within pairs
+and with `--repeat`.
 
 ## Minimum RAM: capacity sweep (2026-11-30)
 
