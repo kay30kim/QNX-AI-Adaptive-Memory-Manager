@@ -13,6 +13,7 @@
 //! control moves back up, otherwise the next probe waits twice as long (at most 8 x retry_s).
 
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -125,15 +126,56 @@ impl Ladder {
     }
 }
 
+/// How many planner threads may run at once, counting the ones that missed their deadline and
+/// were left to finish alone. A planner that keeps hanging cannot pile up threads: once the limit is
+/// reached the call fails at once (and the ladder moves down) until one of them ends.
+pub struct Limiter {
+    in_flight: AtomicUsize,
+    max: usize,
+}
+
+impl Limiter {
+    pub const fn new(max: usize) -> Limiter {
+        Limiter { in_flight: AtomicUsize::new(0), max }
+    }
+
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+}
+
+pub static PLANNERS: Limiter = Limiter::new(2);
+
+struct Slot(&'static Limiter);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Runs `f` on its own thread and waits at most `deadline`. A panic, an error or a missed deadline
-/// all come back as Err with a reason. A thread that misses its deadline is left to finish alone.
+/// all come back as Err with a reason. A thread that misses its deadline is left to finish alone,
+/// and at most PLANNERS.max such threads exist at once.
 pub fn run_with_deadline<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    run_limited(&PLANNERS, deadline, f)
+}
+
+pub fn run_limited<T: Send + 'static>(limiter: &'static Limiter, deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let n = limiter.in_flight.fetch_add(1, Ordering::SeqCst);
+    if n >= limiter.max {
+        limiter.in_flight.fetch_sub(1, Ordering::SeqCst);
+        return Err(format!("{n} planner threads still running after missed deadlines: not starting another"));
+    }
     let (tx, rx) = mpsc::channel();
     let spawned = thread::Builder::new().name("planner".into()).spawn(move || {
+        let slot = Slot(limiter);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        drop(slot); // the slot is free before the caller sees the answer
         let _ = tx.send(r);
     });
     if let Err(e) = spawned {
+        limiter.in_flight.fetch_sub(1, Ordering::SeqCst);
         return Err(format!("cannot start the planner thread: {e}"));
     }
     match rx.recv_timeout(deadline) {
@@ -200,5 +242,23 @@ mod tests {
         assert!(boom.unwrap_err().contains("panicked: bad model"));
         let err: Result<i32, String> = run_with_deadline(Duration::from_millis(500), || Err("infeasible".into()));
         assert_eq!(err.unwrap_err(), "infeasible");
+    }
+
+    #[test]
+    fn hung_planners_cannot_pile_up_threads() {
+        static L: Limiter = Limiter::new(2);
+        let hang = || run_limited(&L, Duration::from_millis(10), || { thread::sleep(Duration::from_millis(300)); Ok(1) });
+        assert!(hang().unwrap_err().contains("no answer"));
+        assert!(hang().unwrap_err().contains("no answer"));
+        assert_eq!(L.in_flight(), 2);
+        let refused = run_limited(&L, Duration::from_millis(500), || Ok(2));
+        assert!(refused.unwrap_err().contains("still running"), "a third thread is not started");
+        for _ in 0..100 {
+            if L.in_flight() == 0 { break; }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(L.in_flight(), 0, "the hung threads ended and gave their slots back");
+        assert_eq!(run_limited(&L, Duration::from_millis(500), || Ok(3)), Ok(3));
+        assert_eq!(L.in_flight(), 0);
     }
 }

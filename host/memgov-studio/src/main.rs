@@ -406,9 +406,15 @@ fn run_solver(shared: &Arc<Shared>, obs: &optimizer::Observation) -> Result<Outc
     let deadline = Duration::from_millis(shared.args.solver_deadline_ms);
     let reserve = settings(&shared.args, obs).reserve_bytes;
     let obs = obs.clone();
+    let faults = shared.clone();
     control::run_with_deadline(deadline, move || {
         if hang {
-            thread::sleep(Duration::from_secs(30)); // injected fault: the solver never answers
+            // injected fault: the solver does not answer while the fault stands (at most 30 s);
+            // clearing it ends the hung call, as a solver that recovers would
+            let t0 = Instant::now();
+            while faults.faults.solver_hang.load(Ordering::Relaxed) && t0.elapsed() < Duration::from_secs(30) {
+                thread::sleep(Duration::from_millis(100));
+            }
         }
         if error {
             return Err("injected fault: solver error".into());
