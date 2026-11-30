@@ -83,6 +83,10 @@ struct qslot {                  /* QNX-side state, parallel to procs[] */
     char jname[MG_NAME];        /* process a limit was applied to. exec keeps limits but changes both. */
     uint64_t lim_orig[2];       /* soft limit before memgov changed it (MG_LIM_DATA, MG_LIM_FREEMEM) */
     uint64_t lim_applied[2];    /* soft limit memgov has in force, 0 = none */
+    uint64_t reclaimable;       /* idle memory the process declared it can release (REPORT "reclaimable") */
+    uint32_t rc_id;             /* pending reclaim request to this process (0 = none) */
+    uint64_t rc_bytes, rc_deadline;
+    uint64_t granted;           /* bytes granted to it, still in force */
 };
 
 static dispatch_t *dpp;
@@ -540,9 +544,11 @@ static void emit_sample(uint64_t now) {
             size_t mark = j.len;
             jb(&j, "%s{\"pid\":%d,\"name\":", first ? "" : ",", p->pid);
             jb_str(&j, p->name);
-            jb(&j, ",\"class\":\"%s\",\"private\":%llu,\"cap\":%llu,\"cap_reason\":\"%s\",\"tier\":%u,\"leak\":%d,\"protected\":%d}",
+            jb(&j, ",\"class\":\"%s\",\"private\":%llu,\"cap\":%llu,\"cap_reason\":\"%s\",\"tier\":%u,\"leak\":%d,\"protected\":%d",
                mg_class_names[p->cls], (unsigned long long)p->priv, (unsigned long long)p->cap, mg_cap_reason_names[p->cap ? p->cap_reason : 0],
                p->tier_set ? p->tier_applied : 0, p->leak, p->protected_);
+            if (qs[i].granted || qs[i].reclaimable) jb(&j, ",\"granted\":%llu,\"reclaimable\":%llu", (unsigned long long)qs[i].granted, (unsigned long long)qs[i].reclaimable);
+            jb(&j, "}");
             if (j.overflow || j.len > j.cap - 64) { j.len = mark; j.overflow = 0; buf[j.len] = 0; pass = 2; break; }
             first = 0;
         }
@@ -569,6 +575,8 @@ static void recheck_name(int i) {
     emit_proc_event("process_exec", &procs[i], procs[i].pid, extra);
 }
 
+static void grant_tick(uint64_t now);
+
 static void on_tick_work(uint64_t now) {
     if (mg_lease_expired(&lease, now)) {
         char why[96];
@@ -589,6 +597,7 @@ static void on_tick_work(uint64_t now) {
             recheck_name(i);
         }
     }
+    grant_tick(now);
     run_rules(now, "tick", now);
     emit_sample(now);
 }
@@ -603,6 +612,365 @@ static void refresh_managed(uint64_t now) {
         long long v = value_now(qs[i].read_id);
         if (v >= 0) mg_hist_push(&procs[i], now, (uint64_t)v);
     }
+}
+
+static void safe_copy(char *dst, size_t n, const char *src);
+
+/* ---------- admission and verified reclaim ----------
+ *
+ * A process asks before a large allocation (DCMD_MEMGOV_REQUEST). If free RAM above the reserve,
+ * minus what earlier grants promised and is not used yet, covers it, memgov grants at once.
+ * Otherwise it asks cooperative processes that declared idle, reclaimable memory to release some
+ * (MEMGOV_EVENT_RECLAIM), holds the reply, and on each acknowledgement reads the donor's private
+ * memory: only the drop is credited. When every donor answered (or at the timeout) it grants what
+ * the headroom allows now, if that is at least the requester's useful minimum. A grant raises a
+ * budgeted process's ceiling for hold_ms. Requests, releases and grants are bounded in number. */
+
+#define MAX_GRANTS  16
+#define MAX_DONORS  4
+#define MAX_WAITING 4
+
+typedef struct {
+    int pid;
+    uint64_t asked, before, acked, observed, credited, t_ack;
+    int done, refused, timed_out;
+} donor_t;
+
+typedef struct {
+    int used, waiting, committed;
+    uint32_t id;
+    int pid;
+    rcvid_t rcvid;                  /* held reply while waiting, 0 if none */
+    uint64_t want, min, t_req, deadline, hold_ns, expires;
+    uint64_t granted, base_priv, credited;
+    int64_t headroom_at_request;
+    int ndonors;
+    donor_t d[MAX_DONORS];
+} grant_t;
+
+static grant_t grants[MAX_GRANTS];
+static uint32_t next_grant_id = 1;
+static uint64_t grants_given, grants_denied, reclaim_asked_bytes, reclaim_credited_bytes;
+
+static grant_t *grant_of(int pid) {
+    for (int k = 0; k < MAX_GRANTS; ++k) if (grants[k].used && grants[k].pid == pid) return &grants[k];
+    return NULL;
+}
+
+static uint64_t grant_reserve(void) { return st.total * cfg.grant_reserve_pct / 100; }
+
+/* Promised and not in use yet: a grant counts until the process has allocated it. */
+static uint64_t grants_outstanding(void) {
+    uint64_t sum = 0;
+    for (int k = 0; k < MAX_GRANTS; ++k) {
+        grant_t *g = &grants[k];
+        if (!g->used || !g->committed) continue;
+        int i = find_proc(g->pid);
+        uint64_t priv = i >= 0 ? procs[i].priv : 0, promised = g->base_priv + g->granted;
+        if (promised > priv) sum += promised - priv;
+    }
+    return sum;
+}
+
+static int64_t grant_headroom(uint64_t now) {
+    long long f = value_now(free_id);
+    if (f >= 0) st.free = (uint64_t)f;
+    refresh_managed(now);
+    return mg_headroom(st.free, grant_reserve(), grants_outstanding());
+}
+
+static struct mg_ocb *subscriber_of(int pid) {
+    for (int k = 0; k < MAX_OCBS; ++k)
+        if (ocbs[k] && ocbs[k]->subscribed && ocbs[k]->sub_pid == pid) return ocbs[k];
+    return NULL;
+}
+
+static void grant_event(const char *kind, const grant_t *g, const char *fmt, ...) {
+    char extra[512];
+    int n = snprintf(extra, sizeof extra, "\"id\":%u", g->id);
+    if (fmt && n > 0 && (size_t)n < sizeof extra) {
+        extra[n++] = ',';
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(extra + n, sizeof extra - (size_t)n, fmt, ap);
+        va_end(ap);
+    }
+    int i = find_proc(g->pid);
+    emit_proc_event(kind, i >= 0 ? &procs[i] : NULL, g->pid, extra);
+}
+
+static void fill_grant(memgov_grant_t *r, const grant_t *g, int result, const char *msg, uint64_t now) {
+    memset(r, 0, sizeof *r);
+    r->result = result;
+    r->id = g->id;
+    r->granted_bytes = result ? 0 : g->granted;
+    int i = find_proc(g->pid);
+    r->limit_bytes = i >= 0 ? procs[i].cap : 0;
+    r->reclaimed_bytes = g->credited;
+    r->wait_ms = (uint32_t)((now - g->t_req) / MG_MS);
+    r->donors = (uint32_t)g->ndonors;
+    safe_copy(r->message, sizeof r->message, msg);
+}
+
+/* Donors that did not answer: their pending request is withdrawn (a late answer is stale). */
+static void withdraw_donors(grant_t *g, int timed_out) {
+    for (int k = 0; k < g->ndonors; ++k) {
+        donor_t *d = &g->d[k];
+        int j = find_proc(d->pid);
+        if (j >= 0 && qs[j].rc_id == g->id) { qs[j].rc_id = 0; qs[j].rc_bytes = 0; }
+        if (!d->done && timed_out) {
+            d->timed_out = 1;
+            d->done = 1;
+            char extra[160];
+            snprintf(extra, sizeof extra, "\"id\":%u,\"asked\":%llu", g->id, (unsigned long long)d->asked);
+            emit_proc_event("reclaim_timeout", j >= 0 ? &procs[j] : NULL, d->pid, extra);
+        }
+    }
+}
+
+/* Grants what fits now (at least the minimum) or refuses. Returns 0 or an errno; msg says why. */
+static int grant_decide(grant_t *g, uint64_t now, char *msg, size_t msgn) {
+    int64_t h = grant_headroom(now);
+    uint64_t size = mg_grant_size(h, g->want, g->min);
+    int i = find_proc(g->pid);
+    if (!size || i < 0) {
+        snprintf(msg, msgn, "not enough RAM: headroom %lld KiB, wanted %llu KiB (at least %llu)", (long long)(h / 1024),
+                 (unsigned long long)(g->want / 1024), (unsigned long long)(g->min / 1024));
+        grants_denied++;
+        grant_event("grant_denied", g, "\"want\":%llu,\"min\":%llu,\"headroom\":%lld,\"credited\":%llu,\"donors\":%d,\"wait_ms\":%llu",
+                    (unsigned long long)g->want, (unsigned long long)g->min, (long long)h, (unsigned long long)g->credited, g->ndonors,
+                    (unsigned long long)((now - g->t_req) / MG_MS));
+        return EAGAIN;
+    }
+    g->granted = size;
+    qs[i].granted = size;
+    g->committed = 1;
+    g->waiting = 0;
+    g->base_priv = procs[i].priv;
+    g->expires = now + g->hold_ns;
+    if (procs[i].budget) {
+        uint64_t need = procs[i].priv + size;
+        procs[i].grant = need > procs[i].budget ? need - procs[i].budget : 0;
+    }
+    grants_given++;
+    run_rules(now, "grant", now);
+    i = find_proc(g->pid);
+    snprintf(msg, msgn, "%s %llu KiB%s", size < g->want ? "granted part:" : "granted", (unsigned long long)(size / 1024),
+             g->credited ? " (after verified release by other processes)" : "");
+    grant_event("grant", g, "\"want\":%llu,\"min\":%llu,\"granted\":%llu,\"credited\":%llu,\"headroom\":%lld,\"donors\":%d,\"wait_ms\":%llu,"
+                "\"limit\":%llu,\"hold_ms\":%llu",
+                (unsigned long long)g->want, (unsigned long long)g->min, (unsigned long long)size, (unsigned long long)g->credited, (long long)h,
+                g->ndonors, (unsigned long long)((now - g->t_req) / MG_MS), (unsigned long long)(i >= 0 ? procs[i].cap : 0),
+                (unsigned long long)(g->hold_ns / MG_MS));
+    return 0;
+}
+
+/* Answers a request whose reply memgov held while donors released memory. */
+static void grant_finish_held(grant_t *g, uint64_t now) {
+    char msg[96];
+    withdraw_donors(g, 1);
+    int result = grant_decide(g, now, msg, sizeof msg);
+    if (g->rcvid) {
+        struct { struct _io_devctl_reply o; memgov_grant_t r; } reply;
+        memset(&reply, 0, sizeof reply);
+        fill_grant(&reply.r, g, result, msg, now);
+        reply.o.nbytes = sizeof reply.r;
+        MsgReply(g->rcvid, EOK, &reply, sizeof reply);
+        g->rcvid = 0;
+    }
+    g->waiting = 0;
+    if (result) memset(g, 0, sizeof *g);
+}
+
+static void grant_end(grant_t *g, const char *why, uint64_t now) {
+    int i = find_proc(g->pid);
+    withdraw_donors(g, 0);
+    if (g->committed) {
+        grant_event("grant_end", g, "\"granted\":%llu,\"held_ms\":%llu,\"reason\":\"%s\"", (unsigned long long)g->granted,
+                    (unsigned long long)((now - (g->expires - g->hold_ns)) / MG_MS), why);
+        if (i >= 0) { procs[i].grant = 0; qs[i].granted = 0; }
+    }
+    memset(g, 0, sizeof *g);
+    if (i >= 0) run_rules(now, "grant_end", now);
+}
+
+/* Asks the best donors for `need` bytes: background before normal, most reclaimable first. Never
+ * the requester, a critical or protected process, one that is waiting for a grant itself, or one
+ * already asked. Returns how many were asked. */
+static int grant_ask_donors(grant_t *g, int requester, uint64_t need, uint64_t now) {
+    while (need && g->ndonors < MAX_DONORS) {
+        int best = -1;
+        for (int j = 0; j < nprocs; ++j) {
+            mg_proc *p = &procs[j];
+            if (j == requester || p->protected_ || p->terminated || (p->cls != MG_NORMAL && p->cls != MG_BACKGROUND)) continue;
+            if (!qs[j].reclaimable || qs[j].rc_id || !subscriber_of(p->pid)) continue;
+            grant_t *other = grant_of(p->pid);
+            if (other && other->waiting) continue;
+            if (best < 0 || p->cls > procs[best].cls || (p->cls == procs[best].cls && qs[j].reclaimable > qs[best].reclaimable)) best = j;
+        }
+        if (best < 0) break;
+        struct mg_ocb *o = subscriber_of(procs[best].pid);
+        uint64_t ask = qs[best].reclaimable < need ? qs[best].reclaimable : need;
+        donor_t *d = &g->d[g->ndonors++];
+        memset(d, 0, sizeof *d);
+        d->pid = procs[best].pid;
+        d->asked = ask;
+        d->before = procs[best].priv;
+        qs[best].rc_id = g->id;
+        qs[best].rc_bytes = ask;
+        qs[best].rc_deadline = g->deadline;
+        struct sigevent ev = o->sub_ev;
+        if (ev.sigev_notify & SIGEV_FLAG_UPDATEABLE) ev.sigev_value.sival_int = MEMGOV_EVENT_RECLAIM;
+        int delivered = MsgDeliverEvent(o->sub_rcvid, &ev) == 0;
+        reclaim_asked_bytes += ask;
+        char extra[192];
+        snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"reclaimable\":%llu,\"deadline_ms\":%llu,\"delivered\":%s", g->id, g->pid,
+                 (unsigned long long)ask, (unsigned long long)qs[best].reclaimable, (unsigned long long)((g->deadline - now) / MG_MS),
+                 delivered ? "true" : "false");
+        emit_proc_event("reclaim_request", &procs[best], procs[best].pid, extra);
+        need -= ask;
+    }
+    return g->ndonors;
+}
+
+static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
+    int i = find_proc(pid);
+    grant_t *g = NULL;
+    donor_t *d = NULL;
+    for (int k = 0; k < MAX_GRANTS && !d; ++k) {
+        if (!grants[k].used || !grants[k].waiting || grants[k].id != a->id) continue;
+        for (int m = 0; m < grants[k].ndonors; ++m)
+            if (grants[k].d[m].pid == pid && !grants[k].d[m].done) { g = &grants[k]; d = &grants[k].d[m]; break; }
+    }
+    if (!d || i < 0) {
+        char extra[160];
+        snprintf(extra, sizeof extra, "\"id\":%u,\"released\":%llu,\"stale\":true", a->id, (unsigned long long)a->released_bytes);
+        emit_proc_event("reclaim_ack", i >= 0 ? &procs[i] : NULL, pid, extra);
+        if (i >= 0 && qs[i].rc_id == a->id) qs[i].rc_id = 0;
+        return;
+    }
+    long long v = value_now(qs[i].read_id);
+    uint64_t after = v >= 0 ? (uint64_t)v : procs[i].priv;
+    mg_hist_push(&procs[i], now, after);
+    d->acked = a->refused ? 0 : a->released_bytes;
+    d->observed = d->before > after ? d->before - after : 0;
+    d->credited = mg_credit(d->acked, d->before, after);
+    d->refused = a->refused != 0;
+    d->done = 1;
+    d->t_ack = now;
+    g->credited += d->credited;
+    reclaim_credited_bytes += d->credited;
+    qs[i].rc_id = 0;
+    qs[i].rc_bytes = 0;
+    qs[i].reclaimable = qs[i].reclaimable > d->credited ? qs[i].reclaimable - d->credited : 0;
+    char extra[256];
+    snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"acked\":%llu,\"observed\":%llu,\"credited\":%llu,\"refused\":%s,\"ms\":%.3f",
+             g->id, g->pid, (unsigned long long)d->asked, (unsigned long long)d->acked, (unsigned long long)d->observed,
+             (unsigned long long)d->credited, d->refused ? "true" : "false", (double)(now - g->t_req) / 1e6);
+    emit_proc_event("reclaim_ack", &procs[i], pid, extra);
+    for (int m = 0; m < g->ndonors; ++m) if (!g->d[m].done) return;
+    grant_finish_held(g, now);
+}
+
+/* Timeouts of held requests, expiry of grants, and processes that went away. */
+static void grant_tick(uint64_t now) {
+    for (int k = 0; k < MAX_GRANTS; ++k) {
+        grant_t *g = &grants[k];
+        if (!g->used) continue;
+        if (find_proc(g->pid) < 0) { g->rcvid = 0; grant_end(g, "process exited", now); continue; }
+        if (g->waiting && now >= g->deadline) grant_finish_held(g, now);
+        else if (g->committed && now >= g->expires) grant_end(g, "expired", now);
+    }
+}
+
+/* A process died: its own grant ends; as a donor it counts as answered (its memory is free now,
+ * which the headroom sees, but nothing is credited to it). */
+static void grant_process_died(int pid, uint64_t now) {
+    for (int k = 0; k < MAX_GRANTS; ++k) {
+        grant_t *g = &grants[k];
+        if (!g->used) continue;
+        if (g->pid == pid) { g->rcvid = 0; grant_end(g, "process exited", now); continue; }
+        if (!g->waiting) continue;
+        int pending = 0;
+        for (int m = 0; m < g->ndonors; ++m) {
+            if (g->d[m].pid == pid && !g->d[m].done) g->d[m].done = 1;
+            if (!g->d[m].done) pending++;
+        }
+        if (!pending) grant_finish_held(g, now);
+    }
+}
+
+/* DCMD_MEMGOV_REQUEST. Returns 1 if the reply is held (memgov answers later). */
+static int grant_request(resmgr_context_t *ctp, memgov_request_msg_t *m, uint64_t now) {
+    memgov_request_t req = m->in;
+    memgov_grant_t *res = &m->out;
+    int pid = ctp->info.pid;
+    int i = find_proc(pid);
+    if (i < 0) i = add_proc(pid, now, "process_found");
+    grant_t tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.pid = pid;
+    tmp.t_req = now;
+    if (i < 0) { fill_grant(res, &tmp, ESRCH, "process not tracked", now); return 0; }
+    recheck_name(i);
+    i = find_proc(pid);
+    grant_t *old = grant_of(pid);
+    if (old && old->waiting) { fill_grant(res, &tmp, EBUSY, "a request of this process is already waiting", now); return 0; }
+    if (!req.bytes) {
+        if (old) { tmp = *old; grant_end(old, "given back", now); }
+        fill_grant(res, &tmp, 0, old ? "grant given back" : "no grant held", now);
+        res->granted_bytes = 0;
+        return 0;
+    }
+    mg_proc *p = &procs[i];
+    const char *bad = NULL;
+    if (p->protected_ || p->cls == MG_UNMANAGED) bad = "only managed processes take part";
+    else if (req.timeout_ms < 10 || req.timeout_ms > 10000) bad = "timeout_ms must be 10..10000";
+    else if (req.hold_ms > 600000) bad = "hold_ms must be at most 600000";
+    else if (req.min_bytes > req.bytes) bad = "min_bytes is larger than bytes";
+    else if (req.bytes > st.total * cfg.grant_max_pct / 100) bad = "more than grant.max_pct of RAM";
+    if (bad) { fill_grant(res, &tmp, p->protected_ || p->cls == MG_UNMANAGED ? EPERM : EINVAL, bad, now); return 0; }
+    if (dry_run) {
+        tmp.granted = req.bytes;
+        fill_grant(res, &tmp, 0, "dry-run: nothing is enforced", now);
+        return 0;
+    }
+    int waiting = 0;
+    grant_t *g = NULL;
+    for (int k = 0; k < MAX_GRANTS; ++k) {
+        if (grants[k].used && grants[k].waiting) waiting++;
+        if (!grants[k].used && !g) g = &grants[k];
+    }
+    if (old) { grant_end(old, "replaced by a new request", now); g = old; }
+    if (!g || waiting >= MAX_WAITING) { fill_grant(res, &tmp, EAGAIN, "too many requests at once", now); return 0; }
+    memset(g, 0, sizeof *g);
+    g->used = 1;
+    g->id = next_grant_id++;
+    g->pid = pid;
+    g->want = req.bytes;
+    g->min = req.min_bytes;
+    g->t_req = now;
+    g->deadline = now + (uint64_t)req.timeout_ms * MG_MS;
+    g->hold_ns = (uint64_t)(req.hold_ms ? req.hold_ms : 60000) * MG_MS;
+    int64_t h = grant_headroom(now);
+    g->headroom_at_request = h;
+    char msg[96];
+    if (h < (int64_t)g->want) {
+        uint64_t need = g->want - (uint64_t)(h > 0 ? h : 0);
+        if (grant_ask_donors(g, find_proc(pid), need, now)) {
+            g->waiting = 1;
+            g->rcvid = ctp->rcvid;
+            grant_event("grant_request", g, "\"want\":%llu,\"min\":%llu,\"headroom\":%lld,\"need\":%llu,\"donors\":%d,\"timeout_ms\":%u",
+                        (unsigned long long)g->want, (unsigned long long)g->min, (long long)h, (unsigned long long)need, g->ndonors, req.timeout_ms);
+            return 1;
+        }
+    }
+    grant_event("grant_request", g, "\"want\":%llu,\"min\":%llu,\"headroom\":%lld,\"need\":0,\"donors\":0,\"timeout_ms\":%u",
+                (unsigned long long)g->want, (unsigned long long)g->min, (long long)h, req.timeout_ms);
+    int result = grant_decide(g, now, msg, sizeof msg);
+    fill_grant(res, g, result, msg, now);
+    if (result) memset(g, 0, sizeof *g);
+    return 0;
 }
 
 static int on_pulse(message_context_t *ctp, int code, unsigned flags, void *handle) {
@@ -630,6 +998,7 @@ static int on_pulse(message_context_t *ctp, int code, unsigned flags, void *hand
             snprintf(extra, sizeof extra, "\"terminated_by_memgov\":%d", procs[i].terminated);
             emit_proc_event("process_death", &procs[i], value, extra);
             remove_proc(i);
+            grant_process_died(value, now);
         }
         break;
     }
@@ -813,6 +1182,9 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
         }
         jb(&ej, "}");
         int i = find_proc(ctp->info.pid);
+        if (i >= 0)
+            for (uint32_t k = 0; k < r->count && k < MEMGOV_REPORT_ITEMS; ++k)
+                if (strncmp(r->item[k].key, "reclaimable", sizeof r->item[k].key) == 0) qs[i].reclaimable = r->item[k].value > 0 ? (uint64_t)r->item[k].value : 0;
         emit_proc_event("report", i >= 0 ? &procs[i] : NULL, ctp->info.pid, ej.overflow ? NULL : extra);
         break;
     }
@@ -927,7 +1299,31 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
             pol->cap_bytes = p->cap;
         }
         pol->private_bytes = p->priv;
+        pol->grant_bytes = dry_run ? 0 : qs[i].granted;
         out = sizeof *pol;
+        break;
+    }
+    case (unsigned)DCMD_MEMGOV_REQUEST: {
+        if (in < sizeof(memgov_request_t)) return EINVAL;
+        if (grant_request(ctp, (memgov_request_msg_t *)data, now)) return _RESMGR_NOREPLY;
+        out = sizeof(memgov_grant_t);
+        break;
+    }
+    case (unsigned)DCMD_MEMGOV_RECLAIM_INFO: {
+        memgov_reclaim_t *r = data;
+        memset(r, 0, sizeof *r);
+        int i = find_proc(ctp->info.pid);
+        if (i >= 0 && qs[i].rc_id) {
+            r->id = qs[i].rc_id;
+            r->bytes = qs[i].rc_bytes;
+            r->deadline_ms = qs[i].rc_deadline > now ? (uint32_t)((qs[i].rc_deadline - now) / MG_MS) : 0;
+        }
+        out = sizeof *r;
+        break;
+    }
+    case (unsigned)DCMD_MEMGOV_RECLAIM_ACK: {
+        if (in < sizeof(memgov_ack_t)) return EINVAL;
+        grant_ack(ctp->info.pid, (memgov_ack_t *)data, now);
         break;
     }
     case (unsigned)DCMD_MEMGOV_STREAM: {
@@ -1099,6 +1495,7 @@ int main(int argc, char **argv) {
            cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND], cfg.tier_min[MG_NORMAL], cfg.tier_max[MG_NORMAL], cfg.tier_min[MG_BACKGROUND], cfg.tier_max[MG_BACKGROUND]);
         jb(&j, ",\"levels_pct_free\":{\"low\":%u,\"low_exit\":%u,\"critical\":%u,\"critical_exit\":%u}", cfg.low_enter_pct, cfg.low_exit_pct,
            cfg.crit_enter_pct, cfg.crit_exit_pct);
+        jb(&j, ",\"grant\":{\"reserve_pct\":%u,\"max_pct\":%u}", cfg.grant_reserve_pct, cfg.grant_max_pct);
         jb(&j, ",\"leak\":{\"window_ms\":%llu,\"growth\":%llu},\"rules\":[", (unsigned long long)(cfg.leak_window_ns / MG_MS), (unsigned long long)cfg.leak_growth);
         for (int r = 0; r < cfg.nrules; ++r) {
             jb(&j, "%s{\"pattern\":", r ? "," : "");

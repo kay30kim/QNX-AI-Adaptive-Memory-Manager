@@ -13,7 +13,7 @@
 #include <sys/siginfo.h>
 
 #define MEMGOV_PATH        "/dev/memgov"
-#define MEMGOV_API_VERSION 2
+#define MEMGOV_API_VERSION 3
 
 /* Pressure levels, in order of severity. */
 enum memgov_level { MEMGOV_LEVEL_OK = 0, MEMGOV_LEVEL_LOW = 1, MEMGOV_LEVEL_CRITICAL = 2 };
@@ -29,7 +29,9 @@ enum memgov_class {
 
 /* DCMD_MEMGOV_SUBSCRIBE: be told when the pressure level changes.
  * Register the event first with MsgRegisterEvent(&event, fd). If the event is updateable
- * (SIGEV_MAKE_UPDATEABLE), its value carries the new level. */
+ * (SIGEV_MAKE_UPDATEABLE), its value carries the new level, or MEMGOV_EVENT_RECLAIM when memgov
+ * asks this process to release memory it declared reclaimable (see DCMD_MEMGOV_RECLAIM_INFO). */
+#define MEMGOV_EVENT_RECLAIM 16
 typedef struct {
     struct sigevent event;
     char name[32];          /* shown in telemetry; defaults to the executable name */
@@ -57,7 +59,9 @@ typedef struct {
     uint32_t fallbacks;     /* leases lost or released so far */
 } memgov_status_t;
 
-/* DCMD_MEMGOV_REPORT: a subscriber reports what it did or how it is doing. */
+/* DCMD_MEMGOV_REPORT: a subscriber reports what it did or how it is doing. An item with the key
+ * "reclaimable" declares how many bytes it holds that it could release on request now (idle cache,
+ * not its working set); memgov only asks processes that declared some. */
 #define MEMGOV_REPORT_ITEMS 6
 typedef struct {
     uint64_t released_bytes;            /* memory given back since the last report */
@@ -129,7 +133,55 @@ typedef struct {
     uint64_t budget_bytes;  /* the rule's budget (0 = none) */
     uint64_t cap_bytes;     /* RLIMIT_DATA cap in force now (0 = none); may be tighter than the budget */
     uint64_t private_bytes; /* the caller's private memory as memgov reads it now */
+    uint64_t grant_bytes;   /* granted on top of the budget, still in force (0 = none) */
 } memgov_policy_t;
 #define DCMD_MEMGOV_POLICY    __DIOF(_DCMD_MISC, 0x47, memgov_policy_t)
+
+/* DCMD_MEMGOV_REQUEST: admission before a large allocation. The caller asks for `bytes` more than it
+ * holds now and says the least that is still useful. memgov replies when it can:
+ *   - at once if free RAM above the reserve (grant.reserve_pct), minus what earlier grants promised
+ *     and is not used yet, covers the request;
+ *   - otherwise after asking cooperative processes to release memory they declared reclaimable;
+ *     their release counts only as far as their private memory really dropped (verified credit);
+ *   - at timeout_ms with whatever fits, if that is at least min_bytes.
+ * A process with a budget gets it raised by the grant for hold_ms, then back. A process without
+ * one is not capped by it: the grant is permission, the memory was made free for it.
+ * bytes = 0 gives back a grant held. One request per process at a time. */
+typedef struct {
+    uint64_t bytes;             /* wanted, beyond what the process holds now */
+    uint64_t min_bytes;         /* useful minimum: less than this is a refusal */
+    uint32_t timeout_ms;        /* 10..10000 */
+    uint32_t hold_ms;           /* how long a grant lasts, 0 = 60000; at most 600000 */
+} memgov_request_t;
+typedef struct {
+    int32_t result;             /* 0 granted (granted_bytes may be less than asked), else an errno */
+    uint32_t id;
+    uint64_t granted_bytes;
+    uint64_t limit_bytes;       /* RLIMIT_DATA in force after it (0 = none) */
+    uint64_t reclaimed_bytes;   /* verified release by other processes credited to this request */
+    uint32_t wait_ms;
+    uint32_t donors;            /* processes asked to release memory */
+    char message[96];
+} memgov_grant_t;
+typedef union { memgov_request_t in; memgov_grant_t out; } memgov_request_msg_t;
+#define DCMD_MEMGOV_REQUEST   __DIOTF(_DCMD_MISC, 0x48, memgov_request_msg_t)
+
+/* DCMD_MEMGOV_RECLAIM_INFO: after a MEMGOV_EVENT_RECLAIM, what memgov asks the caller to release.
+ * id 0: nothing is pending. */
+typedef struct {
+    uint32_t id;
+    uint32_t deadline_ms;       /* time left to acknowledge */
+    uint64_t bytes;
+} memgov_reclaim_t;
+#define DCMD_MEMGOV_RECLAIM_INFO __DIOF(_DCMD_MISC, 0x49, memgov_reclaim_t)
+
+/* DCMD_MEMGOV_RECLAIM_ACK: what the caller released for request id (0 if it could not: it may
+ * refuse or release less). memgov then reads its private memory: only the drop is credited. */
+typedef struct {
+    uint32_t id;
+    uint32_t refused;           /* 1: nothing released on purpose (e.g. the memory is in use) */
+    uint64_t released_bytes;
+} memgov_ack_t;
+#define DCMD_MEMGOV_RECLAIM_ACK  __DIOT(_DCMD_MISC, 0x4a, memgov_ack_t)
 
 #endif

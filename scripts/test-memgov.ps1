@@ -212,5 +212,35 @@ $a8 = Limits $pidA
 Check 'a torn journal is reported unreadable and nothing is touched' ($ev -and $ev.unreadable -eq $true -and $ev.cleared -eq 0 -and $a8.data.soft -eq 104857600) "$($ev | ConvertTo-Json -Compress) $($a8 | ConvertTo-Json -Compress)"
 Remote 'root' 'for p in media-indexer ota-update; do slay -s TERM $p >/dev/null 2>&1; done; rm -f /dev/shmem/memgov.state; grep pages_free /proc/vm/stats' | Write-Host
 
+Write-Host "`n== admission and verified reclaim (DCMD_MEMGOV_REQUEST, MEMGOV_EVENT_RECLAIM)"
+# media-thumbs fills its 192 MiB cache, finishes its busy phase and stays idle with the cache. Then
+# map-tiles asks for 192 MiB; with a 60% reserve that does not fit, so memgov must ask media-thumbs.
+$ErrorActionPreference = 'Continue'
+& scp @Ssh (Join-Path $Root 'config\memgov-test-grants.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+$ErrorActionPreference = 'Stop'
+$svc = '--period-s 30 --lead-s 2 --busy-s 2 --tiles 192 --rate 10 --miss-us 200 --policy adaptive'
+Remote 'root' "cd $Dir; for p in memgov map-tiles media-thumbs; do slay -s TERM `$p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state; (nohup ./memgov -c memgov-test-grants.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; (nohup ./memgovctl stream 0 > /tmp/memgov-test-grants.ndjson 2>&1 < /dev/null &); echo ok" | Out-Null
+Remote 'qnxuser' "cd memgov-demo; (nohup ./media-thumbs $svc --phase-s 0 --cycles 2 --seed 22 > /tmp/memgov-test-media.log 2>&1 < /dev/null &); echo ok" | Out-Null
+Start-Sleep -Seconds 6
+Remote 'qnxuser' "cd memgov-demo; (nohup ./map-tiles $svc --phase-s 0 --cycles 1 --seed 11 > /tmp/memgov-test-map.log 2>&1 < /dev/null &); echo ok" | Out-Null
+Start-Sleep -Seconds 7
+$pidMap = (Remote 'root' "pidin -F '%a %N' | awk '`$2 ~ /^map-tiles`$/ {print `$1}' | head -1").Trim()
+$out = Remote 'root' "slay -s TERM memgovctl; sleep 1; grep -E 'kind.:.(grant|grant_request|grant_denied|reclaim_request|reclaim_ack|grant_end)' /tmp/memgov-test-grants.ndjson"
+$ev = @(($out -split "`n") | Where-Object { $_ -match '^\{' } | ForEach-Object { $_ | ConvertFrom-Json })
+$ask = $ev | Where-Object { $_.kind -eq 'reclaim_request' -and $_.name -eq 'media-thumbs' } | Select-Object -First 1
+$ack = $ev | Where-Object { $_.kind -eq 'reclaim_ack' -and $_.name -eq 'media-thumbs' -and -not $_.stale } | Select-Object -First 1
+$grant = $ev | Where-Object { $_.kind -eq 'grant' -and $_.name -eq 'map-tiles' } | Select-Object -First 1
+Check 'a request beyond the headroom makes memgov ask the idle service for memory' ($ask -and $ask.asked -gt 0) $out
+Check 'the release is verified: credited = min(acknowledged, private-memory drop) > 0' ($ack -and $ack.credited -gt 0 -and $ack.credited -eq [math]::Min([double]$ack.acked, [double]$ack.observed)) ($ack | ConvertTo-Json -Compress)
+Check 'the request is granted after the verified release, above the reserve' ($grant -and $grant.credited -gt 0 -and $grant.granted -ge 16777216 -and $grant.headroom -ge $grant.granted) ($grant | ConvertTo-Json -Compress)
+Check 'the grant raises the 16 MiB budget for the busy phase' ($grant -and $grant.limit -gt 16777216) ($grant | ConvertTo-Json -Compress)
+Start-Sleep -Seconds 1
+$l = if ($pidMap) { Limits $pidMap } else { $null }
+$end = $ev | Where-Object { $_.kind -eq 'grant_end' -and $_.name -eq 'map-tiles' } | Select-Object -First 1
+$m = (Remote 'qnxuser' 'tail -1 /tmp/memgov-test-map.log') | ConvertFrom-Json -ErrorAction SilentlyContinue
+Check 'the service gives the grant back after its busy phase and is back under its budget' ($end -and $end.reason -eq 'given back') "$($end | ConvertTo-Json -Compress) $($l | ConvertTo-Json -Compress)"
+Check 'the requester did all its work with the full working set' ($m -and $m.requests -eq $m.expected_requests -and $m.peak_cache_bytes -eq 201326592) ($m | ConvertTo-Json -Compress)
+Remote 'root' 'for p in map-tiles media-thumbs memgov; do slay -s TERM $p >/dev/null 2>&1; done; rm -f /tmp/memgov-test-grants.ndjson; grep pages_free /proc/vm/stats' | Write-Host
+
 Write-Host "`n$script:passed passed, $script:failed failed"
 exit $script:failed

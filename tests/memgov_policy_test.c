@@ -408,6 +408,70 @@ static void test_budgets(void) {
     CHECK(ps[1].cap == 64 * MG_MIB);
 }
 
+/* A grant raises a budget for a while: remote caps stay within budget + grant, a pressure freeze can
+ * still tighten it, its end brings the budget back. Plus the verified-credit and headroom rules. */
+static void test_grants(void) {
+    mg_config c = config_with_rules();
+    char err[128];
+    CHECK(mg_config_line(&c, "rule=tiles-*:normal:budget=16", err, sizeof err));
+    CHECK(mg_config_line(&c, "grant.reserve_pct=15", err, sizeof err) && c.grant_reserve_pct == 15);
+    CHECK(!mg_config_line(&c, "grant.reserve_pct=lots", err, sizeof err));
+    mg_config bad = c;
+    bad.grant_reserve_pct = 100;
+    CHECK(!mg_config_validate(&bad, err, sizeof err));
+    CHECK(mg_config_validate(&c, err, sizeof err));
+    mg_state st = { .total = TOTAL, .free = TOTAL / 2, .level = MG_OK };
+    mg_proc p;
+    mg_proc_init(&c, &p, 7, "tiles-nav");
+    mg_hist_push(&p, 1 * S, 10 * MG_MIB);
+    mg_action out[16];
+    mg_decide(&c, &st, &p, 1, 1 * S, out, 16);
+    CHECK(p.cap == 16 * MG_MIB && mg_budget(&p) == 16 * MG_MIB);
+
+    p.grant = 184 * MG_MIB;                                           /* memgov granted 184 MiB */
+    int n = mg_decide(&c, &st, &p, 1, 2 * S, out, 16);
+    const mg_action *a = find(out, n, MG_ACT_CAP, 7);
+    CHECK(a && a->old_value == 16 * MG_MIB && a->new_value == 200 * MG_MIB && p.cap_reason == MG_CAP_BUDGET && strstr(a->reason, "grant"));
+    CHECK(mg_decide(&c, &st, &p, 1, 3 * S, out, 16) == 0);           /* stable */
+    char msg[160];
+    mg_action cap;
+    int has;
+    CHECK(mg_remote_set_proc(&c, &st, &p, -1, 512 * MG_MIB, 0, 4 * S, &cap, &has, msg, sizeof msg) == 0 && !has && p.cap == 200 * MG_MIB);
+
+    mg_hist_push(&p, 5 * S, 120 * MG_MIB);                           /* CRITICAL: frozen at usage like any budget */
+    st.free = TOTAL / 10;
+    n = mg_decide(&c, &st, &p, 1, 5 * S, out, 16);
+    a = find(out, n, MG_ACT_CAP, 7);
+    CHECK(a && a->new_value == 121 * MG_MIB && p.cap_reason == MG_CAP_PRESSURE);
+    st.free = TOTAL / 2;
+    mg_decide(&c, &st, &p, 1, 6 * S, out, 16);
+    n = mg_decide(&c, &st, &p, 1, 20 * S, out, 16);
+    a = find(out, n, MG_ACT_CAP, 7);
+    CHECK(a && a->new_value == 200 * MG_MIB);                        /* released back to budget + grant */
+
+    p.grant = 0;                                                      /* the grant ends */
+    n = mg_decide(&c, &st, &p, 1, 30 * S, out, 16);
+    a = find(out, n, MG_ACT_CAP, 7);
+    CHECK(a && a->new_value == 16 * MG_MIB && strstr(a->reason, "grant ended"));
+
+    mg_proc q;                                                        /* no budget: a grant never caps it */
+    mg_proc_init(&c, &q, 8, "nav-cache");
+    q.grant = 100 * MG_MIB;
+    mg_hist_push(&q, 1 * S, 10 * MG_MIB);
+    n = mg_decide(&c, &st, &q, 1, 31 * S, out, 16);
+    CHECK(!find(out, n, MG_ACT_CAP, 8) && q.cap == 0 && mg_budget(&q) == 0);
+
+    CHECK(mg_credit(100 * MG_MIB, 300 * MG_MIB, 220 * MG_MIB) == 80 * MG_MIB);   /* claims more than it freed */
+    CHECK(mg_credit(50 * MG_MIB, 300 * MG_MIB, 220 * MG_MIB) == 50 * MG_MIB);
+    CHECK(mg_credit(50 * MG_MIB, 300 * MG_MIB, 320 * MG_MIB) == 0);              /* grew meanwhile */
+    CHECK(mg_headroom(400 * MG_MIB, 150 * MG_MIB, 100 * MG_MIB) == (int64_t)(150 * MG_MIB));
+    CHECK(mg_headroom(100 * MG_MIB, 150 * MG_MIB, 0) < 0);
+    CHECK(mg_grant_size((int64_t)(150 * MG_MIB), 200 * MG_MIB, 64 * MG_MIB) == 150 * MG_MIB);   /* partial */
+    CHECK(mg_grant_size((int64_t)(150 * MG_MIB), 100 * MG_MIB, 64 * MG_MIB) == 100 * MG_MIB);
+    CHECK(mg_grant_size((int64_t)(50 * MG_MIB), 200 * MG_MIB, 64 * MG_MIB) == 0);              /* below its minimum */
+    CHECK(mg_grant_size(-5, 200 * MG_MIB, 0) == 0);
+}
+
 /* The journal of limits in force (memgov_state.h): format, torn writes, the restore rule. */
 static void test_state_journal(void) {
     static char file[2 * MG_STATE_SLOT];
@@ -501,6 +565,7 @@ int main(int argc, char **argv) {
     test_remote_tier();
     test_lease_and_fallback();
     test_budgets();
+    test_grants();
     test_state_journal();
     if (failures) { printf("MEMGOV_POLICY_TEST_FAIL %d\n", failures); return 1; }
     printf("MEMGOV_POLICY_TEST_PASS\n");
