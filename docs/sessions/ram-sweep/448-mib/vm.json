@@ -1,0 +1,9 @@
+{
+    "configured_mib":  448,
+    "qnx_total_bytes":  469299200,
+    "qnx_free_bytes_at_boot":  302411776,
+    "modes":  "static,adaptive",
+    "repeat":  2,
+    "git_commit":  "ce23b3456ccfe1d94771c3f0b0c38616f5defa58",
+    "utc":  "2026-11-30T03:57:32Z"
+}

@@ -17,7 +17,7 @@ flowchart LR
             A["Enforcer<br/>prlimit(), MsgDeliverEvent(), SIGTERM"]
             S["Telemetry ring<br/>NDJSON samples, events, decisions"]
         end
-        SF[("/dev/shmem/memgov.state<br/>limits in force")]
+        SF[("/dev/shmem/memgov.state<br/>journal of limits in force")]
         C["memgovctl stream --commands"]
         W["workloads: cluster, camera (critical)<br/>nav-cache, voice (normal)<br/>indexer, OTA, browser, ... (background)"]
         K -- "pulses" --> O --> E --> A -- "prlimit" --> K
@@ -83,20 +83,34 @@ reports only grants, releases and errors, so renewals do not flood the telemetry
 - Every sample carries `"control":{"lease":..,"holder":..,"mode":..,"ms_left":..,"fallbacks":..}`; grants
   and fallbacks are `event` records (`kind` `lease` / `fallback`).
 
-### Crash safety: state file and memgov-guard
+### Crash safety: the journal and memgov-guard
 
-- memgov writes every limit in force to `/dev/shmem/memgov.state` (RAM) after each change, in a single
-  `write()`: `rename()` is not supported in `/dev/shmem` on our image, and a torn last line is skipped.
-- On a clean stop memgov restores its limits and deletes the file. After a `SIGKILL` or a crash the
-  file remains. The next memgov start clears those limits first (`recover_stale_limits`, event
-  `stale_limits_cleared`), but only on processes that still run the same program.
+- **Limit ownership.** Before its first change to a process's `RLIMIT_DATA` or `RLIMIT_FREEMEM`, memgov
+  reads the soft limit the process had (again if someone else changed it since). memgov never loosens
+  it: a stricter limit the process already had stays in force, and every restore (uncap, lease fallback,
+  clean exit, recovery) puts back exactly that value, not "unlimited" (`enforce()` in `memgov.c`).
+- **The journal** ([`memgov_state.h`](../src/memgov/memgov_state.h), version 3) is
+  `/dev/shmem/memgov.state` (RAM: it survives a crash of memgov, not a reboot). Each line is one limit:
+  PID, process start time, program, the value memgov applied and the original. A save writes one slot
+  with a header and a CRC32 (`pwrite()`; `rename()` is not supported in `/dev/shmem` on our image), and
+  saves alternate between two slots, so a save torn by a crash leaves the previous record readable.
+  A new limit is journaled before it is applied; a restored one leaves the journal after.
+- **Identity.** A recovery restores an entry only if the same process still has memgov's value: same
+  PID, same program (`/proc/<pid>/exefile`) and same start time (`DCMD_PROC_INFO`,
+  [`memgov_proc.h`](../src/memgov/memgov_proc.h)). A PID reused by another process, or a limit someone
+  else changed since, is left alone. On QNX an `exec` keeps the PID and the limits but gives a new start
+  time, so the identity is read when a limit is applied and again when memgov sees the exec; a limit on a
+  process that exec'd unseen stays (fail closed). An unreadable journal is reported and nothing is touched.
+- On a clean stop memgov restores its limits and deletes the journal. After a `SIGKILL` or a crash it
+  remains: the next memgov start (`recover_stale_limits`, event `stale_limits_cleared` with found,
+  restored, gone, changed-since and damaged-slot counts) or memgov-guard restores the originals.
 - [`memgov-guard`](../src/memgov/memgov_guard.c) starts memgov as its child and checks it every 500 ms:
   - **exited**: `waitpid()`;
   - **hung**: a `DCMD_MEMGOV_STATUS` request bounded by `TimerTimeout(_NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY)`
     on a probe thread, plus a watchdog for a reply that never comes;
   - **stalled**: memgov answers but its telemetry sequence stops advancing.
 
-  It then kills memgov if needed, clears every limit in the state file and restarts memgov with
+  It then kills memgov if needed, restores the journaled originals (same rules as above) and restarts memgov with
   `-R "<what happened>"`, which appears in the new start event. After 3 restarts in 60 s it stays in
   plain mode. Its status is one JSON line in `/dev/shmem/memgov-guard.status`, which the studio reads
   when the link drops.
@@ -137,6 +151,37 @@ same code is compiled for the target and for the host unit tests.
   back to it, a remote cap can only be lower, and a lease fallback restores it instead of removing it.
   Planners leave it alone. A process learns its budget with `DCMD_MEMGOV_POLICY` and can size its
   working set to fit (see the RAM-reduction benchmark in the README).
+- **Grants.** A grant raises a budget for a while: the ceiling is `budget + grant` (`mg_budget()`), so
+  freezes, remote caps and fallbacks all work against it, and when the grant ends the ceiling comes
+  back down to the budget (a cap below usage: the process keeps its memory but cannot grow).
+
+### Admission and verified reclaim
+
+A budget is permission to use memory, not memory, and a freeze stops growth without giving anything
+back. Cooperative processes can therefore ask before a large allocation and give memory back on request:
+
+1. **Request** (`DCMD_MEMGOV_REQUEST`): `bytes` wanted beyond what the process holds, a useful minimum,
+   a timeout (10 ms–10 s) and how long the grant lasts.
+2. **Headroom**: free RAM above the reserve (`grant.reserve_pct`, 15–20% of RAM, above the CRITICAL
+   level), minus what earlier grants promised and is not in use yet, so the same free RAM is never
+   granted twice (`mg_headroom()`). If it covers the request, memgov grants at once.
+3. **Reclaim**: otherwise memgov asks processes that declared idle memory (REPORT item `reclaimable`):
+   background before normal, never critical, protected or waiting ones, at most 4. It delivers
+   `MEMGOV_EVENT_RECLAIM` on their subscription and holds the requester's reply (`_RESMGR_NOREPLY`).
+   A donor reads what is asked (`DCMD_MEMGOV_RECLAIM_INFO`), releases idle memory (the tile services
+   `munmap()` whole tiles; never memory in use) or refuses, and acknowledges (`DCMD_MEMGOV_RECLAIM_ACK`).
+4. **Verification**: memgov reads the donor's private memory at the acknowledgement and credits
+   `min(acknowledged, observed drop)` (`mg_credit()`): neither the acknowledgement nor a `free()` proves
+   that RAM came back. A late acknowledgement for a finished request is recorded as stale.
+5. **Grant**: when every donor answered, or at the timeout, memgov grants what the headroom allows now,
+   if it is at least the minimum (`mg_grant_size()`), replies with `MsgReply()` and raises a budgeted
+   requester's ceiling. A process without a budget is not capped: the grant is permission, and the memory
+   was made free for it. `bytes = 0` gives a grant back; grants also end at expiry or process exit.
+
+Bounded: one request per process, 4 waiting, 16 grants. Events: `grant_request`, `reclaim_request`,
+`reclaim_ack`, `reclaim_timeout`, `grant`, `grant_denied`, `grant_end`. What this does not cover:
+processes that do not cooperate (they keep the limits above), shared memory (not in private
+accounting, so never credited), and memory a process holds but cannot release.
 
 `mg_remote_set_proc()` and `mg_remote_set_tier()` are the guarded entry points for every remote request
 (planner or operator): protected processes are never changed; the critical class is assigned by
@@ -149,7 +194,8 @@ dry-run.
 | Action | QNX call |
 |---|---|
 | Tier | `prlimit(pid, RLIMIT_FREEMEM, …)`. Needs `PROCMGR_AID_RLIMIT_PEER`, which root has. |
-| Freeze / budget / unfreeze | `prlimit(pid, RLIMIT_DATA, …)`. A cap below current usage blocks growth, keeps existing memory, and allocations fail with `ENOMEM` (verified on our build). A cap above current usage is a budget. |
+| Freeze / budget / unfreeze | `prlimit(pid, RLIMIT_DATA, …)`. A cap below current usage blocks growth, keeps existing memory, and allocations fail with `ENOMEM` (verified on our build). A cap above current usage is a budget. Never above the soft limit the process had; restores put that value back. |
+| Reclaim request | `MsgDeliverEvent()` on the donor's subscription with the value `MEMGOV_EVENT_RECLAIM`; the requester's reply is held and sent later with `MsgReply()`. |
 | Warning | `MsgDeliverEvent(rcvid, event)` with the event each subscriber registered with `MsgRegisterEvent(event, fd)`; the value carries the level. |
 | Terminate | `kill(pid, SIGTERM)` |
 
@@ -159,7 +205,7 @@ everything is decided and recorded. On `SIGTERM` memgov restores every limit it 
 
 ### `/dev/memgov`
 
-Defined in [`src/memgov/memgov_api.h`](../src/memgov/memgov_api.h) (API version 2).
+Defined in [`src/memgov/memgov_api.h`](../src/memgov/memgov_api.h) (API version 3).
 
 | Message | Who | Purpose |
 |---|---|---|
@@ -169,7 +215,9 @@ Defined in [`src/memgov/memgov_api.h`](../src/memgov/memgov_api.h) (API version 
 | `devctl DCMD_MEMGOV_REPORT` | subscribers | Report released bytes and counters, which go into the telemetry |
 | `devctl DCMD_MEMGOV_SET_PROC` / `SET_TIER` | root (or `control_uid`) | Guarded policy changes |
 | `devctl DCMD_MEMGOV_LEASE` | root (or `control_uid`) | Hold, renew or release the control lease |
-| `devctl DCMD_MEMGOV_POLICY` | anyone | The caller's own policy: class, tier, budget, cap in force, level. memgov re-reads the caller's name and applies its rules first, so a process that asks right after `exec` gets its real class. In dry-run budget and cap read 0 |
+| `devctl DCMD_MEMGOV_POLICY` | anyone | The caller's own policy: class, tier, budget, cap in force, grant, level. memgov re-reads the caller's name and applies its rules first, so a process that asks right after `exec` gets its real class. In dry-run budget and cap read 0 |
+| `devctl DCMD_MEMGOV_REQUEST` | managed processes, for themselves | Admission: ask for memory before a large allocation; the reply may be held while other processes release memory (see above). In dry-run everything is granted and nothing enforced |
+| `devctl DCMD_MEMGOV_RECLAIM_INFO` / `_ACK` | subscribers | What memgov asks this process to release, and what it released (or a refusal) |
 | `devctl DCMD_MEMGOV_STREAM`, then `read()` | anyone | NDJSON telemetry. Reads block until new records exist (the reply is deferred with `_RESMGR_NOREPLY` and sent with `MsgReplyv()`). |
 
 ### Telemetry
@@ -189,11 +237,15 @@ start event of a memgov that memgov-guard restarted is never missed.
 ## libmemgov, memgovctl and the workloads
 
 - [`libmemgov.h`](../src/libmemgov/libmemgov.h): header-only C client (`memgov_connect`, `memgov_wait`,
-  `memgov_report`, `memgov_my_policy`); harmless no-ops when memgov is not running.
-- [`memgovctl`](../src/memgov/memgovctl.c): `status`, `top`, `set-proc`, `set-tier`, `lease`,
+  `memgov_report`, `memgov_my_policy`, `memgov_request`, `memgov_set_reclaimable`,
+  `memgov_reclaim_info`, `memgov_reclaim_ack`); harmless no-ops when memgov is not running.
+- [`memgovctl`](../src/memgov/memgovctl.c): `status`, `top`, `limits <pid>`, `set-proc`, `set-tier`, `lease`,
   `fault hang-memgov|kill-memgov|resume-memgov` (demo fault injection), and `stream [backlog] [--commands]`,
   the host link.
-- Workloads ([`src/demo/`](../src/demo/)): `cluster` (critical renderer, 60 fps), `nav-cache`
+- Workloads ([`src/demo/`](../src/demo/)): `cluster` (critical renderer, 60 fps; `--prealloc N`
+  allocates its frame buffers before anything else and reuses them), [`tile-service`](../src/demo/tile_service.c)
+  (elastic cache service, installed as `map-tiles` and `media-thumbs`: answers never depend on the
+  cache, only the CPU per answer does; policies `static`, `adaptive`, `greedy`), `nav-cache`
   (cooperative cache), `mem-hog` (leak or burst) and [`memload`](../src/demo/memload.c), one pattern per
   process: `steady`, `periodic`, `sawtooth`, `randomwalk`, `step`, `leak`, `shm-leak`.
   [`scripts/deploy.ps1`](../scripts/deploy.ps1) installs them under use-case names (`camera-pipeline`,
@@ -289,6 +341,14 @@ expectations on recorded metrics (`cluster_frames_lost_to_memory`, `min_free_byt
 as `qnxuser`, inject the faults on time, stop, copy the workload logs into the session, evaluate. The
 battery is embedded in the executable and can be run from the UI or with `memgov-studio battery`.
 
+A scenario can define its own modes as variants of a base mode (`baseline`, `rules`, `managed`), each
+with its memgov config, workload variables and whether the expectations judge it; `ram-contract` judges
+`plain`, `static` and `adaptive` with one service contract. `scripts/ram-sweep.ps1` runs it at several
+guest RAM sizes (the VM is reconfigured and rebooted for each, and what QNX reports is recorded), and
+`memgov-studio capacity` finds the lowest size at which every run of each strategy met the contract,
+keeping infrastructure errors apart from policy failures
+([`capacity.rs`](../host/memgov-studio/src/capacity.rs)).
+
 ## Changes from the proposal
 
 | Proposal | Implemented | Why |
@@ -301,14 +361,18 @@ battery is embedded in the executable and can be run from the UI or with `memgov
 | — | Control lease, state file, memgov-guard | Requested fallback chain; also fixes "processes stay frozen if memgov is killed" |
 | — | 8 KiB buffer for the start event | Found by the battery: a config with 11 rules overflowed the 1 KiB record |
 | — | Sustained-growth slopes, censored demand at a cap, reserve above CRITICAL | Found by the battery: a 1 s cache fill read as 65 MiB/s; a leak held at its budget looked flat and the solver removed the cap; a 128 MiB reserve sits on the CRITICAL boundary |
+| — | Exact limit ownership, journal v3, process identity | Engineering review: recovery set limits to unlimited instead of the original, and memgov-guard cleared limits by PID only |
+| — | Admission requests and verified reclaim between processes | Engineering review: budgets and freezes alone cannot move memory from an idle process to one that needs it |
+| — | At most 2 hung planner threads | Engineering review: a planner that kept missing its deadline left one thread behind each time |
 
 ## Tests
 
 | Level | File | Covers |
 |---|---|---|
-| Engine, host and target | [`tests/memgov_policy_test.c`](../tests/memgov_policy_test.c) | Config, glob rules, classification, hysteresis, tiers, leak vs spike vs jump vs slow growth, pressure freeze and release, backoff, sticky leak caps, termination, every remote guard, lease grant/renew/expiry/release and fallback |
-| Studio | `cargo test` (42 tests) | Simulation and grid search, MILP (quiet, leak, never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes within the time limit), ladder (fail, probe, backoff), deadlines (hang, panic, error), advisor validation, scenario file and expectations, bench, recorder exactness |
-| Integration on the VM | [`scripts/test-memgov.ps1`](../scripts/test-memgov.ps1) | 30 checks over SSH, including lease expiry and release, crash recovery, memgov-guard, budgets and `DCMD_MEMGOV_POLICY` |
-| Scenarios on the VM | [`scripts/run-battery.ps1`](../scripts/run-battery.ps1) | 9 scenarios, recorded, checked, re-judged offline with `verify`; `--repeat N` for paired rounds |
+| Engine, host and target | [`tests/memgov_policy_test.c`](../tests/memgov_policy_test.c) | Config, glob rules, classification, hysteresis, tiers, leak vs spike vs jump vs slow growth, pressure freeze and release, backoff, sticky leak caps, termination, every remote guard, lease grant/renew/expiry/release and fallback, budgets, grants, verified credit and headroom, the journal (format, torn slots, old format, restore rule) |
+| Studio | `cargo test` (45 tests) | Simulation and grid search, MILP (quiet, leak, never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes within the time limit), ladder (fail, probe, backoff), deadlines (hang, panic, error) and the hung-thread limit, advisor validation, scenario file and expectations, paired statistics, elastic services and the reclaim ledger, capacity analysis, bench, recorder exactness |
+| Integration on the VM | [`scripts/test-memgov.ps1`](../scripts/test-memgov.ps1) | 48 checks over SSH, including lease expiry and release, crash recovery, memgov-guard, budgets and `DCMD_MEMGOV_POLICY`, original limits, PID reuse, torn journal, and admission with verified reclaim between two real processes |
+| Scenarios on the VM | [`scripts/run-battery.ps1`](../scripts/run-battery.ps1) | 10 scenarios, recorded, checked, re-judged offline with `verify`; `--repeat N` for paired rounds |
+| Minimum RAM | [`scripts/ram-sweep.ps1`](../scripts/ram-sweep.ps1) | `ram-contract` at several guest RAM sizes; `memgov-studio capacity` |
 
 What each test measures, how it could pass wrongly and what guards against it: [test-audit.md](test-audit.md).
