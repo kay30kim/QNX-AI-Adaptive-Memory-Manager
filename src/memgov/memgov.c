@@ -48,6 +48,7 @@ struct mg_ocb;
 
 #include "memgov_api.h"
 #include "memgov_policy.h"
+#include "memgov_proc.h"
 
 #define MAX_PROCS   256
 #define MAX_OCBS    64
@@ -78,6 +79,10 @@ struct qslot {                  /* QNX-side state, parallel to procs[] */
     struct sigevent grow_ev;
     uint64_t grow_at;
     int name_checks;            /* re-read the name this many more ticks (fork + exec) */
+    uint64_t start_ns;          /* journal identity: start time (0 if unknown) and program name of the */
+    char jname[MG_NAME];        /* process a limit was applied to. exec keeps limits but changes both. */
+    uint64_t lim_orig[2];       /* soft limit before memgov changed it (MG_LIM_DATA, MG_LIM_FREEMEM) */
+    uint64_t lim_applied[2];    /* soft limit memgov has in force, 0 = none */
 };
 
 static dispatch_t *dpp;
@@ -101,6 +106,7 @@ static mg_lease lease;
 static uint32_t base_tier[MG_NCLASS];
 static uint32_t fallbacks;
 static const char *state_path = "/dev/shmem/memgov.state";
+static uint64_t state_seq;
 static const char *restart_note;
 
 static char ring[RING_N][LINE_CAP];
@@ -221,20 +227,7 @@ static int find_proc(int pid) {
     return -1;
 }
 
-static int read_name(int pid, char *out, size_t n) {
-    char path[64], buf[PATH_MAX];
-    snprintf(path, sizeof path, "/proc/%d/exefile", pid);
-    int fd = open(path, O_RDONLY);
-    if (fd == -1) return -1;
-    ssize_t r = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    if (r <= 0) return -1;
-    buf[r] = 0;
-    while (r > 0 && (buf[r - 1] == '\n' || buf[r - 1] == 0)) buf[--r] = 0;
-    const char *base = strrchr(buf, '/');
-    snprintf(out, n, "%s", base ? base + 1 : buf);
-    return out[0] ? 0 : -1;
-}
+static int read_name(int pid, char *out, size_t n) { return mg_read_name(pid, out, n); }
 
 static int value_read_handle(unsigned type, int sub_id) {
     struct sigevent ev;
@@ -294,6 +287,8 @@ static int add_proc(int pid, uint64_t now, const char *kind) {
     if (read_name(pid, name, sizeof name) != 0) snprintf(name, sizeof name, "pid-%d", pid);
     int i = nprocs++;
     mg_proc_init(&cfg, &procs[i], pid, name);
+    memset(&qs[i], 0, sizeof qs[i]);
+    qs[i].start_ns = mg_read_start_ns(pid);
     if (pid == getpid()) { procs[i].protected_ = 1; procs[i].cls = MG_UNMANAGED; }
     qs[i].read_id = value_read_handle(PROCMGR_VALUE_PRIVATE_MEM, pid);
     qs[i].grow_id = -1;
@@ -304,22 +299,90 @@ static int add_proc(int pid, uint64_t now, const char *kind) {
     return i;
 }
 
+static void save_state(void);
+
 static void remove_proc(int i) {
     disarm_grow(i);
     if (qs[i].read_id != -1) procmgr_event_notify_delete(qs[i].read_id);
+    int journaled = qs[i].lim_applied[0] || qs[i].lim_applied[1];
     nprocs--;
     if (i != nprocs) { procs[i] = procs[nprocs]; qs[i] = qs[nprocs]; }
+    if (journaled) save_state();
 }
 
 /* ---------- enforcement ---------- */
 
-static int set_limit(int pid, int resource, uint64_t value) {
-    struct rlimit old, nw;
-    if (prlimit(pid, resource, NULL, &old) == -1) return errno;
-    nw = old;
-    nw.rlim_cur = value ? (rlim_t)value : RLIM_INFINITY;
-    if (old.rlim_max != RLIM_INFINITY && nw.rlim_cur > old.rlim_max) nw.rlim_cur = old.rlim_max;
-    if (prlimit(pid, resource, &nw, NULL) == -1) return errno;
+/* Journal of the limits in force (memgov_state.h): written before a limit is applied and after one is
+ * restored, alternating between two slots so a write torn by a crash leaves the previous record. */
+static void save_state(void) {
+    if (dry_run || !state_path) return;
+    static mg_state_entry e[MG_STATE_MAX];
+    int n = 0;
+    for (int i = 0; i < nprocs; ++i)
+        for (int k = 0; k < 2 && n < MG_STATE_MAX; ++k) {
+            if (!qs[i].lim_applied[k]) continue;
+            memset(&e[n], 0, sizeof e[n]);
+            e[n].pid = procs[i].pid;
+            e[n].start_ns = qs[i].start_ns;
+            e[n].kind = k;
+            e[n].applied = qs[i].lim_applied[k];
+            e[n].orig = qs[i].lim_orig[k];
+            snprintf(e[n].name, sizeof e[n].name, "%s", qs[i].jname[0] ? qs[i].jname : procs[i].name);
+            n++;
+        }
+    if (!n) { unlink(state_path); return; }
+    static char buf[MG_STATE_SLOT];
+    size_t len = mg_state_format(buf, sizeof buf, ++state_seq, e, n);
+    if (!len) { logf_("memgov: journal does not fit in %d bytes\n", MG_STATE_SLOT); return; }
+    int fd = open(state_path, O_WRONLY | O_CREAT, 0600);
+    if (fd == -1) return;
+    if (pwrite(fd, buf, len, (off_t)((state_seq + 1) % 2) * MG_STATE_SLOT) != (ssize_t)len) logf_("memgov: short write to %s\n", state_path);
+    close(fd);
+}
+
+/* Who a limit is applied to, read at that moment: on QNX an exec keeps the PID and the limits but
+ * gives the process a new start time, so a start time read at fork would not match later. */
+static void refresh_identity(int i) {
+    uint64_t t = mg_read_start_ns(procs[i].pid);
+    if (t) qs[i].start_ns = t;
+    if (mg_read_name(procs[i].pid, qs[i].jname, sizeof qs[i].jname) != 0) snprintf(qs[i].jname, sizeof qs[i].jname, "%s", procs[i].name);
+}
+
+/* Sets (value > 0) or restores (value 0) a soft limit memgov owns on procs[i].
+ * The soft limit the process had is read before memgov's first change (and again if someone else
+ * changed it since). memgov never loosens it: a stricter limit the process already had stays in
+ * force, and restoring puts it back exactly, not to unlimited. A new limit is journaled before it is
+ * applied; a restored one leaves the journal after. *effective gets the soft limit now in force. */
+static int enforce(int i, int kind, uint64_t value, uint64_t *effective) {
+    int pid = procs[i].pid, res = mg_lim_resource(kind);
+    struct rlimit cur;
+    if (prlimit(pid, res, NULL, &cur) == -1) return errno;
+    uint64_t now_cur = mg_lim_from(cur.rlim_cur);
+    if (!qs[i].lim_applied[kind] || now_cur != qs[i].lim_applied[kind]) qs[i].lim_orig[kind] = now_cur;
+    uint64_t orig = qs[i].lim_orig[kind];
+    uint64_t target = value ? value : orig;
+    if (value && orig != MG_LIM_INF && target > orig) target = orig;
+    uint64_t hard = mg_lim_from(cur.rlim_max);
+    if (hard != MG_LIM_INF && target > hard) target = hard;
+    *effective = target;
+    struct rlimit nw = cur;
+    nw.rlim_cur = mg_lim_to(target);
+    if (value) {
+        uint64_t before = qs[i].lim_applied[kind];
+        refresh_identity(i);
+        qs[i].lim_applied[kind] = target;
+        save_state();
+        if (prlimit(pid, res, &nw, NULL) == -1) {
+            int e = errno;
+            qs[i].lim_applied[kind] = before;
+            save_state();
+            return e;
+        }
+        return 0;
+    }
+    if (target != now_cur && prlimit(pid, res, &nw, NULL) == -1) return errno;
+    qs[i].lim_applied[kind] = 0;
+    save_state();
     return 0;
 }
 
@@ -337,41 +400,22 @@ static int notify_subscribers(int level) {
 
 static const char *errno_name(int e) { return e ? strerror(e) : ""; }
 
-/* Writes every limit in force in one write() (rename() is not supported in /dev/shmem; a torn last
- * line is skipped by the reader). Without any limit the file is removed. */
-static void save_state(void) {
-    if (dry_run || !state_path) return;
-    static char buf[MAX_PROCS * 2 * 80];
-    size_t len = 0;
-    for (int i = 0; i < nprocs && len < sizeof buf - 160; ++i) {
-        mg_proc *p = &procs[i];
-        if (p->terminated) continue;
-        if (p->tier_set && p->tier_applied) len += (size_t)snprintf(buf + len, sizeof buf - len, "%d freemem %u %s\n", p->pid, p->tier_applied, p->name);
-        if (p->cap) len += (size_t)snprintf(buf + len, sizeof buf - len, "%d data %llu %s\n", p->pid, (unsigned long long)p->cap, p->name);
-    }
-    if (!len) { unlink(state_path); return; }
-    int fd = open(state_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd == -1) return;
-    if (write(fd, buf, len) != (ssize_t)len) logf_("memgov: short write to %s\n", state_path);
-    close(fd);
-}
-
 /* Applies one action and records it as a decision. */
 static void apply_action(const mg_action *a, const char *source, const char *trigger, uint64_t trigger_ns, const char *why) {
     int err = 0, applied = 0, warned = -1;
+    int i = a->pid ? find_proc(a->pid) : -1;
+    uint64_t eff = a->new_value;
     if (!dry_run) {
         switch (a->kind) {
-        case MG_ACT_TIER:  err = set_limit(a->pid, RLIMIT_FREEMEM, a->new_value); break;
-        case MG_ACT_CAP:   err = set_limit(a->pid, RLIMIT_DATA, a->new_value); break;
-        case MG_ACT_UNCAP: err = set_limit(a->pid, RLIMIT_DATA, 0); break;
+        case MG_ACT_TIER:  err = i >= 0 ? enforce(i, MG_LIM_FREEMEM, a->new_value, &eff) : ESRCH; break;
+        case MG_ACT_CAP:   err = i >= 0 ? enforce(i, MG_LIM_DATA, a->new_value, &eff) : ESRCH; break;
+        case MG_ACT_UNCAP: err = i >= 0 ? enforce(i, MG_LIM_DATA, 0, &eff) : ESRCH; break;
         case MG_ACT_TERM:  err = kill(a->pid, SIGTERM) == -1 ? errno : 0; break;
         case MG_ACT_LEVEL: warned = notify_subscribers(a->level); break;
         }
         applied = err == 0;
-        if (a->kind == MG_ACT_TIER || a->kind == MG_ACT_CAP || a->kind == MG_ACT_UNCAP) save_state();
     }
     uint64_t done = now_ns();
-    int i = a->pid ? find_proc(a->pid) : -1;
     char buf[1024];
     jbuf j;
     record_begin(&j, buf, sizeof buf, "decision", done);
@@ -379,6 +423,12 @@ static void apply_action(const mg_action *a, const char *source, const char *tri
     if (i >= 0) { jb(&j, ",\"name\":"); jb_str(&j, procs[i].name); jb(&j, ",\"class\":\"%s\"", mg_class_names[procs[i].cls]); }
     if (a->kind == MG_ACT_LEVEL) jb(&j, ",\"old\":\"%s\",\"new\":\"%s\",\"warned\":%d", mg_level_names[a->old_value], mg_level_names[a->new_value], warned);
     else jb(&j, ",\"old\":%llu,\"new\":%llu", (unsigned long long)a->old_value, (unsigned long long)a->new_value);
+    /* The soft limit in force differs from the decision: a stricter one the process already had, or
+     * (restore) its original limit, which is not "unlimited" when it had one. */
+    if (applied && (a->kind == MG_ACT_CAP || a->kind == MG_ACT_TIER || a->kind == MG_ACT_UNCAP) && eff != a->new_value) {
+        if (eff == MG_LIM_INF) jb(&j, ",\"effective\":\"unlimited\"");
+        else jb(&j, ",\"effective\":%llu", (unsigned long long)eff);
+    }
     jb(&j, ",\"reason\":");
     jb_str(&j, why && why[0] ? why : a->reason);
     jb(&j, ",\"applied\":%s,\"dry_run\":%s,\"error\":", applied ? "true" : "false", dry_run ? "true" : "false");
@@ -401,41 +451,31 @@ static void run_rules(uint64_t now, const char *trigger, uint64_t trigger_ns) {
 static void restore_limits(void) {
     if (dry_run) return;
     if (!keep_limits) {
-        for (int i = 0; i < nprocs; ++i) {
-            if (procs[i].tier_set && procs[i].tier_applied) set_limit(procs[i].pid, RLIMIT_FREEMEM, 0);
-            if (procs[i].cap) set_limit(procs[i].pid, RLIMIT_DATA, 0);
-        }
+        for (int i = 0; i < nprocs; ++i)
+            for (int k = 0; k < 2; ++k) {
+                uint64_t eff;
+                if (qs[i].lim_applied[k]) enforce(i, k, 0, &eff);
+            }
     }
     if (state_path) unlink(state_path);   /* nothing left for a recovery to undo (or kept on purpose with -k) */
 }
 
-/* A previous memgov died with limits in force (its state file is still there): clear them, but only
- * on processes that still run the same program. Returns how many limits were cleared. */
+/* A previous memgov died with limits in force (its journal is still there): put back each process's
+ * original limit, only where memgov's own value is still in force on the same process (same PID,
+ * program and start time). Returns how many limits were restored. */
 static int recover_stale_limits(uint64_t now) {
     if (dry_run || !state_path) return 0;
-    FILE *f = fopen(state_path, "r");
-    if (!f) return 0;
-    char line[256];
-    int found = 0, cleared = 0, gone = 0;
-    while (fgets(line, sizeof line, f)) {
-        int pid;
-        char kind[16], name[MG_NAME], now_name[MG_NAME];
-        unsigned long long value;
-        if (sscanf(line, "%d %15s %llu %47s", &pid, kind, &value, name) != 4) continue;
-        found++;
-        if (read_name(pid, now_name, sizeof now_name) != 0 || strcmp(now_name, name) != 0) { gone++; continue; }
-        int res = strcmp(kind, "data") == 0 ? RLIMIT_DATA : strcmp(kind, "freemem") == 0 ? RLIMIT_FREEMEM : -1;
-        if (res >= 0 && set_limit(pid, res, 0) == 0) cleared++;
-    }
-    fclose(f);
-    unlink(state_path);
+    mg_recovery r = mg_recover_journal(state_path);
+    if (!r.found && !r.damaged && !r.unreadable) return 0;
     char buf[512];
     jbuf j;
     record_begin(&j, buf, sizeof buf, "event", now);
-    jb(&j, ",\"kind\":\"stale_limits_cleared\",\"pid\":0,\"found\":%d,\"cleared\":%d,\"process_gone\":%d,\"path\":", found, cleared, gone);
+    jb(&j, ",\"kind\":\"stale_limits_cleared\",\"pid\":0,\"found\":%d,\"cleared\":%d,\"process_gone\":%d,\"changed_since\":%d,"
+           "\"failed\":%d,\"damaged_slots\":%d,\"unreadable\":%s,\"path\":",
+       r.found, r.restored, r.gone, r.changed, r.failed, r.damaged, r.unreadable ? "true" : "false");
     jb_str(&j, state_path);
     record_end(&j, "event");
-    return cleared;
+    return r.restored;
 }
 
 /* ---------- controller lease ---------- */
@@ -521,6 +561,7 @@ static void recheck_name(int i) {
     if (procs[i].src != MG_SRC_REMOTE) mg_classify(&cfg, &procs[i]);
     if (procs[i].pid == getpid()) { procs[i].protected_ = 1; procs[i].cls = MG_UNMANAGED; }
     disarm_grow(i);
+    if (qs[i].lim_applied[0] || qs[i].lim_applied[1]) { refresh_identity(i); save_state(); }   /* limits survive exec: journal who has them now */
     char extra[128];
     jbuf ej = { extra, sizeof extra, 0, 0 };
     jb(&ej, "\"old_name\":");

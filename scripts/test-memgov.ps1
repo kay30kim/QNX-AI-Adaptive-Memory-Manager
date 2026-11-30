@@ -58,7 +58,7 @@ $out = Remote 'qnxuser' "$Dir/memgovctl status"
 Check 'qnxuser cannot run root-only memgovctl from root home (expected: permission denied)' ($out -match 'denied|not found|No such') $out
 
 Write-Host "`n== leak containment (media-indexer leaks 20 MiB/s as qnxuser)"
-Remote 'qnxuser' '(nohup memgov-demo/media-indexer --rate-mib 20 --seconds 25 > /tmp/memgov-test-leak.log 2>&1 &); echo ok' | Out-Null
+Remote 'qnxuser' '(nohup memgov-demo/media-indexer --rate-mib 20 --seconds 45 > /tmp/memgov-test-leak.log 2>&1 &); echo ok' | Out-Null
 Start-Sleep -Seconds 10
 # memgovctl itself must be the background job (not a subshell), so that kill stops it and ssh returns.
 $out = Remote 'root' "cd $Dir; ./memgovctl stream 400 > /tmp/memgov-test-stream.ndjson 2>&1 & p=`$!; sleep 1; kill `$p; wait; grep 'media-indexer' /tmp/memgov-test-stream.ndjson | grep 'action.:.cap' | head -1; rm -f /tmp/memgov-test-stream.ndjson"
@@ -67,6 +67,7 @@ $a = Remote 'qnxuser' 'tail -1 /tmp/memgov-test-leak.log'
 Start-Sleep -Seconds 3
 $b = Remote 'qnxuser' 'tail -1 /tmp/memgov-test-leak.log'
 $held = { param($l) if ($l -match 'held_bytes=(\d+)') { [int64]$matches[1] } else { -1 } }
+$allocated = { param($l) if ($l -match 'allocated_bytes=(\d+)') { [int64]$matches[1] } else { -1 } }
 Check 'frozen leaker stops growing' ((& $held $a) -gt 0 -and (& $held $a) -eq (& $held $b)) "$a | $b"
 Check 'frozen leaker sees failed allocations' ($b -match 'fails=([1-9]\d*)') $b
 
@@ -97,7 +98,7 @@ Check 'memgov exits cleanly and restores limits' ($out -match 'limits restored')
 Check '/dev/memgov is gone' ($out -match 'No such file') $out
 Start-Sleep -Seconds 2
 $c = Remote 'qnxuser' 'tail -1 /tmp/memgov-test-leak.log'
-Check 'released leaker can allocate again' ((& $held $c) -gt (& $held $b)) "$b | $c"
+Check 'released leaker can allocate again' ((& $allocated $c) -gt (& $allocated $b)) "$b | $c"
 Remote 'root' 'slay -s TERM media-indexer >/dev/null 2>&1; sleep 1; grep pages_free /proc/vm/stats' | Write-Host
 
 Write-Host "`n== control lease (fallback when the host controller stops)"
@@ -117,7 +118,7 @@ Check 'released lease: memgov removes the remote cap at once' (($out -split "`n"
 Write-Host "`n== crash recovery (memgov killed with limits in force)"
 Start-Sleep -Seconds 1
 $out = Remote 'root' "cat /dev/shmem/memgov.state; slay -s KILL memgov; sleep 1; ls /dev/shmem"
-Check 'memgov keeps a state file with the limits in force' ($out -match 'freemem 750 media-indexer') $out
+Check 'memgov keeps a journal with the limits in force' ($out -match 'MGSTATE 3' -and $out -match 'freemem 750 \S+ media-indexer') $out
 Check 'a SIGKILLed memgov leaves the state file behind' ($out -match 'memgov.state') $out
 $out = Remote 'root' "cd $Dir; (nohup ./memgov -c memgov-cockpit.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; ./memgovctl stream 400 > /tmp/memgov-test-stream.ndjson 2>&1 < /dev/null & p=`$!; sleep 1; kill `$p; wait; grep 'stale_limits_cleared' /tmp/memgov-test-stream.ndjson; rm -f /tmp/memgov-test-stream.ndjson; cat /tmp/memgov-test.log"
 $ev = ($out -split "`n") | Where-Object { $_ -match 'stale_limits_cleared' } | Select-Object -First 1
@@ -149,6 +150,67 @@ $out = Remote 'root' 'slay -s TERM memgov; sleep 1; grep -c budget /tmp/memgov-t
 $out = Remote 'qnxuser' 'cd memgov-demo && ./ota-adaptive adaptive ota-fixture.bin'
 $r = ($out -split "`n") | Where-Object { $_ -match '^\{"strategy"' } | Select-Object -Last 1 | ConvertFrom-Json
 Check 'without memgov the same program buffers the whole image (no budget, same CRC)' ($r -and $r.memgov -eq 'absent' -and $r.buffer_bytes -eq 8388645 -and $r.crc32 -eq 3953109707) $out
+
+Write-Host "`n== limit ownership: original limits, process identity, torn journal"
+# Two test processes start with their own soft RLIMIT_DATA: 400 MiB (looser than the 64 MiB budget)
+# and 32 MiB (stricter). memgov must cap the first, keep the second, and always put back the original.
+$ErrorActionPreference = 'Continue'
+& scp @Ssh (Join-Path $Root 'config\memgov-test-limits.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+& scp @Ssh (Join-Path $qnx 'mem-hog') "qnxuser@${HostAddress}:memgov-demo/ota-update" 2>&1 | Out-Null
+$ErrorActionPreference = 'Stop'
+function Limits([string]$p) { $t = Remote 'root' "$Dir/memgovctl limits $p"; try { return ($t | ConvertFrom-Json) } catch { return $null } }
+function StaleEvent([string]$conf) {
+    $o = Remote 'root' "cd $Dir; (nohup ./memgov -c $conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; ./memgovctl stream 400 > /tmp/memgov-test-stream.ndjson 2>&1 < /dev/null & p=`$!; sleep 1; kill `$p; wait; grep 'stale_limits_cleared' /tmp/memgov-test-stream.ndjson; rm -f /tmp/memgov-test-stream.ndjson"
+    $l = ($o -split "`n") | Where-Object { $_ -match 'stale_limits_cleared' } | Select-Object -First 1
+    if ($l) { return ($l | ConvertFrom-Json) } else { return $null }
+}
+Remote 'root' 'for p in memgov-guard memgov media-indexer ota-update; do slay -s TERM $p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state' | Out-Null
+Remote 'qnxuser' "chmod 755 memgov-demo/ota-update; (nohup sh -c 'ulimit -S -d 409600; exec memgov-demo/media-indexer --rate-mib 1 --seconds 150' > /tmp/memgov-test-own1.log 2>&1 < /dev/null &); (nohup sh -c 'ulimit -S -d 32768; exec memgov-demo/ota-update --start-s 999 --seconds 150' > /tmp/memgov-test-own2.log 2>&1 < /dev/null &); echo ok" | Out-Null
+Start-Sleep -Seconds 1
+$pidA = (Remote 'root' "pidin -F '%a %N' | awk '`$2 ~ /^media-indexer`$/ {print `$1}' | head -1").Trim()
+$pidB = (Remote 'root' "pidin -F '%a %N' | awk '`$2 ~ /^ota-update`$/ {print `$1}' | head -1").Trim()
+$a0 = Limits $pidA
+$b0 = Limits $pidB
+Check 'test processes start with their own soft data limits (400 MiB, 32 MiB) and a readable start time' ($a0 -and $a0.data.soft -eq 419430400 -and $b0.data.soft -eq 33554432 -and $a0.start_ns -gt 0) "$($a0 | ConvertTo-Json -Compress) $($b0 | ConvertTo-Json -Compress)"
+Remote 'root' "cd $Dir; (nohup ./memgov -c memgov-test-limits.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; echo started" | Out-Null
+$a1 = Limits $pidA
+$b1 = Limits $pidB
+Check 'the 64 MiB budget caps the process that had 400 MiB' ($a1 -and $a1.data.soft -eq 67108864) ($a1 | ConvertTo-Json -Compress)
+Check 'a stricter limit the process already had (32 MiB) is kept, not loosened to the budget' ($b1 -and $b1.data.soft -eq 33554432) ($b1 | ConvertTo-Json -Compress)
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+$a2 = Limits $pidA
+$b2 = Limits $pidB
+Check 'a clean stop puts back the original 400 MiB (not unlimited) and the original tier' ($a2 -and $a2.data.soft -eq 419430400 -and "$($a2.freemem.soft)" -eq "$($a0.freemem.soft)") ($a2 | ConvertTo-Json -Compress)
+Check 'and leaves the stricter 32 MiB limit as it was' ($b2 -and $b2.data.soft -eq 33554432) ($b2 | ConvertTo-Json -Compress)
+Remote 'root' "cd $Dir; (nohup ./memgov -c memgov-test-limits.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; slay -s KILL memgov; sleep 1" | Out-Null
+$a3 = Limits $pidA
+Check 'a killed memgov leaves its 64 MiB cap behind' ($a3 -and $a3.data.soft -eq 67108864) ($a3 | ConvertTo-Json -Compress)
+$ev = StaleEvent 'memgov-cockpit.conf'
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+$a4 = Limits $pidA
+Check 'the next memgov restores the original 400 MiB from the journal' ($ev -and $ev.cleared -ge 2 -and $a4 -and $a4.data.soft -eq 419430400) "$($ev | ConvertTo-Json -Compress) $($a4 | ConvertTo-Json -Compress)"
+Remote 'root' "cd $Dir; rm -f /dev/shmem/memgov.state; (nohup ./memgov-guard -- ./memgov -c memgov-test-limits.conf > /tmp/memgov-test-guard.log 2>&1 < /dev/null &); sleep 2; ./memgovctl fault kill-memgov; sleep 2" | Out-Null
+$out = Remote 'root' 'grep journal: /tmp/memgov-test-guard.log | tail -1; slay -s TERM memgov-guard; sleep 2'
+$a5 = Limits $pidA
+Check 'memgov-guard restores the journaled originals of a killed memgov' ($out -match 'journal: (\d+) limits, (\d+) restored' -and [int]$matches[2] -ge 2 -and [int]$matches[2] -eq [int]$matches[1]) $out
+Check 'stopping the guard leaves the original 400 MiB' ($a5 -and $a5.data.soft -eq 419430400) ($a5 | ConvertTo-Json -Compress)
+# A journal entry for the right PID but another start time stands for a PID reused by a new process.
+Remote 'root' "rm -f /dev/shmem/memgov.state; $Dir/memgov_policy_test --write-journal /dev/shmem/memgov.state $pidA 12345 data 419430400 104857600 media-indexer" | Out-Null
+$ev = StaleEvent 'memgov-cockpit.conf'
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+$a6 = Limits $pidA
+Check 'a journal entry with another start time is not touched (PID reuse)' ($ev -and $ev.process_gone -eq 1 -and $ev.cleared -eq 0 -and $a6.data.soft -eq 419430400) "$($ev | ConvertTo-Json -Compress) $($a6 | ConvertTo-Json -Compress)"
+Remote 'root' "rm -f /dev/shmem/memgov.state; $Dir/memgov_policy_test --write-journal /dev/shmem/memgov.state $pidA $($a0.start_ns) data 419430400 104857600 media-indexer" | Out-Null
+$ev = StaleEvent 'memgov-cockpit.conf'
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+$a7 = Limits $pidA
+Check 'the same entry with the right start time is restored (to the journaled 100 MiB original)' ($ev -and $ev.cleared -eq 1 -and $a7.data.soft -eq 104857600) "$($ev | ConvertTo-Json -Compress) $($a7 | ConvertTo-Json -Compress)"
+Remote 'root' "rm -f /dev/shmem/memgov.state; $Dir/memgov_policy_test --write-journal /dev/shmem/memgov.state $pidA $($a0.start_ns) data 104857600 419430400 media-indexer --tear" | Out-Null
+$ev = StaleEvent 'memgov-cockpit.conf'
+Remote 'root' 'slay -s TERM memgov; sleep 1' | Out-Null
+$a8 = Limits $pidA
+Check 'a torn journal is reported unreadable and nothing is touched' ($ev -and $ev.unreadable -eq $true -and $ev.cleared -eq 0 -and $a8.data.soft -eq 104857600) "$($ev | ConvertTo-Json -Compress) $($a8 | ConvertTo-Json -Compress)"
+Remote 'root' 'for p in media-indexer ota-update; do slay -s TERM $p >/dev/null 2>&1; done; rm -f /dev/shmem/memgov.state; grep pages_free /proc/vm/stats' | Write-Host
 
 Write-Host "`n$script:passed passed, $script:failed failed"
 exit $script:failed

@@ -12,6 +12,8 @@
  *   memgovctl fault <hang-memgov|kill-memgov|resume-memgov>
  *                                         fault injection for the fallback demo: SIGSTOP / SIGKILL /
  *                                         SIGCONT memgov (memgov-guard is expected to recover)
+ *   memgovctl limits <pid>                a process's RLIMIT_DATA and RLIMIT_FREEMEM soft/hard limits
+ *                                         and start time, as JSON (works without memgov; root)
  *
  * Stdin commands use the same syntax as set-proc / set-tier / lease / fault; each gets one
  * {"type":"reply"} line.
@@ -27,6 +29,7 @@
 #include <unistd.h>
 
 #include "memgov_api.h"
+#include "memgov_proc.h"
 
 static const char *const class_names[MEMGOV_CLASS_COUNT] = { "critical", "normal", "background", "unmanaged" };
 static const char *const level_names[3] = { "ok", "low", "critical" };
@@ -236,6 +239,26 @@ static int top(unsigned interval_ms) {
     }
 }
 
+/* What a process's limits are now, read directly from the kernel. */
+static int print_limits(int pid) {
+    struct rlimit d, f;
+    if (prlimit(pid, RLIMIT_DATA, NULL, &d) == -1 || prlimit(pid, RLIMIT_FREEMEM, NULL, &f) == -1) {
+        fprintf(stderr, "memgovctl: prlimit %d: %s\n", pid, strerror(errno));
+        return 1;
+    }
+    char name[MG_STATE_NAME] = "";
+    mg_read_name(pid, name, sizeof name);
+    char v[4][24];
+    rlim_t x[4] = { d.rlim_cur, d.rlim_max, f.rlim_cur, f.rlim_max };
+    for (int k = 0; k < 4; ++k) {
+        if (x[k] == RLIM_INFINITY) snprintf(v[k], sizeof v[k], "\"unlimited\"");
+        else snprintf(v[k], sizeof v[k], "%llu", (unsigned long long)x[k]);
+    }
+    printf("{\"pid\":%d,\"name\":\"%s\",\"start_ns\":%llu,\"data\":{\"soft\":%s,\"hard\":%s},\"freemem\":{\"soft\":%s,\"hard\":%s}}\n",
+           pid, name, (unsigned long long)mg_read_start_ns(pid), v[0], v[1], v[2], v[3]);
+    return 0;
+}
+
 static void usage(void) {
     fprintf(stderr,
             "usage: memgovctl status\n"
@@ -244,7 +267,8 @@ static void usage(void) {
             "       memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]\n"
             "       memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]\n"
             "       memgovctl lease <ms> [holder=<h>] [mode=<m>]\n"
-            "       memgovctl fault <hang-memgov|kill-memgov|resume-memgov>\n");
+            "       memgovctl fault <hang-memgov|kill-memgov|resume-memgov>\n"
+            "       memgovctl limits <pid>\n");
 }
 
 int main(int argc, char **argv) {
@@ -253,6 +277,7 @@ int main(int argc, char **argv) {
         int fd = open_memgov();
         return fd == -1 ? 1 : print_status(fd);
     }
+    if (strcmp(argv[1], "limits") == 0 && argc > 2) return print_limits(atoi(argv[2]));
     if (strcmp(argv[1], "top") == 0) return top(argc > 2 ? (unsigned)atoi(argv[2]) : 500);
     if (strcmp(argv[1], "stream") == 0) {
         int backlog = 0, commands = 0;

@@ -1,7 +1,9 @@
 /* Unit tests for src/memgov/memgov_policy.h. Builds on the host (gcc) and on QNX (qcc). */
 #include "../src/memgov/memgov_policy.h"
+#include "../src/memgov/memgov_state.h"
 
 static int failures = 0;
+static int crc32_known(void) { return mg_crc32("123456789", 9) == 0xcbf43926u; }   /* the standard check value */
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
 
 #define S (1000 * MG_MS)
@@ -406,7 +408,86 @@ static void test_budgets(void) {
     CHECK(ps[1].cap == 64 * MG_MIB);
 }
 
-int main(void) {
+/* The journal of limits in force (memgov_state.h): format, torn writes, the restore rule. */
+static void test_state_journal(void) {
+    static char file[2 * MG_STATE_SLOT];
+    static mg_state_entry in[3], out[MG_STATE_MAX];
+    memset(in, 0, sizeof in);
+    in[0] = (mg_state_entry){ .pid = 4100, .start_ns = 123456789, .kind = MG_LIM_DATA, .applied = 64 * MG_MIB, .orig = MG_LIM_INF };
+    snprintf(in[0].name, sizeof in[0].name, "hmi-app");
+    in[1] = (mg_state_entry){ .pid = 4100, .start_ns = 123456789, .kind = MG_LIM_FREEMEM, .applied = 900, .orig = MG_LIM_INF };
+    snprintf(in[1].name, sizeof in[1].name, "hmi-app");
+    in[2] = (mg_state_entry){ .pid = 77, .start_ns = 0, .kind = MG_LIM_DATA, .applied = 8 * MG_MIB, .orig = 400 * MG_MIB };
+    snprintf(in[2].name, sizeof in[2].name, "name with spaces");
+    uint64_t seq = 0;
+    int damaged = 0;
+
+    /* round trip in slot 1 (seq 1), nothing in slot 0 */
+    memset(file, 0, sizeof file);
+    size_t len = mg_state_format(file + MG_STATE_SLOT, MG_STATE_SLOT, 1, in, 3);
+    CHECK(len > 0);
+    int n = mg_state_read(file, MG_STATE_SLOT + len, out, MG_STATE_MAX, &seq, &damaged);
+    CHECK(n == 3 && seq == 1 && damaged == 0);
+    CHECK(out[0].pid == 4100 && out[0].start_ns == 123456789 && out[0].kind == MG_LIM_DATA && out[0].applied == 64 * MG_MIB && out[0].orig == MG_LIM_INF);
+    CHECK(strcmp(out[0].name, "hmi-app") == 0 && out[1].kind == MG_LIM_FREEMEM && out[1].applied == 900);
+    CHECK(out[2].orig == 400 * MG_MIB && strcmp(out[2].name, "name with spaces") == 0);
+
+    /* seq 2 goes to slot 0 with one entry: the newest valid slot wins */
+    mg_state_format(file, MG_STATE_SLOT, 2, in, 1);
+    n = mg_state_read(file, sizeof file, out, MG_STATE_MAX, &seq, &damaged);
+    CHECK(n == 1 && seq == 2 && damaged == 0);
+
+    /* a save torn by a crash (half of slot 0 written) leaves the previous record (slot 1) */
+    len = mg_state_format(file, MG_STATE_SLOT, 3, in, 3);
+    file[len / 2] ^= 0x5a;
+    n = mg_state_read(file, sizeof file, out, MG_STATE_MAX, &seq, &damaged);
+    CHECK(n == 3 && seq == 1 && damaged == 1);
+
+    /* both slots damaged: unreadable, the caller touches nothing */
+    file[MG_STATE_SLOT + 10] ^= 0x5a;
+    n = mg_state_read(file, sizeof file, out, MG_STATE_MAX, &seq, &damaged);
+    CHECK(n == -1 && damaged == 2);
+    /* an empty file is not an error */
+    memset(file, 0, sizeof file);
+    CHECK(mg_state_read(file, sizeof file, out, MG_STATE_MAX, &seq, &damaged) == 0);
+    /* the old one-line-per-limit format (version 2) is not misread */
+    snprintf(file, sizeof file, "4100 data 67108864 hmi-app\n");
+    CHECK(mg_state_read(file, strlen(file), out, MG_STATE_MAX, &seq, &damaged) == -1);
+
+    /* the restore rule */
+    uint64_t t = 0;
+    CHECK(mg_state_restore_target(&in[0], 0, 64 * MG_MIB, MG_LIM_INF, &t) == MG_RESTORE_GONE);       /* PID reused */
+    CHECK(mg_state_restore_target(&in[0], 1, 32 * MG_MIB, MG_LIM_INF, &t) == MG_RESTORE_CHANGED);    /* changed since */
+    CHECK(mg_state_restore_target(&in[0], 1, 64 * MG_MIB, MG_LIM_INF, &t) == MG_RESTORE_DO && t == MG_LIM_INF);
+    CHECK(mg_state_restore_target(&in[2], 1, 8 * MG_MIB, MG_LIM_INF, &t) == MG_RESTORE_DO && t == 400 * MG_MIB);   /* original, not unlimited */
+    CHECK(mg_state_restore_target(&in[2], 1, 8 * MG_MIB, 300 * MG_MIB, &t) == MG_RESTORE_DO && t == 300 * MG_MIB); /* never above the hard limit */
+    CHECK(crc32_known());
+}
+
+/* Writes a journal by hand, for the VM tests (identity and torn-journal checks):
+ *   memgov_policy_test --write-journal <file> <pid> <start_ns> <data|freemem> <applied> <orig|inf> <name> [--tear] */
+static int write_journal(int argc, char **argv) {
+    if (argc < 9) { fprintf(stderr, "usage: memgov_policy_test --write-journal <file> <pid> <start_ns> <data|freemem> <applied> <orig|inf> <name> [--tear]\n"); return 2; }
+    mg_state_entry e;
+    memset(&e, 0, sizeof e);
+    e.pid = atoi(argv[3]);
+    e.start_ns = strtoull(argv[4], NULL, 10);
+    e.kind = strcmp(argv[5], "freemem") == 0 ? MG_LIM_FREEMEM : MG_LIM_DATA;
+    e.applied = strtoull(argv[6], NULL, 10);
+    e.orig = strcmp(argv[7], "inf") == 0 ? MG_LIM_INF : strtoull(argv[7], NULL, 10);
+    snprintf(e.name, sizeof e.name, "%s", argv[8]);
+    static char slot[MG_STATE_SLOT];
+    size_t len = mg_state_format(slot, sizeof slot, 1, &e, 1);
+    if (argc > 9 && strcmp(argv[9], "--tear") == 0) len /= 2;     /* a save cut short by a crash */
+    FILE *f = fopen(argv[2], "wb");
+    if (!f || fwrite(slot, 1, len, f) != len) { perror("write-journal"); return 1; }
+    fclose(f);
+    printf("journal written: %zu bytes\n", len);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--write-journal") == 0) return write_journal(argc, argv);
     test_config();
     test_glob_and_classes();
     test_levels();
@@ -420,6 +501,7 @@ int main(void) {
     test_remote_tier();
     test_lease_and_fallback();
     test_budgets();
+    test_state_journal();
     if (failures) { printf("MEMGOV_POLICY_TEST_FAIL %d\n", failures); return 1; }
     printf("MEMGOV_POLICY_TEST_PASS\n");
     return 0;
