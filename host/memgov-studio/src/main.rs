@@ -22,6 +22,8 @@
 #![recursion_limit = "256"] // serde_json::json! with large objects (report.rs)
 
 mod advisor;
+mod capacity;
+mod elastic;
 mod bench;
 mod control;
 mod experiment;
@@ -182,7 +184,7 @@ pub struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio advisor-mock"
+        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio capacity <sweep-dir>... [--scenario ram-contract] [--reference static] [--target adaptive] [--json]\n  memgov-studio advisor-mock"
     );
     std::process::exit(2)
 }
@@ -220,7 +222,7 @@ fn parse_args() -> Args {
         json: false,
         raw: raw.clone(),
     };
-    if matches!(a.cmd.as_str(), "report" | "verify" | "advisor-mock") {
+    if matches!(a.cmd.as_str(), "report" | "verify" | "capacity" | "advisor-mock") {
         return a; // report takes several session paths and --json; read from `raw`
     }
     let mut i = 2;
@@ -829,7 +831,7 @@ fn battery(a: Arc<Args>) {
                 Ok(mut r) => {
                     r["round"] = json!(round);
                     r["paired_spec"] = sc["paired"].clone();
-                    let verdict = if mode != "managed" { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
+                    let verdict = if r["judged"] != true { "recorded" } else if r["pass"] == true { "PASS" } else { "FAIL" };
                     println!("  -> {verdict} ({})", r["session"].as_str().unwrap_or(""));
                     results.push(r);
                 }
@@ -856,7 +858,8 @@ fn battery(a: Arc<Args>) {
     let saved = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("battery.md"), &md)?;
-        let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "round":r["round"], "pass": r["pass"], "error": r.get("error"), "results": r["results"], "session": r["session"]})).collect();
+        let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "judged": r["judged"], "round":r["round"], "pass": r["pass"], "error": r.get("error"),
+            "total_bytes": r["summary"]["total_bytes"], "results": r["results"], "session": r["session"]})).collect();
         std::fs::write(dir.join("battery.json"), serde_json::to_vec_pretty(&slim)?)?;
         std::fs::write(dir.join("paired.json"), serde_json::to_vec_pretty(&pairs)?)?;
         println!("memgov-studio: battery results in {}", dir.display());
@@ -1037,6 +1040,7 @@ fn main() {
         }
         "plms" => plms(&a),
         "advisor-mock" => advisor::run_mock(),
+        "capacity" => std::process::exit(capacity::command(&a.raw)),
         "report" | "verify" => {
             let dirs: Vec<String> = a.raw.iter().skip(2).filter(|x| *x != "--json").cloned().collect();
             if dirs.is_empty() || dirs.iter().any(|d| d.starts_with("--")) {

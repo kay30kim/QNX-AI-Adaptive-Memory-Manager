@@ -32,7 +32,8 @@ Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
 $qnx = Join-Path $Root '.build\qnx'
 Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov' | Out-Null
 Copy-ToVm $HostAddress 'root' @((Join-Path $qnx 'memgov'), (Join-Path $qnx 'memgovctl'), (Join-Path $qnx 'memgov-guard'), (Join-Path $qnx 'memgov_policy_test'),
-    (Join-Path $Root 'config\memgov-cockpit.conf'), (Join-Path $Root 'config\memgov-battery.conf')) '/data/home/root/memgov/'
+    (Join-Path $Root 'config\memgov-cockpit.conf'), (Join-Path $Root 'config\memgov-battery.conf'), (Join-Path $Root 'config\memgov-static.conf'),
+    (Join-Path $Root 'config\memgov-elastic.conf')) '/data/home/root/memgov/'
 Invoke-Vm $HostAddress 'root' 'cd /data/home/root/memgov; chmod 755 memgov memgovctl memgov-guard memgov_policy_test' | Out-Null
 Invoke-Vm $HostAddress 'qnxuser' 'mkdir -p memgov-demo' | Out-Null
 # Deterministic 8 MiB + 37 byte fixture, with a partial final chunk.
@@ -44,10 +45,11 @@ try {
     for ($i = 0; $i -lt 128; $i++) { $file.Write($block, 0, $block.Length) }
     $file.Write($block, 0, 37)
 } finally { $file.Dispose() }
-Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload'), (Join-Path $qnx 'ota-verify'), $imagePath) 'memgov-demo/'
-$install = 'set -e; cd memgov-demo; chmod 755 cluster nav-cache memload mem-hog ota-verify; chmod 644 ota-fixture.bin; ' +
+Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload'), (Join-Path $qnx 'ota-verify'),
+    (Join-Path $qnx 'tile-service'), $imagePath) 'memgov-demo/'
+$install = 'set -e; cd memgov-demo; chmod 755 cluster nav-cache memload mem-hog ota-verify tile-service; chmod 644 ota-fixture.bin; ' +
     'link_as() { if ! test $1 -ef $2; then ln -f $1 $2; fi; }; ' +
-    'for n in ota-whole ota-stream ota-adaptive; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; ' +
+    'for n in ota-whole ota-stream ota-adaptive; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; for n in map-tiles media-thumbs; do link_as tile-service $n; done; ' +
     'for n in camera-pipeline voice-assistant hmi-app telemetry-logger browser map-updater plugin-host ipc-broker; do link_as memload $n; done; ls'
 $listing = Invoke-Vm $HostAddress 'qnxuser' $install
 if ($LASTEXITCODE -ne 0) { throw "Installing workloads failed: $listing" }

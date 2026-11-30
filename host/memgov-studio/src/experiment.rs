@@ -31,7 +31,7 @@ pub fn schedule(
     };
     if modes.is_empty()
         || modes.iter().enumerate().any(|(i, m)| {
-            !matches!(m.as_str(), "baseline" | "rules" | "managed") || modes[..i].contains(m)
+            (!matches!(m.as_str(), "baseline" | "rules" | "managed") && sc["variants"].get(m.as_str()).is_none()) || modes[..i].contains(m)
         })
     {
         return Err(format!("invalid or duplicate scenario modes: {modes:?}"));
@@ -73,10 +73,13 @@ fn median(sorted: &[f64]) -> Option<f64> {
 /// pair, and a criterion fails unless every attempted round produced a complete pair that meets it.
 pub fn paired(results: &[Value]) -> Vec<Value> {
     let mut groups = std::collections::BTreeMap::<(&str, &str), (Value, Vec<Value>)>::new();
-    for reference in results.iter().filter(|r| r["mode"] != "managed") {
+    // Every other mode is compared with the scenario's "against" mode (default "managed").
+    let against = |r: &Value| r["paired_spec"]["against"].as_str().unwrap_or("managed").to_string();
+    for reference in results.iter().filter(|r| r["mode"] != against(r).as_str()) {
         let scenario = reference["name"].as_str().unwrap_or("?");
         let mode = reference["mode"].as_str().unwrap_or("?");
-        let managed = results.iter().find(|r| r["mode"] == "managed" && r["name"] == scenario && r["round"] == reference["round"]);
+        let target = against(reference);
+        let managed = results.iter().find(|r| r["mode"] == target.as_str() && r["name"] == scenario && r["round"] == reference["round"]);
         let spec_value = managed.map(|m| m["paired_spec"].clone()).filter(|v| !v.is_null()).unwrap_or_else(|| reference["paired_spec"].clone());
         let entry = groups.entry((scenario, mode)).or_insert_with(|| (spec_value.clone(), Vec::new()));
         let s = match spec(&spec_value) {

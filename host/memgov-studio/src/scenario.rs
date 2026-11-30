@@ -48,6 +48,49 @@ pub fn all_names(battery: &Value) -> Vec<String> {
     v
 }
 
+/// How one scenario mode runs. The three base modes are
+///   baseline  memgov in dry-run: nothing is enforced
+///   rules     memgov enforcing, host planning off
+///   managed   memgov enforcing with host planning on the ladder (judged by default)
+/// and a scenario may define its own modes as variants of a base mode, with their own memgov
+/// configuration, workload variables ({name} in workload arguments) and whether the expectations
+/// judge them:
+///   "variants": {"static": {"as": "rules", "config": "memgov-static.conf", "vars": {"policy": "static"}, "judged": true}}
+pub struct ModeSpec {
+    pub base: String,
+    pub config: String,
+    pub vars: serde_json::Map<String, Value>,
+    pub judged: bool,
+}
+
+fn shell_safe(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+}
+
+pub fn mode_spec(sc: &Value, mode: &str) -> Result<ModeSpec, String> {
+    let default_config = sc["config"].as_str().unwrap_or("memgov-battery.conf");
+    let (base, config, vars, judged) = match sc["variants"].get(mode) {
+        Some(v) => {
+            let base = v["as"].as_str().ok_or_else(|| format!("scenario variant {mode} names no base mode (\"as\")"))?;
+            let vars = v["vars"].as_object().cloned().unwrap_or_default();
+            (base, v["config"].as_str().unwrap_or(default_config), vars, v["judged"].as_bool().unwrap_or(base == "managed"))
+        }
+        None => (mode, default_config, serde_json::Map::new(), mode == "managed"),
+    };
+    if !matches!(base, "baseline" | "rules" | "managed") {
+        return Err(format!("unknown scenario mode: {mode}"));
+    }
+    if !shell_safe(config) {
+        return Err(format!("invalid memgov config name for {mode}: {config}"));
+    }
+    for (k, v) in &vars {
+        if !shell_safe(k) || !v.as_str().is_some_and(shell_safe) {
+            return Err(format!("invalid workload variable {k} for {mode}"));
+        }
+    }
+    Ok(ModeSpec { base: base.to_string(), config: config.to_string(), vars, judged })
+}
+
 /// Only cap event histograms are sparse. A missing measurement is unknown.
 pub fn lookup(summary: &Value, path: &str) -> Option<f64> {
     let Some((map, key)) = path.split_once('.') else { return summary.get(path)?.as_f64() };
@@ -89,12 +132,12 @@ pub fn evaluate(summary: &Value, expect: &[Value]) -> (bool, Vec<Value>) {
 
 /// Both online judging and offline verification use the scenario definition saved with the run.
 pub fn assess(sc: &Value, mode: &str, summary: &Value) -> Result<(bool, Vec<Value>), String> {
-    if !matches!(mode, "baseline" | "rules" | "managed") { return Err(format!("unknown scenario mode: {mode}")); }
+    let spec = mode_spec(sc, mode)?;
     let seconds = sc["seconds"].as_f64().filter(|s| s.is_finite() && *s > 0.0).ok_or("invalid scenario duration")?;
     if summary["samples"].as_u64().unwrap_or(0) < 2 || summary["duration_ns"].as_f64().unwrap_or(0.0) < seconds * 1e9 {
         return Err(format!("system samples do not span the requested {seconds} seconds"));
     }
-    if summary["observed_dry_run"].as_bool() != Some(mode == "baseline") {
+    if summary["observed_dry_run"].as_bool() != Some(spec.base == "baseline") {
         return Err(format!("recorded enforcement does not match {mode} mode"));
     }
     let workloads = sc["workloads"].as_array().filter(|ws| !ws.is_empty()).ok_or("missing workloads")?;
@@ -118,8 +161,8 @@ pub fn assess(sc: &Value, mode: &str, summary: &Value) -> Result<(bool, Vec<Valu
             }
         }
     }
-    if mode == "managed" {
-        let expect = sc["expect"].as_array().filter(|v| !v.is_empty()).ok_or("missing managed expectations")?;
+    if spec.judged {
+        let expect = sc["expect"].as_array().filter(|v| !v.is_empty()).ok_or("missing expectations for a judged mode")?;
         if expect.iter().any(|e| matches!(e["metric"].as_str(), Some("time_critical_ns" | "time_low_ns")))
             && summary["time_unobserved_ns"].as_u64() != Some(0) {
             return Err("pressure duration needs a known sampling interval and continuous system samples".into());
@@ -151,12 +194,19 @@ fn note(shared: &Shared, state: &str, extra: Value) {
     shared.host_record(v);
 }
 
-fn workload_command(sc: &Value) -> String {
+fn workload_command(sc: &Value, vars: &serde_json::Map<String, Value>) -> String {
     let seconds = format!("{:.0}", sc["seconds"].as_f64().unwrap_or(60.0));
+    let fill = |a: &str| {
+        let mut a = a.replace("{seconds}", &seconds);
+        for (k, v) in vars {
+            a = a.replace(&format!("{{{k}}}"), v.as_str().unwrap_or(""));
+        }
+        a
+    };
     let mut cmd = format!("cd {DEMO_DIR} || exit 1; ");
     for w in sc["workloads"].as_array().into_iter().flatten() {
         let name = w["name"].as_str().unwrap_or("");
-        let args: Vec<String> = w["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|a| a.replace("{seconds}", &seconds)).collect();
+        let args: Vec<String> = w["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(fill).collect();
         let start = w["start_s"].as_f64().unwrap_or(0.0);
         // each workload detached from the ssh session, logging to /tmp (on disk on this VM)
         cmd.push_str(&format!("(nohup sh -c 'sleep {start}; exec ./{name} {}' > /tmp/memgov-sc-{name}.log 2>&1 < /dev/null &); ", args.join(" ")));
@@ -182,9 +232,10 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
     }
     let sc = &sc;
     let seconds = sc["seconds"].as_f64().unwrap_or(60.0);
-    let config = sc["config"].as_str().unwrap_or("memgov-battery.conf");
-    let baseline = mode == "baseline";
-    let judged = mode == "managed";
+    let spec = mode_spec(sc, mode)?;
+    let config = spec.config.as_str();
+    let baseline = spec.base == "baseline";
+    let judged = spec.judged;
     let planning_before = shared.optimizer_on.load(Ordering::Relaxed);
     let names = all_names(battery);
     let to = Duration::from_secs(40);
@@ -196,7 +247,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         crate::set_advisor(shared, if sc["advisor"] == true { Some("mock") } else { None }, true);
         ssh_run(a, "root", host, &stop_command(&names), to)?;
         shared.dry_run.store(baseline, Ordering::Relaxed);
-        shared.optimizer_on.store(mode != "rules", Ordering::Relaxed);
+        shared.optimizer_on.store(spec.base != "rules", Ordering::Relaxed);
         let start = format!("cd {ROOT_DIR}; (nohup ./memgov-guard -- ./memgov -c {config}{} > /tmp/memgov-guard.log 2>&1 < /dev/null &); sleep 1; ./memgovctl status",
                             if baseline { " -n" } else { "" });
         let out = ssh_run(a, "root", host, &start, to)?;
@@ -241,7 +292,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         }
         note(shared, "running", json!({"name": name, "mode": mode, "title": sc["title"], "description": sc["description"], "seconds": seconds, "expect": sc["expect"], "faults": sc["faults"], "session": dir.display().to_string()}));
         let started = Instant::now();
-        ssh_run(a, "qnxuser", host, &workload_command(sc), to)?;
+        ssh_run(a, "qnxuser", host, &workload_command(sc, &spec.vars), to)?;
         // faults on time (relative to the workload start)
         let mut faults: Vec<(f64, String)> = sc["faults"].as_array().into_iter().flatten().filter_map(|f| Some((f["at_s"].as_f64()?, f["fault"].as_str()?.to_string()))).collect();
         faults.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -278,7 +329,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
             let _ = rec.finish(json!({"stopped":"error", "error":e}));
             format!("{}: {e}", dir.display())
         })?;
-        let result = json!({"name": name, "mode": mode, "title": sc["title"], "pass": pass, "results": rows, "session": dir.display().to_string(),
+        let result = json!({"name": name, "mode": mode, "judged": judged, "title": sc["title"], "pass": pass, "results": rows, "session": dir.display().to_string(),
                             "summary": summary, "vm_after": logs.trim()});
         rec.finish(json!({"stopped": "scenario", "scenario": name, "mode": mode, "pass": pass}))
             .map_err(|e| format!("cannot finish the session: {e}"))?;
@@ -318,7 +369,7 @@ pub fn markdown(results: &[Value]) -> String {
             .collect();
         let verdict = if r.get("error").is_some() {
             format!("ERROR: {}", r["error"].as_str().unwrap_or(""))
-        } else if r["mode"] != "managed" {
+        } else if r["judged"] != true && r["mode"] != "managed" {
             format!("recorded ({})", r["mode"].as_str().unwrap_or(""))
         } else if r["pass"] == true {
             "PASS".to_string()
@@ -367,7 +418,7 @@ mod tests {
     #[test]
     fn workload_commands_detach_and_substitute_seconds() {
         let sc = json!({"seconds": 45, "workloads": [{"name": "browser", "args": ["--pattern", "randomwalk", "--seconds", "{seconds}"], "start_s": 5}]});
-        let c = workload_command(&sc);
+        let c = workload_command(&sc, &serde_json::Map::new());
         assert!(c.contains("(nohup sh -c 'sleep 5; exec ./browser --pattern randomwalk --seconds 45' > /tmp/memgov-sc-browser.log 2>&1 < /dev/null &)"), "{c}");
     }
 
