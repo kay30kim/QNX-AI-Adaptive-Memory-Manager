@@ -66,9 +66,14 @@ recorded numbers.
 | `slow-growth` | a logger growing 3 MiB/s legitimately | **PASS** | never capped, 0 failed allocations |
 | `shm-gap` | a 20 MiB/s leak through shared memory | **PASS** | invisible to accounting (0.6 MiB private while holding 564 MiB of shared memory); not stopped by `RLIMIT_DATA`; stopped by the background `RLIMIT_FREEMEM` tier at 75% use; min free 251.9 MiB |
 | `fallback-drill` | advisor, solver, studio and memgov fail in turn | **PASS** | 2 ladder fallbacks and 2 recoveries; 2 memgov lease fallbacks (released, expired); hung memgov restarted by memgov-guard, 5 limits cleared in 5.3 ms; 0 frames lost |
+| `ota-footprint`, `ota-budget` | the same OTA image verified with a smaller buffer (program design; memgov budget) | **PASS** | same bytes and CRC; 6.98x less private RAM under the 2 MiB budget |
+| `ram-contract` (plain, static, adaptive) | one service contract for three memory strategies | **PASS** at 1 GiB in all three | see "Smallest RAM for the same work" for 768 → 512 MiB |
 
-Each row links to a recorded session in [docs/sessions/battery/](docs/sessions/battery/) (`stream.ndjson`,
-exact CSVs, `scenario.json` with the checks, workload logs).
+Each row of the first seven links to a recorded session in [docs/sessions/battery/](docs/sessions/battery/)
+(`stream.ndjson`, exact CSVs, `scenario.json` with the checks, workload logs). **Final validation with
+the submission binaries (2026-11-30): 10/10 scenarios PASS, 12 judged runs**
+([summary](docs/sessions/battery-validation/battery.md), raw sessions in
+`docs/sessions/battery-validation/validation-sessions.zip`).
 
 ### Smallest RAM for the same work: 768 → 512 MiB
 
