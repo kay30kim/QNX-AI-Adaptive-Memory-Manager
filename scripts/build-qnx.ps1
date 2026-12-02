@@ -27,6 +27,7 @@ $Programs = [ordered]@{
     'tile-service'       = 'src\demo\tile_service.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
+    'memory_workload'    = 'src\workloads\memory_workload.cpp'
 }
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($selected) {
@@ -40,8 +41,11 @@ foreach ($name in $Programs.Keys) {
     $source = Join-Path $Root $Programs[$name]
     if (-not (Test-Path -LiteralPath $source)) { continue }
     $exe = Join-Path $Out $name
-    $lines += "echo + qcc $Common $($Programs[$name]) -o .build\qnx\$name"
-    $lines += "qcc $Common `"$source`" -o `"$exe`" || set FAILED=1"
+    $compiler = 'qcc'
+    $flags = $Common
+    if ($source.EndsWith('.cpp')) { $compiler = 'q++'; $flags = $Common.Replace('-std=gnu11', '-std=c++14') }
+    $lines += "echo + $compiler $flags $($Programs[$name]) -o .build\qnx\$name"
+    $lines += "$compiler $flags `"$source`" -o `"$exe`" || set FAILED=1"
 }
 $lines += 'exit /b %FAILED%'
 $batch = Join-Path $Out 'build.cmd'
