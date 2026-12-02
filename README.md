@@ -416,6 +416,7 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 
 ## Documentation
 
+- [docs/cache-memgov.md](docs/cache-memgov.md): opt-in C++ cache budget/reclaim integration and standalone QNX tests.
 - [docs/research.md](docs/research.md): QNX 8.0 memory primitives verified on the target, the policy model, and the solver choice.
 - [docs/architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
 - [docs/demo-script.md](docs/demo-script.md): the video script (under 3 minutes).

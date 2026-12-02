@@ -1,5 +1,8 @@
 // Sprint 3: reproducible requests and application-level runtime telemetry.
 #define _POSIX_C_SOURCE 200809L
+#ifdef __QNXNTO__
+#define _QNX_SOURCE 1
+#endif
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +17,7 @@
 #include <unistd.h>
 #include "telemetry.hpp"
 #include "bounded_cache.hpp"
+#include "memgov_cache.hpp"
 
 static volatile std::sig_atomic_t stop_requested = 0;
 static void request_stop(int) { stop_requested = 1; }
@@ -26,6 +30,7 @@ struct Options {
     uint32_t seed = 42, requests = 1000, keys = 64, bytes = 65536, interval_ms = 10;
     bool trace = false, trace_only = false;
     bool metrics_csv = false;
+    bool memgov = false;
     uint32_t sample_every = 100;
     const char* run_id = nullptr;
 };
@@ -34,6 +39,7 @@ static void usage() {
     std::puts("Usage: memory_workload [options]\n"
         "  --pattern steady|burst|ramp  (default steady)\n"
         "  --mode baseline|pool|cache  (default baseline)\n"
+        "  --memgov                    (QNX cache mode: follow budget/reclaim; mmap payloads)\n"
         "  --pool-blocks N             (1..4096 total blocks; default 8)\n"
         "  --cache-bytes N             (0..4294967295; default 524288)\n"
         "  --seed N                    (0..4294967295; default 42)\n"
@@ -91,6 +97,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(arg, "--trace")) { o.trace = true; continue; }
         if (!std::strcmp(arg, "--trace-only")) { o.trace = o.trace_only = true; continue; }
         if (!std::strcmp(arg, "--metrics-csv")) { o.metrics_csv = true; continue; }
+        if (!std::strcmp(arg, "--memgov")) { o.memgov = true; continue; }
         if (i + 1 >= argc) { std::fprintf(stderr, "Missing value: %s\n", arg); return 2; }
         const char* value = argv[++i];
         bool valid = false;
@@ -115,6 +122,12 @@ int main(int argc, char** argv) {
         }
         if (!valid) { std::fprintf(stderr, "Invalid option/value: %s %s (see --help)\n", arg, value); return 2; }
     }
+    if (o.memgov && (std::strcmp(o.mode, "cache") || o.trace_only || o.metrics_csv)) {
+        std::fprintf(stderr, "--memgov requires --mode cache; trace-only and historical metrics CSV are unsupported.\n"); return 2;
+    }
+#ifndef __QNXNTO__
+    if (o.memgov) { std::fprintf(stderr, "--memgov requires QNX.\n"); return 2; }
+#endif
     if (o.metrics_csv && o.trace) {
         std::fprintf(stderr, "--metrics-csv cannot be combined with --trace or --trace-only.\n"); return 2;
     }
@@ -133,12 +146,22 @@ int main(int argc, char** argv) {
         if (!o.trace_only) {
             samples.reserve(o.requests);
             if (!std::strcmp(o.mode, "pool")) pool.reset(new runtime::BufferPool(o.bytes, o.pool_blocks));
-            if (!std::strcmp(o.mode, "cache")) cache.reset(new runtime::BoundedCache(o.bytes, o.pool_blocks, o.cache_bytes));
+            if (!std::strcmp(o.mode, "cache")) {
+#ifdef __QNXNTO__
+                if (o.memgov) cache.reset(new runtime::BoundedCache(o.bytes, o.pool_blocks, o.cache_bytes, runtime::cache_map, runtime::cache_unmap));
+                else
+#endif
+                cache.reset(new runtime::BoundedCache(o.bytes, o.pool_blocks, o.cache_bytes));
+            }
         }
     }
     catch (const std::bad_alloc&) { std::fprintf(stderr, "Cannot allocate measurement storage.\n"); return 1; }
     if (pool && !pool->valid()) { std::fprintf(stderr, "Cannot initialize buffer pool metadata.\n"); return 1; }
     if (cache && !cache->valid()) { std::fprintf(stderr, "Cannot initialize cache/pool metadata.\n"); return 1; }
+#ifdef __QNXNTO__
+    std::unique_ptr<runtime::MemgovCache> governor;
+    if (o.memgov) governor.reset(new runtime::MemgovCache(*cache, cache->effective_capacity_bytes(), o.bytes));
+#endif
     // mt19937 plus explicit modulo mapping is stable across standard libraries.
     std::mt19937 rng(o.seed);
     uint64_t scheduled_us = 0, sequence_hash = UINT64_C(14695981039346656037);
@@ -152,9 +175,16 @@ int main(int argc, char** argv) {
         if (!o.trace_only) {
             // Short waits keep Ctrl+C responsive even during burst quiet periods.
             const auto target = start + std::chrono::microseconds(scheduled_us);
-            while (!stop_requested && std::chrono::steady_clock::now() < target)
+            while (!stop_requested && std::chrono::steady_clock::now() < target) {
+#ifdef __QNXNTO__
+                if (governor) governor->poll(*cache);
+#endif
                 std::this_thread::sleep_until(std::min(target, std::chrono::steady_clock::now() + std::chrono::milliseconds(10)));
+            }
             if (stop_requested) break;
+#ifdef __QNXNTO__
+            if (governor) governor->poll(*cache);
+#endif
         }
         // 80% target the first quarter of keys, providing reuse for future caches.
         const bool hot = rng() % 100 < 80;
@@ -168,6 +198,7 @@ int main(int argc, char** argv) {
             if (cache) {
                 uint64_t result = 0;
                 const bool success = cache->get_or_compute(key, result, compute_result);
+                if (o.memgov) cache->trim_idle();
                 memory = cache->stats();
                 const uint64_t end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
                 samples.push_back({end_ns, end_ns - start_ns, start_ns > scheduled_us * 1000 ? start_ns - scheduled_us * 1000 : 0,
@@ -227,6 +258,9 @@ int main(int argc, char** argv) {
     }
     const uint64_t elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
     const double elapsed = elapsed_ns / 1e9;
+#ifdef __QNXNTO__
+    if (governor) governor->summary();
+#endif
     // Capture runtime retention in samples, then free idle buffers. Cleanup is
     // outside measured service/run time and reported separately from runtime frees.
     uint64_t cleanup_frees = 0, post_cleanup_owned = 0;

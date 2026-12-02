@@ -56,6 +56,7 @@ public:
     size_t effective_capacity_bytes() const { return entry_limit_ * block_bytes_; }
     size_t metadata_bytes() const { return entries_ ? entry_limit_ * sizeof(Entry) : 0; }
     size_t pool_metadata_bytes() const { return pool_.metadata_bytes(); }
+    size_t trim_idle() noexcept { return pool_.trim_idle(); }
     // Call between requests on the owning thread (never from Compute).
     // Round down to whole blocks and cap at the original pool capacity.
     // Allocate replacement metadata before changing anything: failure leaves
