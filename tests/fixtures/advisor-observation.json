@@ -1,0 +1,16 @@
+{
+  "type": "observation",
+  "t_ns": 1000000000,
+  "total": 536870912,
+  "free": 268435456,
+  "tiers": {"normal": 900, "background": 750},
+  "bounds": {"normal": [850, 950], "background": [600, 850]},
+  "reserve": 134217728,
+  "horizon_s": 30,
+  "weights": {"critical": 1000, "normal": 10, "background": 1, "reserve": 50, "change": 2, "budget_fraction": 0.05},
+  "models": [
+    {"pid": 101, "name": "example-renderer", "class": "critical", "current": 16777216, "slope_bps": 0, "peak": 16777216, "cap": 0, "cap_reason": "none"},
+    {"pid": 202, "name": "example-cache", "class": "normal", "current": 33554432, "slope_bps": 1048576, "peak": 33554432, "cap": 0, "cap_reason": "none"}
+  ],
+  "rules": "Synthetic fixture, not a measurement. Only normal/background proposals; host validation remains authoritative."
+}
