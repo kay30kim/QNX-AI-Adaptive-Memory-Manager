@@ -33,6 +33,7 @@ struct Options {
     bool memgov = false;
     bool live_cache = false;
     uint32_t sample_every = 100;
+    uint32_t health_window = 10;
     const char* run_id = nullptr;
 };
 
@@ -42,6 +43,7 @@ static void usage() {
         "  --mode baseline|pool|cache  (default baseline)\n"
         "  --memgov                    (QNX cache mode: follow budget/reclaim; mmap payloads)\n"
         "  --live-cache                (flushed @@CACHE progress for the dashboard)\n"
+        "  --health-window N           (10..1000 recent requests; default 10; reports every 10)\n"
         "  --pool-blocks N             (1..4096 total blocks; default 8)\n"
         "  --cache-bytes N             (0..4294967295; default 524288)\n"
         "  --seed N                    (0..4294967295; default 42)\n"
@@ -118,6 +120,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(arg, "--bytes")) valid = number(value, 1, 16777216, o.bytes);
         else if (!std::strcmp(arg, "--interval-ms")) valid = number(value, 0, 1000, o.interval_ms);
         else if (!std::strcmp(arg, "--sample-every")) valid = number(value, 1, 1000000, o.sample_every);
+        else if (!std::strcmp(arg, "--health-window")) valid = number(value, 10, 1000, o.health_window);
         else if (!std::strcmp(arg, "--run-id")) {
             valid = std::strlen(value) > 0 && std::strlen(value) <= 64 &&
                 std::strspn(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::strlen(value);
@@ -166,7 +169,9 @@ int main(int argc, char** argv) {
     if (cache && !cache->valid()) { std::fprintf(stderr, "Cannot initialize cache/pool metadata.\n"); return 1; }
 #ifdef __QNXNTO__
     std::unique_ptr<runtime::MemgovCache> governor;
-    if (o.memgov) governor.reset(new runtime::MemgovCache(*cache, cache->effective_capacity_bytes(), o.bytes));
+    const char* app_name = std::strrchr(argv[0], '/');
+    app_name = app_name ? app_name + 1 : argv[0];
+    if (o.memgov) governor.reset(new runtime::MemgovCache(*cache, cache->effective_capacity_bytes(), o.bytes, app_name));
 #endif
     // mt19937 plus explicit modulo mapping is stable across standard libraries.
     std::mt19937 rng(o.seed);
@@ -194,10 +199,11 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
 #ifdef __QNXNTO__
         if (governor && samples.size() > health_begin) {
-            const uint64_t begin_ns = health_begin ? samples[health_begin - 1].end_ns : 0;
-            const auto window = telemetry::summarize(samples, health_begin, samples.size(), begin_ns, samples.back().end_ns);
+            // Recompute the actual percentile from raw requests, not an average
+            // of interval percentiles. Report frequency stays at ten requests.
+            const auto window = telemetry::recent(samples, o.health_window);
             governor->health(completed, s.allocation_failures, window.p99_ns / 1000,
-                             static_cast<uint64_t>(window.throughput * 1000));
+                             static_cast<uint64_t>(window.throughput * 1000), cache->effective_capacity_bytes());
             health_begin = samples.size();
         }
 #else
