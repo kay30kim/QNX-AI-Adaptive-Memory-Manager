@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT/'host'))
 import advisor_contract as contract
 import policy_benchmark as analysis
 import qnx_shadow_compare as compare
-from live_advisor import Controller
+from live_advisor import Controller, stream_sequence
+from recording_io import atomic_replace
 
 spec = importlib.util.spec_from_file_location('live_lab', ROOT/'scripts/run-live-advisor.py')
 lab = importlib.util.module_from_spec(spec)
@@ -27,14 +28,26 @@ spec.loader.exec_module(lab)
 def save(path, value):
     temporary = path.with_suffix(path.suffix+'.tmp')
     temporary.write_text(value if isinstance(value,str) else json.dumps(value,indent=2,allow_nan=False)+'\n', encoding='utf-8')
-    temporary.replace(path)
+    atomic_replace(temporary,path)
+
+
+def start_dashboard(out):
+    try:
+        with (out/'dashboard.log').open('w',encoding='utf-8') as log:
+            subprocess.Popen([sys.executable,str(ROOT/'scripts/show-policy-benchmark.py'),'--run',str(out)],
+                             stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
+                             env=compare.without_key(),
+                             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform=='win32' else 0)
+        print('Visual dashboard opening in your browser. It only reads this experiment.',flush=True)
+    except OSError:
+        print('To open the visual dashboard, run scripts/show-policy-benchmark.ps1.',flush=True)
 
 
 def inputs_hash():
     files = [ROOT/'.build/qnx'/n for n in ('memgov','memgovctl','memory_workload','memgov_policy_test')]
     files += [compare.DEFAULT_EVALUATOR, ROOT/'config/memgov-live.conf', ROOT.parent/'qnx-hello-vm/output/build/ifs.build']
     files += [ROOT/p for p in ('host/live_advisor.py','host/openai_shadow.py','host/advisor_contract.py',
-                              'host/qnx_shadow_compare.py','host/policy_benchmark.py',
+                              'host/qnx_shadow_compare.py','host/policy_benchmark.py','host/recording_io.py','host/qemu_serial.py',
                               'scripts/benchmark-live-advisor.py','scripts/run-live-advisor.py')]
     return {str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else 'boot_template':hashlib.sha256(p.read_bytes()).hexdigest()
             for p in files}
@@ -44,7 +57,7 @@ def commands(cfg):
     # Values are bounded integers and a closed enum from argparse, not shell input.
     options = ' '.join(f'--{key.replace("_","-")} {cfg[key]}' for key in
                        ('pattern','seed','requests','keys','bytes','interval_ms','pool_blocks','cache_bytes'))
-    return ['#!/bin/sh', 'devc-ser8250 -e', 'waitfor /dev/ser1 10',
+    return ['#!/bin/sh', lab.SERIAL_DRIVER, 'waitfor /dev/ser1 10',
             '/proc/boot/memgov -c /proc/boot/memgov-live.conf -s /dev/shmem/state > /dev/shmem/memgov.log 2>&1 &',
             'sleep 2', '/proc/boot/memgovctl stream 1000 --commands --serial-raw < /dev/ser1 > /dev/ser1 2>&1 &',
             'stream_pid=$!', 'sleep 1',
@@ -66,13 +79,12 @@ def run_job(out, job, args, fingerprints):
     key = os.environ.get('OPENAI_API_KEY','').strip() if job['mode']=='hybrid' else ''
     analysis.require(job['mode'] != 'hybrid' or key, 'OPENAI_API_KEY is missing')
     incoming, overflow = queue.Queue(4096), threading.Event()
-    proc = subprocess.Popen([str(args.qemu),'-cpu','max','-m','512','-smp','2','-display','none',
-                             '-serial','stdio','-monitor','none','-nic','none','-kernel',str(folder/'live.bin')],
-                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=compare.without_key())
+    link = lab.SerialGuest(args.qemu,folder,compare.without_key())
+    proc = link.proc
     def read():
         with (folder/'guest.log').open('wb') as log:
             while True:
-                line = proc.stdout.readline(1024*1024+1)
+                line = link.readline(1024*1024+1)
                 if not line:
                     break
                 log.write(line); log.flush()
@@ -85,7 +97,7 @@ def run_job(out, job, args, fingerprints):
     reader = threading.Thread(target=read,daemon=True)
     reader.start()
     def send(line):
-        lab.send_serial_command(proc.stdin, line)
+        link.send(line)
     c = None
     records, log, checks = [], [], {}
     started, workload_exit, capture, finished, last_seq = time.monotonic(), None, False, False, None
@@ -123,9 +135,11 @@ def run_job(out, job, args, fingerprints):
                         telemetry_ok = False
                         continue
                     if isinstance(v,dict):
-                        if type(v.get('seq')) is int:
-                            telemetry_ok &= last_seq is None or v['seq']==last_seq+1
-                            last_seq = v['seq']
+                        seq = stream_sequence(v)
+                        if seq is not None:
+                            telemetry_ok &= last_seq is None or seq==last_seq+1
+                            last_seq = seq
+                        telemetry_ok &= v.get('type')!='overflow'
                         records.append(v)
                         stream.write(json.dumps(v)+'\n'); stream.flush()
                         # Stream termination after completion is deliberate; it
@@ -137,11 +151,8 @@ def run_job(out, job, args, fingerprints):
     finally:
         if c is not None:
             c.close()
-        if proc.poll() is None:
-            proc.terminate()
-        proc.wait(timeout=10)
+        link.close()
         reader.join(timeout=2)
-        proc.stdin.close(); proc.stdout.close()
         save(folder/'workload.log','\n'.join(log)+'\n')
         if c is not None:
             # Wait only for this run's already-issued API request to finish so
@@ -162,6 +173,7 @@ def run_job(out, job, args, fingerprints):
             c.view()
     checks.update(complete_log=finished, workload_exit_zero=workload_exit==0, uninterrupted_telemetry=telemetry_ok)
     checks['policy_active'] = (c.stats['solver_confirmed']>0 if job['mode']!='rules' else c.stats['solver_confirmed']==0)
+    checks['no_control_recovery'] = c.stats['rollbacks']==0
     if job['mode']=='hybrid':
         checks['api_responded_and_validated'] = job['api_successful_responses']>0 and c.stats['api_validated']>0
         checks['api_usage_available'] = job['api']['usage_unknown_requests']==0
@@ -184,6 +196,7 @@ def main(args):
     revision = subprocess.run(['git','rev-parse','HEAD'],cwd=ROOT,env=compare.without_key(),capture_output=True,text=True).stdout.strip()
     dirty = bool(subprocess.run(['git','status','--porcelain'],cwd=ROOT,env=compare.without_key(),capture_output=True,text=True).stdout)
     experiment = {'schema':1,'step':15,'status':'running','repeats':args.repeats,'modes':modes,'model':args.model,
+                  'dashboard_enabled':not args.no_browser,
                   'git_revision':revision,'working_tree_dirty':dirty,'inputs_sha256':fingerprints,
                   'ram_mib':512,'cpus':2,'max_api_requests':0 if args.no_api else args.repeats,
                   'thresholds':{'memory_reduction_percent':5,'p99_regression_percent':5,'throughput_regression_percent':5},
@@ -200,6 +213,8 @@ def main(args):
         return report
     publish()
     print(f'Report: {out / "report.html"}\nMaximum API calls: {experiment["max_api_requests"]}',flush=True)
+    if not args.no_browser:
+        start_dashboard(out)
     try:
         for index, job in enumerate(experiment['jobs'],1):
             experiment['active_job'], job['status'] = job['id'], 'running'
@@ -233,6 +248,7 @@ def main(args):
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-api',action='store_true',help='Compare rules and solver only; never labels an API-free run as AI')
+    parser.add_argument('--no-browser',action='store_true',help='Do not start the read-only visual dashboard')
     parser.add_argument('--repeats',type=int,default=3)
     parser.add_argument('--seed',type=int,default=42)
     parser.add_argument('--requests',type=int,default=1750)

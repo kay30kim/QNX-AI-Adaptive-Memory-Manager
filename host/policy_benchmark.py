@@ -132,6 +132,10 @@ def aggregate(experiment):
         reason = None
         if set(cell) != set(modes) or any(j.get('status') != 'complete' for j in cell.values()):
             reason = 'missing_or_failed_run'
+        elif any(j.get('stats',{}).get('rollbacks',0) for j in cell.values()):
+            # Work can finish after reverting to rules. Do not label that run
+            # as an uninterrupted solver/AI policy comparison.
+            reason = 'control_recovery_during_run'
         else:
             first = cell[modes[0]]
             if any(j['config'] != first['config'] or j['inputs_sha256'] != first['inputs_sha256'] for j in cell.values()):
@@ -187,7 +191,7 @@ def aggregate(experiment):
             'api': {**api, 'requests': requests, 'usd': None}, 'jobs': jobs}
 
 
-def render(report, experiment):
+def render(report, experiment, live_url=None):
     e = html.escape
     charts = []
     for metric, title in METRICS.items():
@@ -210,7 +214,7 @@ def render(report, experiment):
                     f'<td>{m.get("completed","—")}</td><td>{stats.get("ai_confirmed",0)}</td>'
                     f'<td>{stats.get("rollbacks",0)}</td><td>{api.get("requests",0)}</td>'
                     f'<td>{api.get("total_tokens",0)} / {api.get("usage_unknown_requests",0)}</td><td>{elapsed}</td>'
-                    f'<td>{e(j.get("failure",""))}</td></tr>')
+                    f'<td>{e(j.get("failure") or ("control_recovery_during_run" if stats.get("rollbacks") else ""))}</td></tr>')
     delta_rows = []
     for p in report['paired_changes']:
         nums = ''.join(f'<td>{v:+.2f}%</td>' if v is not None else '<td>—</td>' for v in p['change_percent'].values())
@@ -222,7 +226,7 @@ def render(report, experiment):
                 'descriptive_screen_passed_more_validation_needed':'반복 측정 기준을 통과했습니다. 더 많은 부하·장시간 검증이 필요합니다.'}
     refresh = '<meta http-equiv="refresh" content="2">' if experiment['status']=='running' else ''
     active = experiment.get('active_job')
-    live = f'<p>현재 실험: <a href="{e(active)}/control/status.html">{e(active)} 실시간 RAM / 정책 화면</a></p>' if active else ''
+    live = f'<p>현재 실험: <a href="{e(live_url or active + "/control/status.html")}">{e(active)} 실시간 RAM / 정책 화면</a></p>' if active else ''
     limits = experiment['thresholds']
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<title>QNX policy benchmark</title>
 <style>body{{font:16px system-ui;background:#f3f7fc;color:#16324e;margin:28px}}main{{max-width:1250px;margin:auto}}
@@ -242,7 +246,7 @@ td,th{{padding:9px;border-bottom:1px solid #dce5ee;text-align:left}}.scroll{{ove
 <table><tr><th>묶음</th><th>비교 / 기준</th>{''.join(f'<th>{v}</th>' for v in METRICS.values())}</tr>{''.join(delta_rows)}</table></section>
 <section><h2>측정 범위와 판정 기준</h2><p>모든 방식은 동일한 memgov 규칙과 캐시로 시작합니다. 기본 규칙은 host solver/API를 사용하지 않습니다.
 각 실행은 새 512 MiB QNX VM에서 시작하며, 초기 관측 시간과 캐시 채우기도 전체 실행 측정에 포함합니다.
-완료 요청 수·입력 해시·결과 checksum이 같은 묶음만 막대에 포함합니다. 실패한 실행은 위 표에 남습니다.</p>
+완료 요청 수·입력 해시·결과 checksum이 같고 제어 복구가 없는 묶음만 막대에 포함합니다. 실패·복구 실행은 위 표에 남습니다.</p>
 <p>RAM은 workload가 존재하는 샘플 구간의 시간 가중 평균입니다. boot·종료 후 샘플은 제외합니다.
 Workload private RAM, 캐시 payload, QNX 전체 RAM은 서로 다른 지표입니다. RAM 최대값은 샘플에서 관측한 값입니다.
 p99 막대는 각 실행 p99의 평균이며 전체 요청을 합쳐 계산한 p99가 아닙니다. 서비스 시간은 wall time이고 요청 간 대기는 제외합니다.</p>
