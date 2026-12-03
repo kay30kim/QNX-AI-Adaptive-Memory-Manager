@@ -164,7 +164,7 @@ gate, stale replies/identities/measurements, service regressions, sequence loss,
 and non-blocking API work. These establish the control mechanism. The
 [Step 15 benchmark](policy-benchmark.md) now provides repeated matched-workload
 memory/latency/token comparisons; its verdict must be checked separately from
-these mechanism tests. **Step 16** still needs AI coordination across multiple applications.
+these mechanism tests. **Step 16** is now connected in the [three-application lab](multi-app-advisor.md), with per-app health and coordinated recovery.
 
 Validation in this implementation:
 

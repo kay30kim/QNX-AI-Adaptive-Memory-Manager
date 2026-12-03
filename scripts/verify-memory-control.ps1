@@ -16,6 +16,8 @@ if (!$PythonExe) { throw 'Install Python 3.10+ or supply -PythonExe <python.exe>
 $version = & $PythonExe -c 'import sys; print(310 if sys.version_info >= (3,10) else 0)'
 if ($LASTEXITCODE -ne 0 -or $version -notcontains '310') { throw 'A working Python 3.10+ interpreter is required.' }
 Write-Output "Testing with Python: $PythonExe"
+& $PythonExe (Join-Path $repo 'host/power_activity.py') --require-ac
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $PythonExe (Join-Path $PSScriptRoot 'verify-memory-control.py')

@@ -30,7 +30,7 @@ from qemu_serial import SerialGuest
 SERIAL_DRIVER = 'devc-ser8250 -E -S -F -b 115200 -I 8192 -t 1 -T 14 -u 1 2f8,3'
 
 
-def build_guest(out, seconds, commands=None):
+def build_guest(out, seconds, commands=None, extra_files=None):
     vm = ROOT.parent/'qnx-hello-vm'
     sdk = Path(json.loads((ROOT/'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
     commands = commands if commands is not None else ['#!/bin/sh', SERIAL_DRIVER, 'waitfor /dev/ser1 10',
@@ -51,6 +51,7 @@ def build_guest(out, seconds, commands=None):
     base = base.replace('    /proc/boot/startup.sh','    waitfor /dev/shmem/never-start-another-service 3600')
     files = {name:ROOT/'.build/qnx'/name for name in ('memgov','memgovctl','memory_workload','memgov_policy_test')}
     files.update({'live.sh':out/'live.sh','memgov-live.conf':ROOT/'config/memgov-live.conf'})
+    files.update(extra_files or {})
     for name, path in files.items():
         if not path.is_file():
             raise ValueError(f'Missing binary: {name}')
