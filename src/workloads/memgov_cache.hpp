@@ -110,6 +110,8 @@ public:
         std::fprintf(stderr, "memgov_cache updates=%u reclaims=%u disconnects=%u released_bytes=%llu connected=%d\n",
                      updates_, reclaims_, disconnects_, static_cast<unsigned long long>(released_), connected_);
     }
+    bool connected() const { return connected_; }
+    uint64_t released_bytes() const { return released_; }
 };
 }
 #endif

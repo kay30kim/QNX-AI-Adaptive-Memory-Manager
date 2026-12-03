@@ -31,6 +31,7 @@ struct Options {
     bool trace = false, trace_only = false;
     bool metrics_csv = false;
     bool memgov = false;
+    bool live_cache = false;
     uint32_t sample_every = 100;
     const char* run_id = nullptr;
 };
@@ -40,6 +41,7 @@ static void usage() {
         "  --pattern steady|burst|ramp  (default steady)\n"
         "  --mode baseline|pool|cache  (default baseline)\n"
         "  --memgov                    (QNX cache mode: follow budget/reclaim; mmap payloads)\n"
+        "  --live-cache                (flushed @@CACHE progress for the dashboard)\n"
         "  --pool-blocks N             (1..4096 total blocks; default 8)\n"
         "  --cache-bytes N             (0..4294967295; default 524288)\n"
         "  --seed N                    (0..4294967295; default 42)\n"
@@ -98,6 +100,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(arg, "--trace-only")) { o.trace = o.trace_only = true; continue; }
         if (!std::strcmp(arg, "--metrics-csv")) { o.metrics_csv = true; continue; }
         if (!std::strcmp(arg, "--memgov")) { o.memgov = true; continue; }
+        if (!std::strcmp(arg, "--live-cache")) { o.live_cache = true; continue; }
         if (i + 1 >= argc) { std::fprintf(stderr, "Missing value: %s\n", arg); return 2; }
         const char* value = argv[++i];
         bool valid = false;
@@ -121,6 +124,9 @@ int main(int argc, char** argv) {
             o.run_id = value;
         }
         if (!valid) { std::fprintf(stderr, "Invalid option/value: %s %s (see --help)\n", arg, value); return 2; }
+    }
+    if (o.live_cache && (std::strcmp(o.mode, "cache") || o.trace || o.metrics_csv)) {
+        std::fprintf(stderr, "--live-cache requires cache mode without trace/metrics CSV.\n"); return 2;
     }
     if (o.memgov && (std::strcmp(o.mode, "cache") || o.trace_only || o.metrics_csv)) {
         std::fprintf(stderr, "--memgov requires --mode cache; trace-only and historical metrics CSV are unsupported.\n"); return 2;
@@ -169,6 +175,23 @@ int main(int argc, char** argv) {
     const uint32_t hot_keys = o.keys / 4 ? o.keys / 4 : 1;
     const auto start = std::chrono::steady_clock::now();
     bool allocation_failed = false;
+    uint64_t live_peak_owned = 0;
+    auto emit_live = [&](const char* state) {
+        if (!o.live_cache) return;
+        bool connected = false;
+        uint64_t released = 0;
+#ifdef __QNXNTO__
+        if (governor) { connected = governor->connected(); released = governor->released_bytes(); }
+#endif
+        const auto s = cache->stats();
+        std::printf("@@CACHE state=%s managed=%d connected=%d requested=%u capacity=%zu owned=%llu peak=%llu hits=%llu misses=%llu completed=%llu total=%u released=%llu sequence=%016llx checksum=%llu\n",
+            state, o.memgov, connected, o.cache_bytes, cache->effective_capacity_bytes(),
+            static_cast<unsigned long long>(s.live_bytes + s.retained_bytes), static_cast<unsigned long long>(live_peak_owned),
+            static_cast<unsigned long long>(s.cache_hits), static_cast<unsigned long long>(s.cache_misses),
+            static_cast<unsigned long long>(completed), o.requests, static_cast<unsigned long long>(released),
+            static_cast<unsigned long long>(sequence_hash), static_cast<unsigned long long>(result_checksum));
+        std::fflush(stdout);
+    };
     if (o.trace) std::puts("request_index,key,bytes,scheduled_us");
     for (uint32_t i = 0; i < o.requests; ++i) {
         if (stop_requested) break;
@@ -245,6 +268,8 @@ int main(int argc, char** argv) {
                 samples.push_back({end_ns, end_ns - start_ns, start_ns > scheduled_us * 1000 ? start_ns - scheduled_us * 1000 : 0, true, memory, live_peak, owned_peak});
             }
             ++completed;
+            if (cache) live_peak_owned = std::max(live_peak_owned, cache->request_peak_owned());
+            if (completed % 10 == 0) emit_live("running");
         }
         if (o.trace) std::printf("%u,%u,%u,%llu\n", i, key, o.bytes,
             static_cast<unsigned long long>(scheduled_us));
@@ -258,6 +283,7 @@ int main(int argc, char** argv) {
     }
     const uint64_t elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
     const double elapsed = elapsed_ns / 1e9;
+    emit_live(allocation_failed ? "failed" : completed == o.requests ? "complete" : "interrupted");
 #ifdef __QNXNTO__
     if (governor) governor->summary();
 #endif

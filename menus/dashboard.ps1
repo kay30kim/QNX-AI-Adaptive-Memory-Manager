@@ -39,6 +39,9 @@ $script:treeExpanded[(Join-Path $Root 'src')] = $true
 $script:treeExpanded[(Join-Path $Root 'src-host')] = $true
 $script:memoryOpen = $true
 $script:aiChart = $null
+. (Join-Path $Root 'menus/cache-live.ps1')
+Reset-CacheLive
+$script:cacheLiveOpen = $false
 $script:memoryHistory = New-Object 'System.Collections.Generic.List[double]'
 $script:baselineUsed = $null
 $script:peakUsed = $null
@@ -642,6 +645,7 @@ function Start-Remote([string]$command) {
 }
 # One complete output line of a task. The QNX program's "@@M" metric lines are recorded, not shown.
 function Receive-TaskLine($job, [string]$line) {
+    if ($job.kind -eq 'cache-live' -and (Receive-CacheLive $line)) { return }
     if ($job.kind -eq 'interactive') {
         if ($line.StartsWith('@@M ')) { Receive-AppMetric $line.Substring(4); return }
         if ($script:run) {
@@ -679,6 +683,7 @@ function Poll-Captured($job) {
     if ($job.process.HasExited -and -not $job.out -and -not $job.err) {
         if ($job.input -and $job.partial) { Receive-TaskLine $job $job.partial; $job.partial = '' }
         $job.exitCode = $job.process.ExitCode
+        if ($job.kind -eq 'cache-live') { $script:cacheFinished = $true; $script:cacheExit = $job.exitCode }
         if ($job.kind -ne 'prepare') { Add-Log ($job.prefix + "[process exited: $($job.exitCode)]") }
         $job.process.Dispose()
         return $true
@@ -804,7 +809,21 @@ function Start-Action([string]$choice) {
         return
     }
     switch ($choice.ToUpperInvariant()) {
+        'L' {
+            if ($script:task -and $script:task.kind -eq 'cache-live') {
+                $script:cacheLiveOpen = $true; $script:aiChart = $null; $script:memoryOpen = $true; return
+            }
+            if ($script:task) { Add-Log '[a command is already running; K stops it]'; return }
+            Reset-CacheLive
+            $script:cacheLiveOpen = $true; $script:aiChart = $null; $script:memoryOpen = $true
+            Start-LogSection
+            Add-Log '[LIVE cache demo: isolated QNX/QEMU, five real runs; no SSH needed]'
+            $ps = Join-Path $PSHOME 'powershell.exe'
+            $script:task = Start-Captured $ps "-NoProfile -ExecutionPolicy Bypass -File `"$Root\scripts\test-cache-memgov.ps1`" -Live"
+            $script:task.kind = 'cache-live'
+        }
         'A' {
+            $script:cacheLiveOpen = $false
             Start-LogSection
             foreach ($line in (& (Join-Path $Root 'scripts/show-ai-status.ps1'))) { Add-Log $line }
             $script:aiChart = @(& (Join-Path $Root 'scripts/show-ai-chart.ps1'))
@@ -834,6 +853,7 @@ function Start-Action([string]$choice) {
             $script:nextDiscovery = [datetime]::MinValue
         }
         'M' {
+            if ($script:cacheLiveOpen) { $script:cacheLiveOpen = $false; return }
             if ($script:serve) { return }   # the front end owns its layout
             if ($null -ne $script:aiChart) { $script:aiChart = $null; return }
             $script:memoryOpen = -not $script:memoryOpen; $script:cache = @{}; [Console]::Clear()
@@ -965,7 +985,8 @@ function Invoke-TreeKey([string]$key) {
 function Get-KeyHelp {
     ' KEYS: type a key, then Enter'
     ' A  Saved AI charts (not live)'
-    if ($null -ne $script:aiChart) { ' M  Return to live memory panel' }
+    ' L  Run live cache demo (QEMU)'
+    if ($null -ne $script:aiChart -or $script:cacheLiveOpen) { ' M  Return to live memory panel' }
     elseif ($script:memoryOpen) { ' M  Hide memory panel' }
     else { ' M  Show memory panel (100+ cols)' }
     ' C  Edit SSH/VM settings'
@@ -1038,7 +1059,9 @@ function Render {
     $visibleInput = if ($script:inputText.Length -gt $availableInput) { $script:inputText.Substring($script:inputText.Length - $availableInput) } else { $script:inputText }
     $left.Add($prompt + $visibleInput)
     $middle = New-Object 'System.Collections.Generic.List[string]'
-    if ($showMemory -and $null -ne $script:aiChart) {
+    if ($showMemory -and $script:cacheLiveOpen) {
+        foreach ($chartLine in (Get-CacheLiveLines)) { $middle.Add($chartLine) }
+    } elseif ($showMemory -and $null -ne $script:aiChart) {
         foreach ($chartLine in $script:aiChart) { $middle.Add($chartLine) }
     } elseif ($showMemory) {
         # Guest view: what QNX itself reports (pidin/top over SSH).
@@ -1320,6 +1343,7 @@ function Get-ServeFrame {
             Add-Field $b 'program_peak_heap' (Format-Size $script:programPeakHeap)
         }
         foreach ($appLine in @(Get-AppLines)) { Add-Field $b 'app_line' $appLine }
+        if ($script:cacheLiveOpen) { foreach ($cacheLine in @(Get-CacheLiveLines)) { Add-Field $b 'app_line' $cacheLine } }
     }
     if ($script:external) {
         Add-Field $b 'host_resident' ($script:external.ResidentBytes / 1MB).ToString('0.0', $inv)

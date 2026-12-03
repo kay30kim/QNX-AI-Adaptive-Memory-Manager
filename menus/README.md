@@ -163,6 +163,13 @@ Up/Down, PgUp/PgDn and End scroll the output pane. The bottom line shows the sta
 
 ### AI/cache results (`A` + Enter)
 
+For **live cache-control bars**, use **L + Enter** in the PowerShell dashboard.
+It builds and boots a separate diskless QNX/QEMU lab without SSH and shows five
+real runs (fixed, absent governor, budget reduction, reclaim, disconnect).
+Use **M** for memory metrics, **A** for saved AI results, **L** to reopen the live
+run, **K** to stop. Each key is followed by Enter. See
+[the live cache guide](../docs/cache-memgov.md) for units and comparison limits.
+
 Restart `menu.ps1` after updating, then type `A` and Enter. The middle column
 shows colored horizontal bars for memory and latency prediction MAE: AI (cyan),
 Last/persistence (yellow), and Mean/training mean (green). Lower is better.
