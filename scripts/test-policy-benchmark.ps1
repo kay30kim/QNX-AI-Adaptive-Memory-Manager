@@ -7,4 +7,6 @@ if (!$PythonExe -and (Test-Path (Join-Path $repo '.build/python-runtime.txt'))) 
 }
 if (!$PythonExe) { $PythonExe = (Get-Command python.exe -ErrorAction Stop).Source }
 & $PythonExe (Join-Path $repo 'tests/test_policy_benchmark.py')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $PythonExe (Join-Path $repo 'tests/test_benchmark_dashboard.py')
 exit $LASTEXITCODE

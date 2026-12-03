@@ -214,10 +214,11 @@ replace the remaining steps with a different sequence.
 | 12 | Define AI input/output and reject invalid proposals | Complete: offline contract and validation |
 | 13 | Connect the real API; record AI proposals and compare with the solver without application | Complete for captured/recorded QNX input and shared-simulator scoring; the verified run was a tie |
 | 14 | Control with the solver first, then asynchronously apply validated AI candidates and recover on degradation | Implemented in the [dedicated live QNX lab](live-advisor.md): solver-first control, fresh evaluation, guarded trials and rollback; real API retained the solver, synthetic fault trials exercise application/recovery |
-| 15 | Repeatedly measure memory, service time and API cost to verify effects | [Comparison runner and charts implemented](policy-benchmark.md); nine-run experiment captured, but one disconnected cache excludes a matched group (2/3 valid); AI saving and performance targets remain unverified |
+| 15 | Repeatedly measure memory, service time and API cost to verify effects | [Comparison runner and live browser dashboard implemented](policy-benchmark.md); corrected transport completed 9/9 runs and 3/3 matched groups without rollback/disconnect (`20261203-110824-5afd45`); no AI policy was applied, so AI savings and broader stability/performance targets remain unverified |
 | 16 | Extend AI control across multiple applications | Remaining: memgov already has a multi-process foundation, but AI coordination is not connected |
 
-**Step 15's comparison tooling is implemented; effectiveness/stability validation remains.
+**Step 15's comparison tooling and this three-group control run are verified;
+AI effectiveness and broader stability/performance validation remain.
 Step 16 is the next unimplemented main step.** Step 13 completion means
 the observation/proposal/comparison path works; it does not mean AI saves memory
 or beats the solver. The dedicated Step 14 runner now connects continuous live

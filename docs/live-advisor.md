@@ -170,11 +170,11 @@ Validation in this implementation:
 
 | Check | Result |
 | --- | --- |
-| Host live controller tests | 19 passed |
+| Host live controller/transport tests | 22 controller + 3 framing tests passed |
 | Existing shared-solver/contract/API/shadow suites | 55 passed; one diagnostic Rust test ignored |
 | Existing QNX workload suite | 48 cases passed |
 | Existing cache/memgov integration | 15 checks passed (`measurements/cache-memgov/20261202-235911-236bb7/`) |
-| QNX live fault drill | 18 checks passed (`measurements/live-advisor/20261203-000130-fa6c56/`) |
+| QNX live fault drill | 19 checks passed, including 32 intact command frames (`measurements/live-advisor/20261203-105925-7eb9b2/`) |
 | Actual OpenAI + running QNX | Four completion checks passed; one request, solver retained |
 
 The fault drill includes expired timestamps, reused process identity, protected
@@ -184,4 +184,79 @@ then sets a 16 MiB remote cap and different tiers, injects an allocation-failure
 health signal, and checks restoration; the memory limit changes and restoration
 are real, while the candidate and failure signal are test inputs.
 
-Suggested commit: `feat: apply guarded AI policies asynchronously with QNX rollback`
+## Serial transport and startup sequence correction
+
+The dedicated lab now starts the UART with
+`devc-ser8250 -E -S -F -b 115200 -I 8192 -t 1 -T 14 -u 1 2f8,3`. It uses raw input,
+explicit baud rate, a receive FIFO and batched transmit interrupts. This applies
+only to fresh isolated lab guests. The former `-e` setup left the FIFOs disabled
+and enabled terminal software flow control. See the QNX references for
+[8250 FIFO options](https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/d/devc-ser8250.html)
+and [serial mode options](https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/d/devc_options.html).
+Neither the three-second lease nor the cache client's 100 ms timeout was
+increased.
+
+Both runners use `host/qemu_serial.py`: the parent first binds an ephemeral
+port on **127.0.0.1 only**, then QEMU connects its socket character backend.
+The guest still uses a UART with `-nic none`; it needs no network service, SSH
+or API key. The listener closes immediately after that connection. Socket
+framing retains partial NDJSON across receive timeouts; sends have a one-second
+timeout and reject embedded newlines or oversized commands.
+
+This replaces Windows QEMU stdio: its [input handler](https://raw.githubusercontent.com/qemu/qemu/master/chardev/char-win-stdio.c)
+acknowledges the input byte even when `qemu_chr_be_can_write()` is false. The
+[socket backend](https://raw.githubusercontent.com/qemu/qemu/master/chardev/char-socket.c)
+instead limits reads to the UART's available capacity. In the failed recording
+`20261203-104959-49290f`, `mode=solver` arrived as `modolver` despite 3 ms byte
+pacing and separate UARTs. Port separation alone was therefore insufficient.
+The raw input queue is 8 KiB, enough for the bounded 32-command test burst
+(under 4 KiB) while replies wait for output. The original 2 KiB queue truncated
+the first socket burst (`20261203-105747-48a399`); that failed check is preserved.
+
+The lab gives boot/kernel debug output its own COM1 channel (`boot.log`) and
+reserves COM2 for the controller's duplex stream (`guest.log`). The COM2 driver
+is explicitly named `/dev/ser1` with `-u 1`; the device name does not imply COM1.
+Both runners share `SerialGuest` so their host/guest port assignments agree.
+QNX [documents the interference between a debug port and a normal serial driver](https://community.qnx.com/sf/wiki/do/viewHtml/projects.core_os/wiki/DebuggingTheKernel);
+[QEMU permits multiple serial channels](https://www.qemu.org/docs/master/system/invocation.html).
+FIFO changes alone were insufficient: the interrupted `20261203-103703-24b50a`
+recording again returned a lease syntax error. Its one API request used 890
+tokens. It is preserved separately and excluded from a full comparison.
+Failed command replies now retain the received input before tokenization, so
+a future malformed command can be diagnosed instead of losing that evidence.
+
+`hello.seq` describes the next position in the telemetry ring, whereas the
+backlog begins with older records. Both the controller and benchmark now use
+`stream_sequence()` to check only ring records (`event`, `sample`, `decision`,
+`overflow`). A `hello` before the backlog no longer causes a false sequence-gap
+rollback. Real sequence gaps and overflow records still disable control.
+
+The first transport check (`20261203-093907-791ad9`) exposed this startup bug
+and failed; its recording is preserved. After the sequence correction, the
+API-free QNX fault drills `20261203-094037-a8bae1` and
+`20261203-104835-12aad6` passed the original 18 checks. The final socket/buffer
+configuration passed **19 checks** in `20261203-105925-7eb9b2`, including exact
+echoes of all 32 rejected, non-actuating transport probes, real policy
+application, regression rollback and lease expiry. Host tests cover framing,
+hello/backlog separation, explicit overflow rejection and concurrent status
+publication. Full matched-workload results are recorded in
+[the Step 15 report](policy-benchmark.md).
+
+## Concurrent dashboard reads on Windows
+
+The live viewer exposed a second failure: replacing `status.json` while another
+process read it could raise Windows error 5 and interrupt the controller. The
+shared `host/recording_io.py` now opens observations with read/write/delete
+sharing and publishes replacement files with `ReplaceFileW` on Windows.
+POSIX keeps its normal atomic rename. No delete gap or retry sleep was added
+to the control loop. See Microsoft's [file sharing reference](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+and [file replacement reference](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-and-replacing-files).
+
+Regression checks hold a real reader open while the controller publishes a new
+status: that reader retains the old complete document, a new reader gets the
+new complete document, and control stays enabled. The same publication helper
+is used for the benchmark manifest and reports. The interrupted recording
+`20261203-094642-499899` is preserved and excluded; its one API request used
+897 tokens. It is not combined with the new comparison.
+
+Suggested commit: `fix: stabilize QNX control and concurrent benchmark monitoring`
