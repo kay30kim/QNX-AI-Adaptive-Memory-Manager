@@ -176,6 +176,7 @@ int main(int argc, char** argv) {
     const auto start = std::chrono::steady_clock::now();
     bool allocation_failed = false;
     uint64_t live_peak_owned = 0;
+    size_t health_begin = 0;
     auto emit_live = [&](const char* state) {
         if (!o.live_cache) return;
         bool connected = false;
@@ -191,6 +192,17 @@ int main(int argc, char** argv) {
             static_cast<unsigned long long>(completed), o.requests, static_cast<unsigned long long>(released),
             static_cast<unsigned long long>(sequence_hash), static_cast<unsigned long long>(result_checksum));
         std::fflush(stdout);
+#ifdef __QNXNTO__
+        if (governor && samples.size() > health_begin) {
+            const uint64_t begin_ns = health_begin ? samples[health_begin - 1].end_ns : 0;
+            const auto window = telemetry::summarize(samples, health_begin, samples.size(), begin_ns, samples.back().end_ns);
+            governor->health(completed, s.allocation_failures, window.p99_ns / 1000,
+                             static_cast<uint64_t>(window.throughput * 1000));
+            health_begin = samples.size();
+        }
+#else
+        (void)health_begin;
+#endif
     };
     if (o.trace) std::puts("request_index,key,bytes,scheduled_us");
     for (uint32_t i = 0; i < o.requests; ++i) {

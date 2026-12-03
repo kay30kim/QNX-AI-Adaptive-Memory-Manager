@@ -27,6 +27,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <termios.h>
 
 #include "memgov_api.h"
 #include "memgov_proc.h"
@@ -91,7 +92,50 @@ static int run_command(int fd, char *line) {
     memgov_result_t res;
     memset(&res, 0, sizeof res);
     int err = EINVAL, pid = 0;
-    if (strcmp(cmd, "set-proc") == 0) {
+    uint64_t request_id = 0;
+    if (strcmp(cmd, "live-plan") == 0) {
+        memgov_live_plan_msg_t m;
+        memset(&m, 0, sizeof m);
+        unsigned long long nums[8];
+        int bad = 0;
+        for (int k = 0; k < 8; ++k) {
+            char *end = NULL;
+            tok = strtok_r(NULL, " \t\r\n", &save);
+            if (!tok || *tok < '0' || *tok > '9') { bad = 1; break; }
+            errno = 0;
+            nums[k] = strtoull(tok, &end, 10);
+            if (errno || *end) { bad = 1; break; }
+        }
+        if (!bad) {
+            request_id = nums[0];
+            m.in.sample_ns = nums[1]; m.in.governor_start_ns = nums[2]; m.in.free_floor = nums[3];
+            for (int k = 4; k < 8; ++k) if (nums[k] > 1000) bad = 1;
+            m.in.expected_normal = (uint32_t)nums[4]; m.in.expected_background = (uint32_t)nums[5];
+            m.in.normal = (uint32_t)nums[6]; m.in.background = (uint32_t)nums[7];
+        }
+        while (!bad && (tok = strtok_r(NULL, " \t\r\n", &save))) {
+            uint64_t values[5];
+            char *part = tok;
+            if (m.in.count == MEMGOV_LIVE_CAPS) { bad = 1; break; }
+            for (int j = 0; j < 5; ++j) {
+                char *end;
+                if (*part < '0' || *part > '9') { bad = 1; break; }
+                errno = 0; values[j] = strtoull(part, &end, 10);
+                if (errno || (j < 4 ? *end != ':' : *end != 0)) { bad = 1; break; }
+                part = end + (j < 4);
+            }
+            if (bad || !values[0] || values[0] > INT32_MAX || values[4] > 3) { bad = 1; break; }
+            unsigned k = m.in.count++;
+            m.in.caps[k].pid = (int32_t)values[0]; m.in.caps[k].cls = (int32_t)values[4]; m.in.caps[k].start_ns = values[1];
+            m.in.caps[k].expected_cap = values[2]; m.in.caps[k].cap = values[3];
+        }
+        if (bad) snprintf(res.message, sizeof res.message, "invalid live-plan arguments");
+        else {
+            err = devctl(fd, DCMD_MEMGOV_LIVE_PLAN, &m, sizeof m, NULL);
+            if (err == EOK) { res = m.out; err = res.result; }
+            else snprintf(res.message, sizeof res.message, "devctl: %s", strerror(err));
+        }
+    } else if (strcmp(cmd, "set-proc") == 0) {
         memgov_set_proc_msg_t m;
         memset(&m, 0, sizeof m);
         m.in.cls = MEMGOV_UNCHANGED;
@@ -174,6 +218,7 @@ static int run_command(int fd, char *line) {
     pthread_mutex_lock(&out_lock);
     printf("{\"type\":\"reply\",\"cmd\":");
     json_str(stdout, cmd);
+    if (strcmp(cmd, "live-plan") == 0) printf(",\"request_id\":%llu", (unsigned long long)request_id);
     printf(",\"pid\":%d,\"result\":%d,\"error\":", pid, err);
     json_str(stdout, err ? strerror(err) : "");
     printf(",\"applied\":%s,\"message\":", res.applied ? "true" : "false");
@@ -187,13 +232,27 @@ static int run_command(int fd, char *line) {
 static void *command_thread(void *arg) {
     (void)arg;
     int fd = open_memgov();
-    char line[512];
-    while (fd != -1 && fgets(line, sizeof line, stdin)) run_command(fd, line);
+    char line[1024];
+    while (fd != -1 && fgets(line, sizeof line, stdin)) {
+        if (!strchr(line, '\n')) { int ch; while ((ch = getchar()) != '\n' && ch != EOF) {} continue; }
+        run_command(fd, line);
+    }
     exit(0);   /* the host closed the link */
     return NULL;
 }
 
-static int stream(int backlog, int commands) {
+static int stream(int backlog, int commands, int serial_raw) {
+    /* Dedicated serial lab: no terminal echo may masquerade as telemetry. */
+    if (serial_raw && commands && isatty(STDIN_FILENO)) {
+        struct termios term;
+        if (tcgetattr(STDIN_FILENO, &term) == 0) {
+            term.c_lflag &= ~(ECHO | ECHONL | ICANON);
+            term.c_iflag &= ~(ICRNL | INLCR);
+            term.c_cc[VMIN] = 1;
+            term.c_cc[VTIME] = 0;
+            tcsetattr(STDIN_FILENO, TCSANOW, &term);
+        }
+    }
     int fd = open_memgov();
     if (fd == -1 || print_status(fd)) return 1;
     memgov_stream_t s = { .backlog = (uint32_t)backlog };
@@ -263,7 +322,7 @@ static void usage(void) {
     fprintf(stderr,
             "usage: memgovctl status\n"
             "       memgovctl top [interval_ms]\n"
-            "       memgovctl stream [backlog] [--commands]\n"
+            "       memgovctl stream [backlog] [--commands] [--serial-raw]\n"
             "       memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]\n"
             "       memgovctl set-tier <normal|background> <tier> [dry] [source=<s>] [reason=<text>]\n"
             "       memgovctl lease <ms> [holder=<h>] [mode=<m>]\n"
@@ -280,12 +339,13 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "limits") == 0 && argc > 2) return print_limits(atoi(argv[2]));
     if (strcmp(argv[1], "top") == 0) return top(argc > 2 ? (unsigned)atoi(argv[2]) : 500);
     if (strcmp(argv[1], "stream") == 0) {
-        int backlog = 0, commands = 0;
+        int backlog = 0, commands = 0, serial_raw = 0;
         for (int i = 2; i < argc; ++i) {
             if (strcmp(argv[i], "--commands") == 0) commands = 1;
+            else if (strcmp(argv[i], "--serial-raw") == 0) serial_raw = 1;
             else backlog = atoi(argv[i]);
         }
-        return stream(backlog, commands);
+        return stream(backlog, commands, serial_raw);
     }
     if (strcmp(argv[1], "set-proc") == 0 || strcmp(argv[1], "set-tier") == 0 || strcmp(argv[1], "lease") == 0 ||
         strcmp(argv[1], "fault") == 0) {

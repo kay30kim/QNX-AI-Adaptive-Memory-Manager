@@ -525,6 +525,7 @@ static void emit_sample(uint64_t now) {
     jb(&j, ",\"total\":%llu,\"free\":%llu,\"level\":\"%s\",\"dry_run\":%s", (unsigned long long)st.total, (unsigned long long)st.free,
        mg_level_names[st.level], dry_run ? "true" : "false");
     jb(&j, ",\"tiers\":{\"normal\":%u,\"background\":%u}", cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND]);
+    jb(&j, ",\"governor_start_ns\":%llu", (unsigned long long)mg_read_start_ns(getpid()));
     jb(&j, ",\"memgov\":{\"pid\":%d,\"cpu_ns\":%llu,\"private\":%llu}", (int)getpid(), (unsigned long long)cpu_ns(),
        (unsigned long long)(self >= 0 ? procs[self].priv : 0));
     jb(&j, ",\"control\":{\"lease\":%s,\"holder\":", lease.active ? "true" : "false");
@@ -544,6 +545,7 @@ static void emit_sample(uint64_t now) {
             size_t mark = j.len;
             jb(&j, "%s{\"pid\":%d,\"name\":", first ? "" : ",", p->pid);
             jb_str(&j, p->name);
+            jb(&j, ",\"start_ns\":%llu", (unsigned long long)mg_read_start_ns(p->pid));
             jb(&j, ",\"class\":\"%s\",\"private\":%llu,\"cap\":%llu,\"cap_reason\":\"%s\",\"tier\":%u,\"leak\":%d,\"protected\":%d",
                mg_class_names[p->cls], (unsigned long long)p->priv, (unsigned long long)p->cap, mg_cap_reason_names[p->cap ? p->cap_reason : 0],
                p->tier_set ? p->tier_applied : 0, p->leak, p->protected_);
@@ -1186,6 +1188,68 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
             for (uint32_t k = 0; k < r->count && k < MEMGOV_REPORT_ITEMS; ++k)
                 if (strncmp(r->item[k].key, "reclaimable", sizeof r->item[k].key) == 0) qs[i].reclaimable = r->item[k].value > 0 ? (uint64_t)r->item[k].value : 0;
         emit_proc_event("report", i >= 0 ? &procs[i] : NULL, ctp->info.pid, ej.overflow ? NULL : extra);
+        break;
+    }
+    case (unsigned)DCMD_MEMGOV_LIVE_PLAN: {
+        if (in < sizeof(memgov_live_plan_t)) return EINVAL;
+        memgov_live_plan_t req = ((memgov_live_plan_msg_t *)data)->in;
+        memgov_result_t *res = &((memgov_live_plan_msg_t *)data)->out;
+        mg_config next_cfg = cfg;
+        mg_state next_st = st;
+        mg_proc next_proc[MEMGOV_LIVE_CAPS];
+        mg_action actions[MEMGOV_LIVE_CAPS];
+        int indexes[MEMGOV_LIVE_CAPS], has[MEMGOV_LIVE_CAPS];
+        char why[160] = "live plan accepted; verify enforcement telemetry";
+        int err = 0;
+        long long free_now = value_now(free_id);
+        if (!caller_allowed(ctp) || dry_run || !lease.active || lease.expires_ns <= now || strcmp(lease.holder, "ai-live")) err = EPERM;
+        else if (!req.governor_start_ns || req.governor_start_ns != mg_read_start_ns(getpid()) ||
+                 req.sample_ns > now || now - req.sample_ns > 2000 * MG_MS) err = ESTALE;
+        else if (req.count > MEMGOV_LIVE_CAPS || req.normal < cfg.tier_min[MG_NORMAL] || req.normal > cfg.tier_max[MG_NORMAL] ||
+                 req.background < cfg.tier_min[MG_BACKGROUND] || req.background > cfg.tier_max[MG_BACKGROUND]) err = EINVAL;
+        else if (req.expected_normal != cfg.tier[MG_NORMAL] || req.expected_background != cfg.tier[MG_BACKGROUND]) err = ESTALE;
+        else if (free_now < 0 || (uint64_t)free_now < req.free_floor || st.level == MG_CRIT) {
+            err = EBUSY;
+            snprintf(why, sizeof why, "free=%lld floor=%llu level=%d", free_now, (unsigned long long)req.free_floor, st.level);
+        }
+        if (!err) err = mg_remote_set_tier(&next_cfg, &next_st, MG_NORMAL, req.normal, 0, now, why, sizeof why);
+        if (!err) err = mg_remote_set_tier(&next_cfg, &next_st, MG_BACKGROUND, req.background, 0, now, why, sizeof why);
+        for (uint32_t k = 0; !err && k < req.count; ++k) {
+            int i = find_proc(req.caps[k].pid);
+            indexes[k] = i;
+            for (uint32_t j = 0; j < k; ++j) if (req.caps[j].pid == req.caps[k].pid) err = EINVAL;
+            if (err) break;
+            if (i < 0 || !req.caps[k].start_ns || mg_read_start_ns(req.caps[k].pid) != req.caps[k].start_ns) { err = ESTALE; break; }
+            recheck_name(i);
+            mg_proc *p = &procs[i];
+            long long used = value_now(qs[i].read_id);
+            if (p->protected_ || (p->cls != MG_NORMAL && p->cls != MG_BACKGROUND) || mg_budget(p) ||
+                (p->cap && p->cap_reason != MG_CAP_REMOTE)) { err = EPERM; break; }
+            if (p->cls != req.caps[k].cls || p->cap != req.caps[k].expected_cap) { err = ESTALE; break; }
+            if (used < 0 || req.caps[k].cap > st.total || (req.caps[k].cap &&
+                (req.caps[k].cap < cfg.cap_min || req.caps[k].cap < (uint64_t)used))) { err = EINVAL; break; }
+            next_proc[k] = *p;
+            err = mg_remote_set_proc(&next_cfg, &next_st, &next_proc[k], -1, (int64_t)req.caps[k].cap,
+                                     0, now, &actions[k], &has[k], why, sizeof why);
+        }
+        memset(res, 0, sizeof *res);
+        res->result = err;
+        if (err) {
+            snprintf(res->message, sizeof res->message, "live preflight rejected: %s (%s)", strerror(err), why);
+            decision_reject("ai-live", "live_plan", 0, res->message, err);
+        } else {
+            cfg = next_cfg;
+            st = next_st;
+            for (uint32_t k = 0; k < req.count; ++k) {
+                procs[indexes[k]] = next_proc[k];
+                if (has[k]) apply_action(&actions[k], "ai-live", "live_plan", now, "validated batch");
+            }
+            run_rules(now, "live_plan", now);
+            res->applied = 1;
+            safe_copy(res->message, sizeof res->message, "accepted; confirm with samples and decisions");
+            emit_sample(now_ns());
+        }
+        out = sizeof(memgov_result_t);
         break;
     }
     case (unsigned)DCMD_MEMGOV_SET_PROC: {

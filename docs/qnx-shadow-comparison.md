@@ -198,12 +198,32 @@ so zero predicted memory deficit does not establish acceptable service latency.
 No AI superiority, measured memory saving, or successful performance SLO is
 claimed by this result.
 
-## Remaining work
+## Original roadmap: Step 9 onward
 
-This completes recorded/fresh QNX measurement input and shared-simulator scoring.
-Continuous live Studio subscription, fresh-state validation at application time,
-asynchronous apply/rollback and paired solver-versus-AI workload runs remain.
-Memory savings, latency targets and reduced API cost must be measured in those
-experiments before an AI policy is promoted.
+Keep the original **16-step roadmap** agreed in the project conversation.
+Steps 1-8 summarize the existing QNX environment, workloads, measurements,
+cache/pool, prediction experiments and runtime cache resizing. The table below
+continues that numbering; implementation subtasks must not restart at Step 1 or
+replace the remaining steps with a different sequence.
+
+| Step | Agreed scope | Status after this comparison work |
+| --- | --- | --- |
+| 9 | Merge Nicolas's work and reproduce memory-budget/reclaim experiments | Mechanisms verified; the service-time target was not met and remains a Step 15 validation item |
+| 10 | Connect the existing C++ cache to memgov budgets and reclamation | Complete for the documented integration cases |
+| 11 | Show live cache bars and a fixed-cache comparison | Complete for the dedicated verification scenario |
+| 12 | Define AI input/output and reject invalid proposals | Complete: offline contract and validation |
+| 13 | Connect the real API; record AI proposals and compare with the solver without application | Complete for captured/recorded QNX input and shared-simulator scoring; the verified run was a tie |
+| 14 | Control with the solver first, then asynchronously apply validated AI candidates and recover on degradation | Implemented in the [dedicated live QNX lab](live-advisor.md): solver-first control, fresh evaluation, guarded trials and rollback; real API retained the solver, synthetic fault trials exercise application/recovery |
+| 15 | Repeatedly measure memory, service time and API cost to verify effects | Remaining: controlled comparisons and outstanding performance targets |
+| 16 | Extend AI control across multiple applications | Remaining: memgov already has a multi-process foundation, but AI coordination is not connected |
+
+There are **two remaining main steps: 15 and 16**. Step 13 completion means
+the observation/proposal/comparison path works; it does not mean AI saves memory
+or beats the solver. The dedicated Step 14 runner now connects continuous live
+input, current-state validation before application, asynchronous proposals,
+fallback and rollback. Actual latency/failure/throughput guards are in place for
+the instrumented workload; effectiveness still needs Step 15 experiments.
+Further dashboard integration is supporting work within those steps, not a
+replacement for the completed Step 11 or the multi-application Step 16.
 
 Suggested commit: `feat: compare OpenAI and solver policies on measured QNX snapshots`

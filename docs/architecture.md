@@ -6,6 +6,12 @@ choice is in [research.md](research.md). What changed from the approved proposal
 
 ## Overview
 
+The original Studio mock-advisor ladder below remains available. The subsequent
+[Step 14 live advisor](live-advisor.md) is a separate dedicated runner that uses
+the same solver/simulator, the strict OpenAI contract, new guarded QNX batch
+commands and the existing lease fallback. Its real API and synthetic actuator
+validation must not be conflated with the archived Studio performance results.
+
 ```mermaid
 flowchart LR
     subgraph QNX["QNX 8.0 target"]

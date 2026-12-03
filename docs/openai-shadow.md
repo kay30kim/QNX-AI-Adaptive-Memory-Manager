@@ -129,9 +129,11 @@ It does not measure memory savings, prove a better policy, or exercise a running
 QNX workload. The model retained the supplied reference plan in this example;
 solver objective evaluation is still required before any proposal can be applied.
 
-The separate QNX shadow comparison now supplies captured/recorded measurements
-and scores both plans in Studio's simulator. Continuous live inputs, measured
-paired outcomes and fresh-state checks before asynchronous application remain.
+The separate QNX shadow comparison supplies captured/recorded measurements and
+scores both plans in Studio's simulator. [Step 14](live-advisor.md) now provides a
+dedicated live QNX runner with solver-first control, guarded asynchronous trials
+and rollback. This one-shot shadow command remains non-applying. Measured paired
+outcomes remain Step 15.
 An API connection or a lower predicted cost alone does not establish memory savings.
 
 Official references: [Responses structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs),
