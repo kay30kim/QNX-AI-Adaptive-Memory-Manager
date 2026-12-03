@@ -416,6 +416,8 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 
 ## Documentation
 
+- [docs/openai-shadow.md](docs/openai-shadow.md): one-shot OpenAI shadow requests, key setup, offline tests and audit reports; no policy application.
+- [docs/advisor-contract.md](docs/advisor-contract.md): offline AI request/candidate contract, strict validation and synthetic examples (no API calls or policy application).
 - [docs/cache-memgov.md](docs/cache-memgov.md): opt-in C++ cache budget/reclaim integration and standalone QNX tests.
 - [docs/research.md](docs/research.md): QNX 8.0 memory primitives verified on the target, the policy model, and the solver choice.
 - [docs/architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
