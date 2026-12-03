@@ -161,9 +161,10 @@ The separate synthetic fault drill verifies actual tier/cap application,
 rejection without partial policy writes, injected-failure rollback, and
 independent lease-expiry recovery. Unit tests cover the stricter acceptance
 gate, stale replies/identities/measurements, service regressions, sequence loss,
-and non-blocking API work. These establish the control mechanism; **Step 15**
-still needs repeated matched-workload memory/latency/cost comparisons. **Step
-16** still needs AI coordination across multiple applications.
+and non-blocking API work. These establish the control mechanism. The
+[Step 15 benchmark](policy-benchmark.md) now provides repeated matched-workload
+memory/latency/token comparisons; its verdict must be checked separately from
+these mechanism tests. **Step 16** still needs AI coordination across multiple applications.
 
 Validation in this implementation:
 

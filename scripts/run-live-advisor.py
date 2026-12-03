@@ -18,10 +18,10 @@ import qnx_shadow_compare as compare
 from live_advisor import Controller, command_for
 
 
-def build_guest(out, seconds):
+def build_guest(out, seconds, commands=None):
     vm = ROOT.parent/'qnx-hello-vm'
     sdk = Path(json.loads((ROOT/'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
-    commands = ['#!/bin/sh', 'devc-ser8250 -e', 'waitfor /dev/ser1 10',
+    commands = commands if commands is not None else ['#!/bin/sh', 'devc-ser8250 -e', 'waitfor /dev/ser1 10',
                 '/proc/boot/memgov_policy_test > /dev/shmem/policy-test.log 2>&1',
                 'echo POLICY_EXIT=$? > /dev/shmem/policy-exit.log',
                 '/proc/boot/memgov -c /proc/boot/memgov-live.conf -s /dev/shmem/state > /dev/shmem/memgov.log 2>&1 &',
@@ -50,6 +50,17 @@ def build_guest(out, seconds):
              f'mkifs -o "{out}" "{out / "live.build"}" "{out / "live.bin"}"\nexit /b %errorlevel%\n')
     (out/'build.cmd').write_text(batch,encoding='ascii')
     subprocess.run(['cmd','/d','/c',str(out/'build.cmd')],env=compare.without_key(),check=True)
+
+
+def send_serial_command(stream, line):
+    # QEMU's 8250 input FIFO can overflow when a busy guest receives bursts.
+    # Single-byte pacing leaves room for scheduling jitter. The target's
+    # timestamp/lease checks still reject commands delayed beyond their limits.
+    data = (line+'\n').encode('ascii')
+    for at in range(len(data)):
+        stream.write(data[at:at+1])
+        stream.flush()
+        time.sleep(.003)
 
 
 def run(args):
@@ -83,13 +94,7 @@ def run(args):
     reader = threading.Thread(target=read,daemon=True)
     reader.start()
     def send(line):
-        # The emulated UART has a small FIFO. Pace input so a busy TCG guest
-        # cannot drop command bytes; this is not an API/control-loop wait.
-        data = (line+'\n').encode('ascii')
-        for at in range(0,len(data),4):
-            proc.stdin.write(data[at:at+4])
-            proc.stdin.flush()
-            time.sleep(.004)
+        send_serial_command(proc.stdin, line)
     c = Controller(send,out,key=key,model=args.model,max_requests=args.max_api_requests)
     c.synthetic = args.fault_drill
     began = time.monotonic()

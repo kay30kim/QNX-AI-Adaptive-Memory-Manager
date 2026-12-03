@@ -43,7 +43,10 @@ class MemgovCache {
                      event, connected_, static_cast<unsigned long long>(last_limit_ == UINT64_MAX ? 0 : last_limit_),
                      cache.effective_capacity_bytes(), static_cast<unsigned long long>(released));
     }
-    void fallback(BoundedCache& cache) {
+    void fallback(BoundedCache& cache, const char* stage, int error) {
+        // Keep the failing operation/error before disconnect/cleanup changes errno.
+        // This distinguishes IPC timeouts from a missing governor or cache error.
+        std::fprintf(stderr, "memgov_cache failure_stage=%s error=%d rpc_timeout_ms=100\n", stage, error);
         if (connected_) { ++disconnects_; memgov_disconnect(&client_); }
         connected_ = false;
         cache.set_capacity(0);
@@ -54,7 +57,7 @@ public:
         : wanted_(wanted), block_(block), ceiling_(wanted) {
         client_.fd = client_.chid = client_.coid = -1;
         connected_ = memgov_connect(&client_, "memory_workload") == 0;
-        if (!connected_) fallback(cache);
+        if (!connected_) fallback(cache, "connect", errno);
         else poll(cache, true);
     }
     ~MemgovCache() { memgov_disconnect(&client_); }
@@ -67,8 +70,9 @@ public:
         next_ = now + std::chrono::milliseconds(100);
         memgov_policy_t policy{};
         timeout();
-        if (devctl(client_.fd, DCMD_MEMGOV_POLICY, &policy, sizeof policy, nullptr) != EOK) {
-            fallback(cache); return;
+        const int policy_error = devctl(client_.fd, DCMD_MEMGOV_POLICY, &policy, sizeof policy, nullptr);
+        if (policy_error != EOK) {
+            fallback(cache, "policy", policy_error); return;
         }
         const uint64_t limit = policy.enforced ? (policy.cap_bytes ? policy.cap_bytes : policy.budget_bytes) : 0;
         if (limit != last_limit_) ceiling_ = wanted_;
@@ -83,14 +87,14 @@ public:
         const size_t target = static_cast<size_t>(std::min<uint64_t>(ceiling_, allowed));
         const bool changed = limit != last_limit_ || target != cache.effective_capacity_bytes();
         last_limit_ = limit;
-        if (!cache.set_capacity(target)) { fallback(cache); return; }
+        if (!cache.set_capacity(target)) { fallback(cache, "cache_capacity", 0); return; }
         if (changed) { ++updates_; log("policy", cache); }
         // Query the pending request as well as draining pulses: no missed pulse
         // can leave a reclaim outstanding. No payload is in use at this point.
         for (unsigned i = 0; i < 8 && memgov_wait(&client_, 0) != -1; ++i) {}
         memgov_reclaim_t request{};
         timeout();
-        if (memgov_reclaim_info(&client_, &request) != 0) { fallback(cache); return; }
+        if (memgov_reclaim_info(&client_, &request) != 0) { fallback(cache, "reclaim_info", errno); return; }
         if (request.id) {
             const uint64_t before = cache.stats().live_bytes + cache.stats().retained_bytes;
             // Release all cached results, retaining the immutable request stream.
@@ -99,12 +103,12 @@ public:
             const uint64_t released = before > after ? before - after : 0;
             if (ok) ceiling_ = 0; // Don't refill the just-reclaimed cache at the next poll.
             timeout();
-            if (memgov_reclaim_ack(&client_, request.id, released, !released) != 0) { fallback(cache); return; }
+            if (memgov_reclaim_ack(&client_, request.id, released, !released) != 0) { fallback(cache, "reclaim_ack", errno); return; }
             ++reclaims_; released_ += released;
             log("reclaim", cache, released);
         }
         timeout();
-        if (memgov_set_reclaimable(&client_, cache.stats().cache_bytes) != 0) fallback(cache);
+        if (memgov_set_reclaimable(&client_, cache.stats().cache_bytes) != 0) fallback(cache, "set_reclaimable", errno);
     }
     void summary() const {
         std::fprintf(stderr, "memgov_cache updates=%u reclaims=%u disconnects=%u released_bytes=%llu connected=%d\n",
