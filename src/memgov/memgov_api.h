@@ -13,7 +13,7 @@
 #include <sys/siginfo.h>
 
 #define MEMGOV_PATH        "/dev/memgov"
-#define MEMGOV_API_VERSION 3
+#define MEMGOV_API_VERSION 4
 
 /* Pressure levels, in order of severity. */
 enum memgov_level { MEMGOV_LEVEL_OK = 0, MEMGOV_LEVEL_LOW = 1, MEMGOV_LEVEL_CRITICAL = 2 };
@@ -183,5 +183,16 @@ typedef struct {
     uint64_t released_bytes;
 } memgov_ack_t;
 #define DCMD_MEMGOV_RECLAIM_ACK  __DIOT(_DCMD_MISC, 0x4a, memgov_ack_t)
+
+/* Guarded live-controller batch. Preflight uses current identities and a fresh
+ * guest monotonic timestamp. Four cap changes bound a single transaction. */
+#define MEMGOV_LIVE_CAPS 4
+typedef struct {
+    uint64_t sample_ns, governor_start_ns, free_floor;
+    uint32_t expected_normal, expected_background, normal, background, count;
+    struct { int32_t pid, cls; uint64_t start_ns, expected_cap, cap; } caps[MEMGOV_LIVE_CAPS];
+} memgov_live_plan_t;
+typedef union { memgov_live_plan_t in; memgov_result_t out; } memgov_live_plan_msg_t;
+#define DCMD_MEMGOV_LIVE_PLAN __DIOTF(_DCMD_MISC, 0x4b, memgov_live_plan_msg_t)
 
 #endif

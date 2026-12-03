@@ -111,6 +111,14 @@ public:
                      updates_, reclaims_, disconnects_, static_cast<unsigned long long>(released_), connected_);
     }
     bool connected() const { return connected_; }
+    void health(uint64_t requests, uint64_t failures, uint64_t p99_us, uint64_t rps_milli) {
+        if (!connected_) return;
+        const char* keys[] = {"health", "requests", "failures", "p99_us", "rps_milli"};
+        int64_t vals[] = {1, static_cast<int64_t>(requests), static_cast<int64_t>(failures),
+                          static_cast<int64_t>(p99_us), static_cast<int64_t>(rps_milli)};
+        timeout();
+        memgov_report(&client_, 0, 5, keys, vals);
+    }
     uint64_t released_bytes() const { return released_; }
 };
 }

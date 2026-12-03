@@ -416,7 +416,8 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 
 ## Documentation
 
-- [docs/qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): capture/replay measured QNX snapshots, score OpenAI and MILP plans with the same Rust simulator, and open an HTML comparison; no proposed policy is applied.
+- [docs/live-advisor.md](docs/live-advisor.md): Step 14 solver-first live QNX control, asynchronous OpenAI proposals, guarded trials, rollback, and an updating local status page.
+- [docs/qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): Step 13 captured/recorded QNX comparison, shared Rust scoring, and the original 16-step roadmap; no proposed policy is applied by that command.
 - [docs/openai-shadow.md](docs/openai-shadow.md): one-shot OpenAI shadow requests, key setup, offline tests and audit reports; no policy application.
 - [docs/advisor-contract.md](docs/advisor-contract.md): offline AI request/candidate contract, strict validation and synthetic examples (no API calls or policy application).
 - [docs/cache-memgov.md](docs/cache-memgov.md): opt-in C++ cache budget/reclaim integration and standalone QNX tests.

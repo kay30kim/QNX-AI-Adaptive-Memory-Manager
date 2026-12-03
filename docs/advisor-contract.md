@@ -113,8 +113,10 @@ The [OpenAI shadow advisor](openai-shadow.md) now records proposals and structur
 plan differences without changing the running policy. Its authenticated synthetic
 connection check passed on 2026-12-02. [QNX shadow comparison](qnx-shadow-comparison.md)
 now connects captured/recorded observations and the shared Rust objective evaluator.
-Measured acceptance criteria, continuous live input, fresh-state checks, and
-asynchronous application/rollback remain. Valid JSON and admissible settings alone
-do not establish better memory use or latency.
+The separate [Step 14 live runner](live-advisor.md) now implements continuous
+input, fresh-state checks, guarded asynchronous trials and rollback. This offline
+contract module still does not apply policies. Valid JSON and admissible settings
+alone do not establish better memory use or latency; measured repeated comparisons
+remain Step 15.
 
 Suggested commit: `feat: define and validate offline advisor request and candidate contracts`
