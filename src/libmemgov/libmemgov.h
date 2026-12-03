@@ -118,7 +118,9 @@ static inline int memgov_report(memgov_client_t *c, uint64_t released, int count
         r.item[i].value = values[i];
     }
     r.count = (uint32_t)(count < 0 ? 0 : count);
-    return devctl(c->fd, DCMD_MEMGOV_REPORT, &r, sizeof r, NULL) == EOK ? 0 : -1;
+    int err = devctl(c->fd, DCMD_MEMGOV_REPORT, &r, sizeof r, NULL);
+    if (err != EOK) { errno = err; return -1; }
+    return 0;
 }
 
 /* Admission: ask for `bytes` more than held now, at least min_bytes useful (DCMD_MEMGOV_REQUEST).

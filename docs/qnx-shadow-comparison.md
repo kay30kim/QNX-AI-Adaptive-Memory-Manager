@@ -185,7 +185,7 @@ not predicted memory savings. The request used `gpt-6.1-terra`, took 4,235 ms an
 reported 1,016 tokens (855 input, 161 output).
 
 The source capture itself completed both services' 375 requests, but **failed
-the mean service CPU time target of 500 microseconds**. `map-tiles` averaged
+the mean service wall-time target of 500 microseconds**. `map-tiles` averaged
 910 microseconds; `media-thumbs` averaged 6,238 microseconds, recorded 1,019
 allocation failures and missed 261 request deadlines. Those measurements belong
 to the captured current policy, not either proposed policy. The greedy services'
@@ -214,15 +214,17 @@ replace the remaining steps with a different sequence.
 | 12 | Define AI input/output and reject invalid proposals | Complete: offline contract and validation |
 | 13 | Connect the real API; record AI proposals and compare with the solver without application | Complete for captured/recorded QNX input and shared-simulator scoring; the verified run was a tie |
 | 14 | Control with the solver first, then asynchronously apply validated AI candidates and recover on degradation | Implemented in the [dedicated live QNX lab](live-advisor.md): solver-first control, fresh evaluation, guarded trials and rollback; real API retained the solver, synthetic fault trials exercise application/recovery |
-| 15 | Repeatedly measure memory, service time and API cost to verify effects | Remaining: controlled comparisons and outstanding performance targets |
+| 15 | Repeatedly measure memory, service time and API cost to verify effects | [Comparison runner and charts implemented](policy-benchmark.md); nine-run experiment captured, but one disconnected cache excludes a matched group (2/3 valid); AI saving and performance targets remain unverified |
 | 16 | Extend AI control across multiple applications | Remaining: memgov already has a multi-process foundation, but AI coordination is not connected |
 
-There are **two remaining main steps: 15 and 16**. Step 13 completion means
+**Step 15's comparison tooling is implemented; effectiveness/stability validation remains.
+Step 16 is the next unimplemented main step.** Step 13 completion means
 the observation/proposal/comparison path works; it does not mean AI saves memory
 or beats the solver. The dedicated Step 14 runner now connects continuous live
 input, current-state validation before application, asynchronous proposals,
 fallback and rollback. Actual latency/failure/throughput guards are in place for
-the instrumented workload; effectiveness still needs Step 15 experiments.
+the instrumented workload. Step 15 now records real matched runs and explicitly
+excludes invalid comparisons; the current evidence does not demonstrate AI savings.
 Further dashboard integration is supporting work within those steps, not a
 replacement for the completed Step 11 or the multi-application Step 16.
 
