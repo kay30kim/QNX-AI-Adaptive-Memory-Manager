@@ -27,16 +27,39 @@ programs and Rust evaluator, and reads `OPENAI_API_KEY` from the current process
 or the local Windows user/machine environment. Do not paste a key into a source
 file. Other PCs need their own local SDK/VM template configuration and key.
 
-1. The command prints `Report: ...\measurements\policy-benchmark\...\report.html`.
-2. Open that HTML file in a browser. It refreshes every two seconds while the
-   experiment runs. No dashboard `A`/`M` key is needed for this command.
-3. The current-experiment link opens the reused Step 14 live RAM/control page.
-4. The main report fills in memory, latency and throughput bars after each
-   **complete matched group**, not after every sample. Per-run completion,
-   API tokens/response time, application and rollback counts are listed below.
-5. When the terminal prints `Pairs: 3/3`, check the verdict in the report.
+1. The launcher starts its own isolated QNX VMs; no manual QEMU launch is needed.
+2. A browser dashboard opens automatically. It polls the recording once per
+   second and follows the current experiment. No terminal `A`/`M` key is needed.
+3. The request progress bar, actual QNX private RAM history, guest RAM bar and
+   Solver/OpenAI/application stages update as measurements arrive. Stalled
+   measurements are marked stale; completed runs show saved data.
+4. Click a run in the left list to inspect its history. Check **현재 실행 자동
+   따라가기** to follow the active run again. The comparison dropdown selects
+   private RAM, guest RAM, service p99 or throughput.
+5. Comparison bars fill after each **valid matched group**, not every sample.
+   Amber means control recovered to rules; red means validation failed. Such
+   groups are excluded even when the workload completed all requests.
+6. When the terminal prints `Pairs: 3/3`, check the detailed report's verdict.
    `ai_not_applied_no_ai_savings_demonstrated` means the AI proposal never
    replaced the solver; it is not an AI optimization success.
+
+To view the latest already-running or saved experiment, open another PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\show-policy-benchmark.ps1
+```
+
+This viewer **does not start QEMU or call OpenAI**. It opens a loopback-only URL
+printed as `Dashboard: http://127.0.0.1:<port>/`. Keep the viewer PowerShell open;
+Ctrl+C stops only this viewer, not the experiment. Closing the browser tab does
+not stop the benchmark; an unused viewer exits after two minutes. Use
+`-Results "C:\path\to\measurements\policy-benchmark\<run>"` to pick a recording.
+The viewer recomputes comparisons without rewriting historical files, so an
+older static report may include recovered runs which the current viewer excludes.
+
+`상세 비교 보고서` opens the aggregate table and bars. The original printed
+`report.html` path is also available as a standalone saved report. Use
+`-NoBrowser` on the benchmark launcher to skip automatic dashboard startup.
 
 The default makes nine fresh diskless VM runs: three matched groups of
 rules/solver/hybrid, 1,750 requests per run, 20 ms pacing, seeds 42/43/44.
@@ -91,6 +114,9 @@ workloads; throughput includes pacing and should not be read as maximum capacity
   hashes, completed request counts, sequence hashes and output checksums enter
   paired deltas. Failed/incomplete runs remain visible; a whole unmatched group
   is excluded instead of comparing its easiest surviving policy.
+- Runs with any controller rollback are excluded from stable policy comparisons.
+  Completing work after returning to rules does not establish uninterrupted
+  solver/AI control. Future runs explicitly check `no_control_recovery`.
 - API calls, reported tokens, response time, validated responses, actual AI
   applications, policy exposure and rollbacks are recorded separately. A failed
   call with no usage is **unknown**, not zero cost. Dollar cost is `null` because
@@ -115,10 +141,18 @@ settings. This benchmark measures that outcome rather than forcing a win.
   and artifact collection; reuses the Step 14 controller and boot builder.
 - `host/policy_benchmark.py`: validation, time-weighted memory, paired analysis
   and the local HTML report.
+- `scripts/show-policy-benchmark.ps1`: open the latest or selected recording's
+  dashboard without a new experiment or API call.
+- `host/benchmark_dashboard.py` / `.html`: read-only local viewer, incremental
+  telemetry tail, actual memory graph, comparison bars and control-event history.
+- `host/qemu_serial.py`: shared loopback socket transport for both live runners,
+  separate boot/control UARTs, bounded command frames and preserved partial reads.
+- `host/recording_io.py`: concurrent Windows readers and atomic status/report
+  publication without pausing the controller.
 - `measurements/policy-benchmark/<run>/experiment.json`: configuration, hashes,
   order, Git revision and whether the working tree contained changes.
 - `report.html` / `report.json`: visual and machine-readable aggregate results.
-- Each `pair-XX-mode/` contains `guest.log`, `workload.log`, `stream.ndjson`,
+- Each `pair-XX-mode/` contains `boot.log`, `qemu.log`, `guest.log`, `workload.log`, `stream.ndjson`,
   `result.json` and the controller's live view, events, API and evaluation files.
   Generated measurements remain ignored by Git.
 
@@ -127,8 +161,9 @@ wall-time** target of 500 microseconds. `tile_service.c` measures
 `CLOCK_MONOTONIC` elapsed time around `serve()`; this is not a CPU-time clock.
 Pressure scenarios, long runs and broader evidence remain before claiming
 general memory savings. The next numbered implementation step is **Step 16:
-AI coordination across multiple applications**; Step 15's stability and
-performance work is still open.
+AI coordination across multiple applications**. The current short workload now
+has a complete stable comparison; broader stability, AI benefit and performance
+work remain open.
 
 ## Recorded validation and findings
 
@@ -200,4 +235,84 @@ solver runs (1/1 matched group). It did not reproduce the disconnect. It is
 kept separate from the original three-mode experiment and does not replace its
 failed group or establish that the intermittent failure is fixed.
 
-Suggested commit: `feat: add QNX policy benchmarks and failure diagnostics`
+### Follow-up recording and visual dashboard
+
+The user's subsequent run, `20261203-082915-def190`, ended with eight workload
+runs marked complete and one failed run. Current analysis retains **one of three
+matched groups**: `pair-01-solver` finished its workload after a controller
+rollback, and `pair-02-solver` disconnected from memgov. The former is no longer
+counted as a stable solver comparison. All three API proposals were validated,
+but none was applied; recorded usage was **2,660 tokens**.
+
+The first solver's lease renewal received QNX error 22 with the command usage
+message, triggering `lease_rejected` and recovery. The second solver recorded
+`stage=policy, error=260`; QNX's SDK defines 260 as `ETIMEDOUT`. This identifies
+the failing operation, but does not establish the underlying cause or fix the
+intermittent failures. Control/IPC stability work remains; this dashboard does
+not relax timeouts or modify policy decisions.
+
+The dashboard was checked against this saved recording in a browser, including
+run selection, RAM history, AI response versus actual application, and metric
+switching. Offline checks include 11 analysis tests and eight dashboard tests;
+the viewer checks partial telemetry, stale samples, read-only access and matched
+group exclusions without a QNX VM or API request.
+
+### Transport and concurrent-observer correction
+
+The current runner uses the [corrected live-lab transport](live-advisor.md#serial-transport-and-startup-sequence-correction),
+including a loopback socket character backend, a dedicated control UART and an
+8 KiB raw input queue. Windows stdio could drop command characters even with
+per-byte pacing: a preserved failed reply received `modolver` instead of
+`mode=solver`. `hello.seq` is now treated as a cursor rather than a ring record,
+and Windows observers no longer block atomic status publication. Real sequence
+gaps, overflow, cache disconnects and controller rollbacks remain failures.
+The three-second lease and 100 ms cache RPC timeout are unchanged.
+
+The API-free preflight `20261203-110228-777274` completed **6/6 runs and 3/3
+matched groups** after those corrections, with all 10,500 requests complete,
+zero controller rollbacks and all per-run checks passing. It is separate from
+the three-mode API comparison. The QNX fault drill passed 19 checks, including
+32 intact command frames, actual synthetic-policy application, regression
+rollback and independent lease expiry. Host checks passed 22 controller,
+3 transport, 11 analysis and 9 dashboard tests (45 total).
+
+Earlier attempts remain available: `20261203-094642-499899` was interrupted
+after a Windows status-file sharing conflict (one API request, 897 tokens),
+`20261203-103703-24b50a` after a recurring lease syntax rejection (one request,
+890 tokens), and `20261203-104959-49290f` finished the API-free comparison with
+2/3 valid groups before the socket change. They are not pooled with the new
+recording or relabelled as successes.
+
+### Verified three-mode comparison after the corrections
+
+`measurements/policy-benchmark/20261203-110824-5afd45/` completed **9/9 runs and
+3/3 matched groups**, with no exclusions. All 15,750 requests completed, every
+run passed its checks, and the raw stream contained no sequence gaps, overflow
+or command/control errors. Controller rollbacks and allocation failures were
+zero. Each group used matching input hashes and result checksums, and all nine
+runs retained identical source/binary/config fingerprints. Rules restoration
+was independently checked at shutdown. The dashboard was enabled throughout.
+
+| Seed | Rules | Solver | Solver + OpenAI |
+| --- | --- | --- | --- |
+| 42 | Complete, 1,750 requests | Complete, 1,750 requests | Complete, 1,750 requests |
+| 43 | Complete, 1,750 requests | Complete, 1,750 requests | Complete, 1,750 requests |
+| 44 | Complete, 1,750 requests | Complete, 1,750 requests | Complete, 1,750 requests |
+
+| Mode | Mean process private RAM (MiB) | Mean of run p99s (µs) | Mean throughput (requests/s) |
+| --- | ---: | ---: | ---: |
+| Rules | 7.320 | 6,485.182 | 50.011 |
+| Solver | 7.309 | 7,134.952 | 50.008 |
+| Solver + OpenAI | 7.329 | 7,146.752 | 50.018 |
+
+OpenAI returned three validated proposals, using **2,648 tokens** (2,201 input,
+447 output), with response times of 4,953–5,297 ms. Every proposal was rejected
+by the unchanged improvement gate: **zero AI policies were applied**. The
+verdict is `ai_not_applied_no_ai_savings_demonstrated`. The comparison now works,
+but these RAM/timing differences are not an AI benefit. The p99s are descriptive
+measurements under QEMU, not evidence of meeting the separate 500 µs mean
+service-time target. Pressure, longer runs and useful superior proposals remain
+future validation work. The failed preliminary attempts above consumed a
+separate 1,787 tokens; they are not part of this three-call result.
+
+Suggested commit: `fix: stabilize QNX control and concurrent benchmark monitoring`

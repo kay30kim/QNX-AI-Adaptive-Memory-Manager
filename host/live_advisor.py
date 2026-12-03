@@ -15,9 +15,19 @@ from pathlib import Path
 import advisor_contract as contract
 import openai_shadow as api
 import qnx_shadow_compare as compare
+from recording_io import atomic_replace
 
 MIB = 1048576
 HOLDER = 'ai-live'
+
+
+def stream_sequence(record):
+    # hello.seq is a snapshot of the *next* ring position. Backlog records
+    # legitimately start before it; it is not a delivered telemetry record.
+    if record.get('type') in ('event', 'sample', 'decision', 'overflow'):
+        value = record.get('seq')
+        return value if type(value) is int else None
+    return None
 
 
 class Worker:
@@ -195,10 +205,13 @@ class Controller:
     def ingest(self, v):
         now = self.clock()
         typ = v.get('type')
-        if type(v.get('seq')) is int:
-            if self.last_seq is not None and v['seq'] != self.last_seq+1:
+        seq = stream_sequence(v)
+        if seq is not None:
+            if self.last_seq is not None and seq != self.last_seq+1:
                 self.rollback('telemetry_sequence_gap', terminal=True)
-            self.last_seq = v['seq']
+            self.last_seq = seq
+        if typ == 'overflow':
+            self.rollback('telemetry_overflow', terminal=True)
         if typ == 'hello' and v.get('version', 0) < 4:
             self.enabled = False
             self.phase, self.reason = 'unsupported_target', 'rebuild memgov and memgovctl (API version 4 required)'
@@ -447,7 +460,7 @@ class Controller:
                   'stats':self.stats, 'sample':self.sample, 'health':self.health,
                   'events':self.events, 'finished':self.closed, 'synthetic_faults':self.synthetic, 'measured_ai_superiority':False}
         compare.write_json(self.out/'status.json.tmp', status)
-        (self.out/'status.json.tmp').replace(self.out/'status.json')
+        atomic_replace(self.out/'status.json.tmp', self.out/'status.json')
         esc = lambda s: html.escape(str(s))
         used = (self.sample['total']-self.sample['free'])/MIB if self.sample else 0
         total = self.sample['total']/MIB if self.sample else 1

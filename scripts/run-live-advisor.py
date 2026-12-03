@@ -16,12 +16,24 @@ sys.path.insert(0, str(ROOT/'host'))
 import advisor_contract as contract
 import qnx_shadow_compare as compare
 from live_advisor import Controller, command_for
+from qemu_serial import SerialGuest
+
+# Dedicated QEMU UART, not an interactive terminal. QNX's 8250 driver leaves
+# the hardware FIFOs disabled unless -t/-T are supplied. Enable receive FIFO
+# at the first byte and batch transmit interrupts, instead of overflowing a
+# one-byte receiver / interrupting the guest for every telemetry byte.
+# See QNX SDP 8.0 Utilities Reference: devc-ser8250 and devc-* options.
+# COM1 belongs to the boot/kernel debug callout. Use COM2 exclusively for
+# control; its first driver instance is still named /dev/ser1.
+# Allow a bounded burst of control frames while command replies wait for output.
+# The default 2 KiB driver input queue can truncate such a burst mid-command.
+SERIAL_DRIVER = 'devc-ser8250 -E -S -F -b 115200 -I 8192 -t 1 -T 14 -u 1 2f8,3'
 
 
 def build_guest(out, seconds, commands=None):
     vm = ROOT.parent/'qnx-hello-vm'
     sdk = Path(json.loads((ROOT/'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
-    commands = commands if commands is not None else ['#!/bin/sh', 'devc-ser8250 -e', 'waitfor /dev/ser1 10',
+    commands = commands if commands is not None else ['#!/bin/sh', SERIAL_DRIVER, 'waitfor /dev/ser1 10',
                 '/proc/boot/memgov_policy_test > /dev/shmem/policy-test.log 2>&1',
                 'echo POLICY_EXIT=$? > /dev/shmem/policy-exit.log',
                 '/proc/boot/memgov -c /proc/boot/memgov-live.conf -s /dev/shmem/state > /dev/shmem/memgov.log 2>&1 &',
@@ -52,17 +64,6 @@ def build_guest(out, seconds, commands=None):
     subprocess.run(['cmd','/d','/c',str(out/'build.cmd')],env=compare.without_key(),check=True)
 
 
-def send_serial_command(stream, line):
-    # QEMU's 8250 input FIFO can overflow when a busy guest receives bursts.
-    # Single-byte pacing leaves room for scheduling jitter. The target's
-    # timestamp/lease checks still reject commands delayed beyond their limits.
-    data = (line+'\n').encode('ascii')
-    for at in range(len(data)):
-        stream.write(data[at:at+1])
-        stream.flush()
-        time.sleep(.003)
-
-
 def run(args):
     out = ROOT/'measurements/live-advisor'/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
     out.mkdir(parents=True)
@@ -71,15 +72,14 @@ def run(args):
     key = '' if args.no_api or args.fault_drill else os.environ.get('OPENAI_API_KEY','').strip()
     if not (args.no_api or args.fault_drill) and not key:
         raise ValueError('OPENAI_API_KEY is missing')
-    proc = subprocess.Popen([str(args.qemu),'-cpu','max','-m','512','-smp','2','-display','none',
-                             '-serial','stdio','-monitor','none','-nic','none','-kernel',str(out/'live.bin')],
-                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=compare.without_key())
+    link = SerialGuest(args.qemu,out,compare.without_key())
+    proc = link.proc
     incoming = queue.Queue(2048)
     overflow = threading.Event()
     def read():
         with (out/'guest.log').open('wb') as log:
             while True:
-                line = proc.stdout.readline(1024*1024+1)
+                line = link.readline(1024*1024+1)
                 if not line:
                     break
                 log.write(line); log.flush()
@@ -94,7 +94,7 @@ def run(args):
     reader = threading.Thread(target=read,daemon=True)
     reader.start()
     def send(line):
-        send_serial_command(proc.stdin, line)
+        link.send(line)
     c = Controller(send,out,key=key,model=args.model,max_requests=args.max_api_requests)
     c.synthetic = args.fault_drill
     began = time.monotonic()
@@ -102,6 +102,7 @@ def run(args):
     bad_cases = ['stale_time','reused_pid','protected_pid','below_minimum_cap','tier_out_of_bounds']
     bad_index, awaiting_sample = 0, False
     bad_sample_ns = 0
+    probes = []
     def bad_command(name):
         s = copy.deepcopy(c.sample)
         plan = {'tier_normal':925,'tier_background':800,'caps':[]}
@@ -140,6 +141,23 @@ def run(args):
             if args.fault_drill and c.sample:
                 # Explicitly labelled actuator tests, NOT OpenAI superiority.
                 if drill_stage == 0 and c.stats['solver_confirmed'] and c.healthy():
+                    if not probes:
+                        # Unknown commands have no actuator effect and echo their
+                        # received bytes. A burst exposes the old Windows stdio
+                        # drop path while normal telemetry/heartbeats continue.
+                        probes = [f'transport-probe {i:02d} '+('mode=solver-'*8) for i in range(32)]
+                        for line in probes:
+                            send(line)
+                        injected_at = time.monotonic()
+                        c.log('test_transport_probes', synthetic=True, count=len(probes))
+                        continue
+                    replies = [x for x in seen if x.get('type')=='reply' and x.get('cmd')=='transport-probe']
+                    if len(replies)<len(probes) and time.monotonic()-injected_at<5:
+                        continue
+                    checks['serial_commands_intact'] = ([x.get('received') for x in replies]==[x+'\n' for x in probes]
+                        and all(x.get('result') and not x.get('applied') for x in replies))
+                    if not checks['serial_commands_intact']:
+                        break
                     checks['solver_applied'] = True
                     c.enabled = False
                     c.lease_wanted = False
@@ -194,9 +212,7 @@ def run(args):
         until = time.monotonic()+4
         while time.monotonic()<until and proc.poll() is None:
             pump()
-        if proc.poll() is None:
-            proc.terminate()
-        proc.wait(timeout=10)
+        link.close()
         reader.join(timeout=1)
         if c.sample:
             checks['shutdown_rules_restored'] = not c.sample.get('control',{}).get('lease') and c.sample['tiers']=={'normal':900,'background':750}
