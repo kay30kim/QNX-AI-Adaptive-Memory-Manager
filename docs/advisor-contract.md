@@ -111,9 +111,10 @@ some invalid fields. The new strict boundary must be wired before forwarding.
 
 The [OpenAI shadow advisor](openai-shadow.md) now records proposals and structural
 plan differences without changing the running policy. Its authenticated synthetic
-connection check passed on 2026-12-02. Next: connect Studio observations and solver
-objective evaluation, then add measured acceptance criteria, fresh-state checks,
-and asynchronous application/rollback. Valid JSON and admissible settings alone
+connection check passed on 2026-12-02. [QNX shadow comparison](qnx-shadow-comparison.md)
+now connects captured/recorded observations and the shared Rust objective evaluator.
+Measured acceptance criteria, continuous live input, fresh-state checks, and
+asynchronous application/rollback remain. Valid JSON and admissible settings alone
 do not establish better memory use or latency.
 
 Suggested commit: `feat: define and validate offline advisor request and candidate contracts`

@@ -467,6 +467,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "highs")]
     fn forty_processes_solve_within_the_time_limit_and_never_lose_to_the_warm_start() {
         let mut procs = vec![proc_(1, "cluster", Class::Critical, flat(6.0))];
         for i in 0..40 {
@@ -482,6 +483,28 @@ mod tests {
         assert!(t.elapsed().as_secs_f64() < sc.time_limit_s + 1.0, "{:.2}s", t.elapsed().as_secs_f64());
         assert_eq!(out.stats["decided"], 40);
         assert!(out.best_result.cost <= grid.best_result.cost + 1.0, "milp {} grid {}", out.best_result.cost, grid.best_result.cost);
+    }
+
+    // microlp does not implement HiGHS' incumbent warm start. A hard deadline
+    // may expire before it finds a feasible integer solution; the public API
+    // must report that failure rather than inventing a solver plan.
+    #[test]
+    #[cfg(all(not(feature = "highs"), feature = "microlp"))]
+    fn microlp_deadline_returns_a_valid_plan_or_an_explicit_error() {
+        let procs = (0..40).map(|i| proc_(100+i, &format!("app-{i}"), Class::Background,
+            leak(4.0+(i%7) as f64, 0.6+(i%4) as f64))).collect();
+        let o = obs(504.0,900,750,procs);
+        let s = Settings::default();
+        let sc = SolverConfig { time_limit_s: 0.001, ..Default::default() };
+        let t = Instant::now();
+        match solve(&o,&s,&sc,None) {
+            Ok(out) => {
+                assert!(out.best_result.cost.is_finite());
+                crate::advisor::validate(&o,&out.models,&out.best).unwrap();
+            }
+            Err(e) => assert!(e.contains("MILP solver failed"), "{e}"),
+        }
+        assert!(t.elapsed().as_secs_f64() < 2.0);
     }
 
     #[test]

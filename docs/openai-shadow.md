@@ -4,6 +4,10 @@ This sends one request to OpenAI Responses API, strictly validates the proposed
 policy, and records it beside the supplied solver plan. It has no SSH, memgov
 command, or policy-file writer. Every outcome has `applied: false`.
 
+For measured QNX input, solver objective evaluation and HTML comparison bars, use
+[QNX shadow comparison](qnx-shadow-comparison.md). The one-shot command described
+on this page remains a connection/contract check with a structural comparison.
+
 ## First connection check
 
 Set the Windows **user** environment variable `OPENAI_API_KEY` to your complete
@@ -125,9 +129,10 @@ It does not measure memory savings, prove a better policy, or exercise a running
 QNX workload. The model retained the supplied reference plan in this example;
 solver objective evaluation is still required before any proposal can be applied.
 
-Next integration work: wire recorded/live Studio inputs and its solver scoring
-into this boundary, then evaluate candidate outcomes before allowing asynchronous
-application. An API connection alone does not establish that a proposal is better.
+The separate QNX shadow comparison now supplies captured/recorded measurements
+and scores both plans in Studio's simulator. Continuous live inputs, measured
+paired outcomes and fresh-state checks before asynchronous application remain.
+An API connection or a lower predicted cost alone does not establish memory savings.
 
 Official references: [Responses structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs),
 [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
