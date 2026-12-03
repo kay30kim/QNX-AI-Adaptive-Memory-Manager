@@ -160,8 +160,10 @@ The single-cache benchmark is separate from the Step 9 map/media **mean service
 wall-time** target of 500 microseconds. `tile_service.c` measures
 `CLOCK_MONOTONIC` elapsed time around `serve()`; this is not a CPU-time clock.
 Pressure scenarios, long runs and broader evidence remain before claiming
-general memory savings. The next numbered implementation step is **Step 16:
-AI coordination across multiple applications**. The current short workload now
+general memory savings. **Step 16: AI coordination across multiple applications**
+is now implemented in a [separate three-app integration lab](multi-app-advisor.md).
+It does not turn the single-cache benchmark into a multi-app performance comparison.
+The current short workload now
 has a complete stable comparison; broader stability, AI benefit and performance
 work remain open.
 

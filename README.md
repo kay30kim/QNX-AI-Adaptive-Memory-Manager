@@ -416,6 +416,7 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 
 ## Documentation
 
+- [docs/multi-app-advisor.md](docs/multi-app-advisor.md): Step 16 joint solver/OpenAI control across three QNX applications, per-app RAM/cache bars, critical-app protection and whole-policy recovery. Run `scripts/run-multi-advisor.ps1` to build, boot an isolated VM and open the live view.
 - [docs/policy-benchmark.md](docs/policy-benchmark.md): Step 15 matched QNX rules/solver/OpenAI measurements, live browser dashboard, RAM/latency charts, API accounting, and explicit evidence limits.
 - [docs/live-advisor.md](docs/live-advisor.md): Step 14 solver-first live QNX control, asynchronous OpenAI proposals, guarded trials, rollback, and an updating local status page.
 - [docs/qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): Step 13 captured/recorded QNX comparison, shared Rust scoring, and the original 16-step roadmap; no proposed policy is applied by that command.
