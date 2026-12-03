@@ -1,4 +1,4 @@
-param([string]$PythonExe)
+param([string]$PythonExe, [switch]$Live)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (!$PythonExe) { $PythonExe = $env:QNX_PYTHON }
@@ -18,6 +18,8 @@ if ($LASTEXITCODE -ne 0 -or $version -notcontains '310') { throw 'A working Pyth
 Write-Output "Testing with Python: $PythonExe"
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $PythonExe (Join-Path $PSScriptRoot 'test-cache-memgov.py')
+$options = @()
+if ($Live) { $options += '--live' }
+& $PythonExe (Join-Path $PSScriptRoot 'test-cache-memgov.py') @options
 exit $LASTEXITCODE
 

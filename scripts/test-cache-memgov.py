@@ -6,15 +6,21 @@ import re
 import subprocess
 import time
 import uuid
+import argparse
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--live', action='store_true', help='Stream real QNX serial progress to the dashboard')
+    args = parser.parse_args()
     out = ROOT / 'measurements/cache-memgov' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
     out.mkdir(parents=True)
     print(f'Results: {out}', flush=True)
     options = '--mode cache --bytes 262144 --pool-blocks 64 --cache-bytes 16777216 --keys 64 --requests 200 --interval-ms 20'
+    if args.live:
+        options += ' --live-cache'
     cases = ['baseline', 'absent', 'budget', 'reclaim', 'disconnect']
     lines = ['#!/bin/sh']
     for case in cases:
@@ -23,14 +29,19 @@ def main():
         if managed:
             lines += ['/proc/boot/memgov -c /proc/boot/memgov-cache-test.conf -s /dev/shmem/cache.state > /dev/shmem/governor.log 2>&1 &',
                       'mg=$!', 'sleep 1', '/proc/boot/memgovctl stream 1000 > /dev/shmem/stream.log 2>&1 &', 'st=$!']
-        lines += [f'/proc/boot/memory_workload {options} {"" if case == "baseline" else "--memgov"} > /dev/shmem/work.log 2>&1 &', 'p=$!']
+        redirect = '' if args.live else '> /dev/shmem/work.log 2>&1'
+        lines += [f'/proc/boot/memory_workload {options} {"" if case == "baseline" else "--memgov"} {redirect} &', 'p=$!']
         if case == 'budget':
-            lines += ['sleep 1', '/proc/boot/memgovctl set-proc $p cap=6291456', 'echo CAP_EXIT=$?']
+            lines += ['sleep 1', '/proc/boot/memgovctl set-proc $p cap=6291456 > /dev/shmem/action.log 2>&1', 'action=$?']
         elif case == 'reclaim':
-            lines += ['sleep 2', '/proc/boot/cache-grant-request', 'echo GRANT_EXIT=$?']
+            lines += ['sleep 2', '/proc/boot/cache-grant-request > /dev/shmem/action.log 2>&1', 'action=$?']
         elif case == 'disconnect':
             lines += ['sleep 1', 'kill -TERM $mg', 'wait $mg']
-        lines += ['wait $p', 'echo WORK_EXIT=$?', 'cat /dev/shmem/work.log']
+        lines += ['wait $p', 'echo WORK_EXIT=$?']
+        if case in ('budget', 'reclaim'):
+            lines += ['cat /dev/shmem/action.log', f'echo {"CAP" if case == "budget" else "GRANT"}_EXIT=$action']
+        if not args.live:
+            lines += ['cat /dev/shmem/work.log']
         if managed:
             lines += ['kill -TERM $st', 'wait $st']
             if case != 'disconnect':
@@ -67,8 +78,15 @@ def main():
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 150
+            printed = 0
             while time.monotonic() < deadline:
                 text = log_path.read_text(errors='replace')
+                if args.live:
+                    # Emit complete serial lines only; keep a partial line for the next poll.
+                    end = text.rfind('\n') + 1
+                    if end > printed:
+                        print(text[printed:end], end='', flush=True)
+                        printed = end
                 if 'CACHE_TEST_DONE' in text or process.poll() is not None:
                     break
                 time.sleep(.5)
@@ -79,6 +97,9 @@ def main():
     text = log_path.read_text(errors='replace')
     checks = {'guest_completed': 'CACHE_TEST_DONE' in text,
               'reject_wrong_mode': 'BAD_MODE_EXIT=2' in text, 'reject_misleading_csv': 'BAD_CSV_EXIT=2' in text}
+    if args.live:
+        checks['live_samples'] = len(re.findall(r'^@@CACHE state=running ', text, re.M)) >= 50
+        checks['live_completions'] = len(re.findall(r'^@@CACHE state=complete ', text, re.M)) == 5
     fingerprints = []
     for case in cases:
         match = re.search(f'BEGIN_{case}\r?\n(.*?)END_{case}', text, re.S)
