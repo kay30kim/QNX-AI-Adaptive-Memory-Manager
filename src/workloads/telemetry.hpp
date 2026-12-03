@@ -78,6 +78,12 @@ inline Stats summarize(const std::vector<Sample>& samples, size_t begin, size_t 
     return stats;
 }
 
+inline Stats recent(const std::vector<Sample>& samples, size_t count) {
+    const size_t begin = samples.size() > count ? samples.size() - count : 0;
+    return summarize(samples, begin, samples.size(), begin ? samples[begin - 1].end_ns : 0,
+                     samples.empty() ? 0 : samples.back().end_ns);
+}
+
 inline void csv_header(std::ostream& out) {
     out << "schema_version,run_id,row_type,status,mode,pattern,seed,configured_requests,keys,block_bytes,interval_ms,"
            "sample_every,window_index,start_ns,end_ns,attempted,completed,allocation_calls,allocations,frees,"
