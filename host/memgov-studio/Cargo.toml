@@ -3,7 +3,12 @@ name = "memgov-studio"
 version = "0.2.0"
 edition = "2021"
 description = "Host viewer, recorder, policy solver and fallback controller for memgov on QNX 8.0"
+default-run = "memgov-studio"
 license = "MIT"
+
+[[bin]]
+name = "memgov-shadow"
+path = "src/shadow_main.rs"
 
 [features]
 default = ["highs"]
