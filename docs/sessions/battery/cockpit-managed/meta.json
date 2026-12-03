@@ -1,0 +1,75 @@
+{
+  "created_utc": "20261129-130937",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "ab": true,
+    "config": "memgov-battery.conf",
+    "description": "The cluster renders at 60 fps while nav-cache spikes, media-indexer leaks 20 MiB/s and at 25 s an OTA download asks for 600 MiB at once. Run as A/B: baseline (memgov observes only) vs managed.",
+    "expect": [
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "metric": "time_critical_ns",
+        "op": "==",
+        "value": 0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "value": 67108864,
+        "why": "at least half the 128 MiB reserve stays free"
+      }
+    ],
+    "name": "cockpit",
+    "seconds": 60,
+    "title": "Digital cockpit: leak + OTA burst",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "nav-cache"
+      },
+      {
+        "args": [
+          "--rate-mib",
+          "20",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "media-indexer"
+      },
+      {
+        "args": [
+          "--start-s",
+          "25",
+          "--burst-mib",
+          "600",
+          "--hold-s",
+          "20",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "ota-update"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

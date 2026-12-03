@@ -1,0 +1,12 @@
+t=    5.0s milp | tiers 900/750 -> 950/850 caps [] | min_free 580 -> 580 MiB | cost 2257.06 -> 2253.56 | MILP 1.37 ms
+t=   10.5s milp | tiers 900/750 -> 950/850 caps [] | min_free 580 -> 580 MiB | cost 2257.06 -> 2253.56 | MILP 0.77 ms
+t=   15.5s milp | tiers 900/750 -> 950/850 caps [] | min_free 580 -> 580 MiB | cost 2257.06 -> 2253.56 | MILP 0.73 ms
+t=   20.5s milp | tiers 900/750 -> 950/850 caps [] | min_free 429 -> 429 MiB | cost 2257.06 -> 2253.56 | MILP 0.76 ms
+t=   25.5s milp | tiers 900/750 -> 950/850 caps [] | min_free 254 -> 254 MiB | cost 2257.06 -> 2253.56 | MILP 11.67 ms
+t=   31.0s milp | tiers 900/750 -> 950/850 caps [{"cap":67665920,"pid":44498980}] | min_free 102 -> 192 MiB | cost 104681.8 -> 9461.42 | MILP 196.83 ms | set-proc 44498980 cap=67665920 [dry-run: not sent]; set-tier normal 950 [dry-run: not sent]; set-tier background 850 [rejected by host guard: rate limit: 2 changes per cycle]
+t=   36.5s milp | tiers 950/750 -> 950/850 caps [{"cap":84451328,"pid":44498980}] | min_free 192 -> 175 MiB | cost 9490.42 -> 8258.83 | MILP 110.73 ms | set-proc 44498980 cap=84451328 [rejected by host guard: cooldown: pid:44498980 changed 5 s ago]; set-tier background 850 [dry-run: not sent]
+t=   41.5s milp | tiers 950/850 -> 950/850 caps [{"cap":84451328,"pid":44498980}] | min_free 187 -> 171 MiB | cost 9455.42 -> 8256.83 | MILP 120.24 ms | set-proc 44498980 cap=84451328 [rejected by host guard: cooldown: pid:44498980 changed 10 s ago]
+t=   47.0s milp | tiers 950/850 -> 950/850 caps [] | min_free 191 -> 191 MiB | cost 9455.42 -> 9455.42 | MILP 92.68 ms
+t=   52.0s milp | tiers 950/850 -> 950/850 caps [{"cap":84451328,"pid":44498980}] | min_free 191 -> 175 MiB | cost 9455.42 -> 8256.83 | MILP 114.52 ms | set-proc 44498980 cap=84451328 [dry-run: not sent]
+t=   57.5s milp | tiers 950/850 -> 950/850 caps [{"cap":151592960,"pid":44498980},{"cap":269021184,"pid":44511271}] | min_free 177 -> 338 MiB | cost 8254.83 -> 5143.52 | MILP 272.82 ms | set-proc 44498980 cap=151592960 [rejected by host guard: cooldown: pid:44498980 changed 5 s ago]; set-proc 44511271 cap=269021184 [dry-run: not sent]
+11 planning cycles

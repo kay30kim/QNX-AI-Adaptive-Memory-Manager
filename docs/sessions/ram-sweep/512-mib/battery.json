@@ -1,0 +1,338 @@
+[
+  {
+    "error": null,
+    "judged": true,
+    "mode": "static",
+    "name": "ram-contract",
+    "pass": false,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 109.1,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 13850.4,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": false,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 40001103898.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": false,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 1,
+    "session": "sessions\\ram-sweep-v3\\512-mib\\20261130-035041-ram-contract-static",
+    "total_bytes": 536408064
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "adaptive",
+    "name": "ram-contract",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 106.5,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 87.3,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 1,
+    "session": "sessions\\ram-sweep-v3\\512-mib\\20261130-035152-ram-contract-adaptive",
+    "total_bytes": 536408064
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "adaptive",
+    "name": "ram-contract",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 117.1,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 108.9,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 2,
+    "session": "sessions\\ram-sweep-v3\\512-mib\\20261130-035302-ram-contract-adaptive",
+    "total_bytes": 536408064
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "static",
+    "name": "ram-contract",
+    "pass": false,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 143.2,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 24069.9,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": false,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 39499638050.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": false,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 2,
+    "session": "sessions\\ram-sweep-v3\\512-mib\\20261130-035414-ram-contract-static",
+    "total_bytes": 536408064
+  }
+]

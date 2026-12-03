@@ -1,0 +1,15 @@
+{
+  "decisions": 9,
+  "duration_ns": 64378471456,
+  "ended_utc": "20261129-131511",
+  "extra": {
+    "mode": "managed",
+    "pass": true,
+    "scenario": "bursty-apps",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29756909238346,
+  "last_t_ns": 29821287709802,
+  "records": 443,
+  "samples": 124
+}

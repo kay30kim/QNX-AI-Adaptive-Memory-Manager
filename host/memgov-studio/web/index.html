@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memgov studio</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --other: #c2c2c2;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --wash: rgba(11,11,11,0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --other: #5a5a5a; --wash: rgba(255,255,255,0.05);
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --other: #5a5a5a; --wash: rgba(255,255,255,0.05);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.viz-root { min-height: 100vh; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px 24px 40px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+h1 { font-size: 18px; margin: 0; font-weight: 650; }
+h2 { font-size: 14px; margin: 0 0 2px; font-weight: 650; }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-1); box-shadow: 0 0 0 1px var(--ring); font-size: 12px; color: var(--text-secondary); }
+.pill b { color: var(--text-primary); font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--other); display: inline-block; flex: none; }
+.spacer { flex: 1; }
+button, select, input { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 0; box-shadow: 0 0 0 1px var(--ring); border-radius: 8px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: var(--wash); }
+button:disabled, select:disabled, input:disabled { opacity: 0.45; cursor: default; }
+button.on { box-shadow: 0 0 0 1.5px var(--series-1); }
+button.fault { font-size: 12px; padding: 4px 9px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.tile, .card { background: var(--surface-1); border-radius: 12px; box-shadow: 0 0 0 1px var(--ring); }
+.tile { padding: 12px 14px; }
+.tile .label { color: var(--text-secondary); font-size: 12px; }
+.tile .value { font-size: 24px; font-weight: 650; margin-top: 2px; }
+.tile .note { color: var(--text-secondary); font-size: 12px; }
+.status { display: inline-flex; align-items: center; gap: 6px; }
+.status svg { width: 16px; height: 16px; flex: none; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; margin-bottom: 12px; }
+.grid2.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .grid2, .grid2.even { grid-template-columns: 1fr; } }
+.card { padding: 14px 16px; min-width: 0; }
+.card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.chart { position: relative; width: 100%; height: 260px; }
+.chart.small { height: 200px; }
+.chart.lanes { height: 128px; margin-top: 10px; }
+.chart canvas { width: 100%; height: 100%; display: block; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); box-shadow: 0 0 0 1px var(--ring), 0 4px 16px rgba(0,0,0,0.12); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; min-width: 180px; z-index: 5; }
+.tip .row { display: flex; justify-content: space-between; gap: 12px; }
+.tip .row span:last-child { font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { text-align: left; color: var(--text-secondary); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td { padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.chosen td { background: var(--wash); }
+.scroll { max-height: 320px; overflow: auto; }
+.scroll.short { max-height: 190px; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 6px; box-shadow: 0 0 0 1px var(--ring); font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+.why { color: var(--text-secondary); }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.controls label { color: var(--text-secondary); font-size: 12px; }
+.controls input { width: 80px; }
+.err { color: var(--critical); font-size: 12px; }
+.empty { color: var(--text-secondary); padding: 24px 0; text-align: center; }
+.ladder td:first-child { white-space: nowrap; font-weight: 600; }
+.ladder .lvl { display: inline-flex; align-items: center; gap: 8px; }
+.bar { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 8px 0 4px; }
+.bar > div { height: 100%; background: var(--series-1); width: 0%; }
+.pass { color: var(--good); font-weight: 600; }
+.fail { color: var(--critical); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+  <header>
+    <h1>memgov studio</h1>
+    <span class="pill" id="mode-pill"><span class="dot" id="link-dot"></span><b id="mode">connecting</b><span id="target"></span></span>
+    <span class="pill" id="ctl-pill" title="who decides memgov's policies right now"><span class="dot" id="ctl-dot"></span>control: <b id="ctl-label">-</b></span>
+    <span class="pill" id="rec-pill" hidden>&#9679; <b>recording</b> <span id="rec-path" class="mono"></span></span>
+    <span class="pill" id="dry-pill" hidden><b>memgov dry-run</b> decisions logged, nothing applied</span>
+    <span class="pill" id="sc-pill" hidden>scenario <b id="sc-pill-name"></b></span>
+    <span class="spacer"></span>
+    <label class="sub" for="window">Window</label>
+    <select id="window"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="600">10 min</option><option value="0">All</option></select>
+    <button id="opt-btn" title="Turn host planning on or off">Planning</button>
+    <button id="theme-btn" title="Light / dark">Theme</button>
+  </header>
+
+  <div class="tiles">
+    <div class="tile"><div class="label">Pressure level</div><div class="value" id="t-level">-</div><div class="note" id="t-level-note">&nbsp;</div></div>
+    <div class="tile"><div class="label">Free RAM</div><div class="value" id="t-free">-</div><div class="note" id="t-free-note">&nbsp;</div></div>
+    <div class="tile"><div class="label">Cluster frames lost to memory</div><div class="value" id="t-lost">-</div><div class="note" id="t-lost-note">&nbsp;</div></div>
+    <div class="tile"><div class="label">Policy decisions</div><div class="value" id="t-dec">0</div><div class="note" id="t-dec-note">&nbsp;</div></div>
+    <div class="tile"><div class="label">Solver (MILP)</div><div class="value" id="t-milp">-</div><div class="note" id="t-milp-note">&nbsp;</div></div>
+    <div class="tile"><div class="label">memgov overhead</div><div class="value" id="t-cpu">-</div><div class="note" id="t-cpu-note">&nbsp;</div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="card-head"><h2>System memory in use</h2><span class="sub">stacked by process; lines are the class tiers memgov enforces through RLIMIT_FREEMEM; ticks on top mark control events</span></div>
+      <div class="legend" id="legend-sys"></div>
+      <div class="chart" id="chart-sys"><canvas></canvas><div class="tip"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Managed processes</h2><span class="sub" id="proc-sub">private memory; dashed = RLIMIT_DATA cap (budget)</span></div>
+      <div class="legend" id="legend-proc"></div>
+      <div class="chart" id="chart-proc"><canvas></canvas><div class="tip"></div></div>
+    </div>
+  </div>
+
+  <div class="grid2 even">
+    <div class="card">
+      <div class="card-head"><h2>Fallback ladder</h2><span class="sub">if a level hangs or fails, control steps down one level; the level above is probed again later</span></div>
+      <table class="ladder"><thead><tr><th>Level</th><th>State</th><th>Detail</th></tr></thead><tbody id="ladder"></tbody></table>
+      <div class="chart lanes" id="chart-lanes"><canvas></canvas><div class="tip"></div></div>
+      <div class="controls">
+        <span class="sub">Inject a fault:</span>
+        <button class="fault" data-fault="advisor-hang" title="the advisor process stops answering">Hang AI advisor</button>
+        <button class="fault" data-fault="solver-hang" title="the solver thread never returns">Hang solver</button>
+        <button class="fault" data-fault="studio-hang 10" title="the studio's controller and lease heartbeat stop for 10 s">Hang studio 10 s</button>
+        <button class="fault" data-fault="memgov-hang" title="SIGSTOP memgov on the target; memgov-guard must recover">Hang memgov</button>
+        <button class="fault" data-fault="memgov-kill" title="SIGKILL memgov on the target">Kill memgov</button>
+        <button class="fault" data-fault="clear">Clear faults</button>
+        <button id="adv-btn" class="fault" title="the AI advisor slot; until the AI is built a mock (grid heuristic) stands in">AI advisor slot</button>
+        <span id="fault-msg" class="sub"></span>
+      </div>
+      <div class="scroll short" style="margin-top:8px"><table><thead><tr><th>Time</th><th>Event</th><th>Detail</th></tr></thead><tbody id="events"></tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Planner</h2><span class="sub" id="opt-sub">every plan is scored by the same 30 s simulation before anything is sent</span></div>
+      <div id="opt-body" class="empty">Waiting for the first planning cycle.</div>
+      <div class="controls">
+        <label for="tn">Normal tier</label><input id="tn" type="number" min="850" max="950" step="25">
+        <label for="tb">Background tier</label><input id="tb" type="number" min="600" max="850" step="25">
+        <button id="apply-tiers" title="Send set-tier commands with source=manual">Apply tiers</button>
+        <span id="cmd-msg" class="sub"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2 even">
+    <div class="card">
+      <div class="card-head"><h2>Scenario battery</h2><span class="sub">preloaded use cases, run on the VM and checked against their expectations</span></div>
+      <div class="controls" style="margin-top:0">
+        <select id="sc-select" style="min-width:260px"></select>
+        <select id="sc-mode"><option value="managed">managed</option><option value="rules">memgov rules only</option><option value="baseline">baseline (dry-run)</option></select>
+        <button id="sc-run">Run on the VM</button>
+        <span id="sc-msg" class="sub"></span>
+      </div>
+      <div class="sub" id="sc-desc" style="margin-top:8px"></div>
+      <div class="bar" id="sc-bar" hidden><div></div></div>
+      <div class="sub" id="sc-state"></div>
+      <table style="margin-top:6px"><thead><tr><th>Expectation</th><th class="num">Actual</th><th>Result</th></tr></thead><tbody id="sc-checks"></tbody></table>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Planner bench</h2><span class="sub">current policy vs grid search vs MILP on preloaded synthetic cases (host only)</span><button id="bench-run" class="fault">Run bench</button></div>
+      <div class="scroll"><table><thead><tr><th>Case</th><th>Planner</th><th class="num">Cost</th><th class="num">Min free</th><th>Reserve</th><th class="num">Caps</th><th class="num">Time</th></tr></thead><tbody id="bench"><tr><td colspan="7" class="empty">Press Run bench.</td></tr></tbody></table></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="card-head"><h2>Policy decisions</h2><span class="sub">every change memgov made or refused, with its reason and latency</span></div>
+      <div class="scroll"><table><thead><tr><th>Time</th><th>Source</th><th>Action</th><th>Process</th><th class="num">Change</th><th>Reason</th><th class="num">Latency</th></tr></thead><tbody id="decisions"></tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Cluster renderer</h2><span class="sub">the critical process: frames lost per second</span></div>
+      <div class="chart small" id="chart-cluster"><canvas></canvas><div class="tip"></div></div>
+      <div class="sub" id="cluster-note"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <div class="card-head"><h2>Processes</h2><span class="sub">table view of the charts; exact bytes on hover</span></div>
+    <div class="scroll"><table><thead><tr><th>Process</th><th>PID</th><th>Class</th><th class="num">Private</th><th class="num">Cap</th><th>Cap by</th><th class="num">Tier</th><th>State</th><th></th></tr></thead><tbody id="procs"></tbody></table></div>
+  </div>
+  <div class="sub" id="footer"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const MIB = 1048576;
+const fresh = () => ({
+  t0: null, samples: [], decisions: [], optimizer: null, colors: new Map(), order: [], cluster: [], clusterLast: null,
+  decisionCount: 0, rejected: 0, lastLatency: [], events: [], marks: [], lanes: [], memgovFallbacks: 0, lastFallback: null, guard: null, linkDown: null,
+});
+const state = Object.assign({ next: 0, status: {}, start: null, scenario: null, battery: null }, fresh());
+const css = (v) => getComputedStyle($("root")).getPropertyValue(v).trim();
+const fmtMiB = (b) => b == null ? "-" : (b / MIB >= 100 ? (b / MIB).toFixed(0) : (b / MIB).toFixed(1)) + " MiB";
+const secs = (t) => state.t0 == null ? 0 : (t - state.t0) / 1e9;
+const fmtT = (t) => { if (!t) return "-"; const s = secs(t); return (s < 0 ? "-" : "") + Math.floor(Math.abs(s) / 60) + ":" + String(Math.floor(Math.abs(s) % 60)).padStart(2, "0"); };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const LEVELS = [
+  { key: "advisor", label: "AI advisor", color: "--series-1" },
+  { key: "solver", label: "Solver (MILP)", color: "--series-3" },
+  { key: "rules", label: "memgov rules", color: "--warning" },
+  { key: "plain", label: "plain QNX", color: "--critical" },
+];
+const levelOf = (k) => LEVELS.find((l) => l.key === k) || LEVELS[2];
+
+// One color per process, in fixed order of first appearance; a fifth or later one folds into "other".
+function colorOf(name) {
+  if (!state.colors.has(name)) {
+    const slot = state.order.length;
+    state.order.push(name);
+    state.colors.set(name, slot < 4 ? "--series-" + (slot + 1) : null);
+  }
+  return state.colors.get(name);
+}
+const managed = (p) => !p.protected && p.class !== "unmanaged";
+
+function event(t, kind, detail, mark) {
+  state.events.push({ t, kind, detail });
+  if (state.events.length > 200) state.events.shift();
+  if (mark) state.marks.push({ t, label: mark });
+}
+// "Who was in control" lanes: one entry per change of the effective level.
+function lane(t, key) {
+  const last = state.lanes[state.lanes.length - 1];
+  if (!last || last.key !== key) state.lanes.push({ t, key });
+}
+
+function ingest(rec) {
+  if (rec.type === "scenario" && rec.state === "running") {
+    Object.assign(state, fresh());           // a scenario starts: fresh charts
+    state.scenario = { ...rec, started: rec.t_ns };
+  }
+  if (rec.t_ns && state.t0 == null) state.t0 = rec.t_ns;
+  switch (rec.type) {
+    case "sample": {
+      state.samples.push(rec);
+      if (state.samples.length > 20000) state.samples.shift();
+      const rank = { critical: 0, normal: 1, background: 2 };
+      rec.procs.filter(managed).sort((a, b) => (rank[a.class] ?? 3) - (rank[b.class] ?? 3) || a.name.localeCompare(b.name)).forEach((p) => colorOf(p.name));
+      if (rec.control) lane(rec.t_ns, rec.control.lease ? (rec.control.mode === "advisor" ? "advisor" : "solver") : "rules");
+      state.linkDown = null;
+      break;
+    }
+    case "decision":
+      state.decisions.push(rec);
+      state.decisionCount++;
+      if (rec.rejected || rec.applied === false && !rec.dry_run) state.rejected++;
+      if (rec.latency_ns != null && rec.trigger !== "request") { state.lastLatency.push(rec.latency_ns); if (state.lastLatency.length > 200) state.lastLatency.shift(); }
+      if (state.decisions.length > 400) state.decisions.shift();
+      break;
+    case "optimizer": state.optimizer = rec; break;
+    case "control":
+      if (rec.event === "fallback") event(rec.t_ns, "fallback", `${levelOf(rec.from).label} → ${levelOf(rec.to).label}: ${rec.reason}`, "↓ " + levelOf(rec.to).label);
+      if (rec.event === "recovered") event(rec.t_ns, "recovered", `${levelOf(rec.from).label} → ${levelOf(rec.to).label}: ${rec.reason}`, "↑ " + levelOf(rec.to).label);
+      if (rec.event === "probe_failed") event(rec.t_ns, "probe failed", `${levelOf(rec.level).label}: ${rec.reason}`);
+      break;
+    case "fault": event(rec.t_ns, "fault injected", `${rec.fault}: ${rec.result}`, "⚡ " + rec.fault.split(" ")[0]); break;
+    case "guard":
+      state.guard = rec;
+      if (rec.state === "plain" || rec.state === "gave_up") { event(rec.t_ns, "memgov-guard", `${rec.last_reason}; cleared ${rec.last_cleared} limits in ${rec.last_recovery_ms} ms`, "plain QNX"); lane(rec.t_ns, "plain"); }
+      break;
+    case "link":
+      if (rec.state === "down") { state.linkDown = rec.t_ns; event(rec.t_ns, "link down", "the SSH stream to memgov ended"); }
+      break;
+    case "scenario":
+      if (rec.state === "done" || rec.state === "error") state.scenario = { ...(state.scenario || {}), ...rec, finished: rec.t_ns };
+      break;
+    case "event":
+      if (rec.kind === "start") {
+        state.start = rec;
+        if (rec.restart_note) { event(rec.t_ns, "memgov restarted", rec.restart_note, "↻ memgov"); lane(rec.t_ns, "plain"); lane(rec.t_ns + 1, "rules"); }
+      }
+      if (rec.kind === "lease") event(rec.t_ns, "lease granted", `${rec.holder} controls memgov as ${rec.mode}`);
+      if (rec.kind === "fallback") {
+        state.memgovFallbacks = Math.max(state.memgovFallbacks, rec.fallbacks || 0);
+        state.lastFallback = rec;
+        event(rec.t_ns, "memgov fallback", `${rec.reason}; ${rec.tiers_reverted} tier(s) and ${rec.caps_removed} cap(s) undone`, "↓ memgov rules");
+        lane(rec.t_ns, "rules");
+      }
+      if (rec.kind === "stale_limits_cleared") event(rec.t_ns, "stale limits", `cleared ${rec.cleared} of ${rec.found} limits left by a dead memgov`);
+      if (rec.kind === "report" && (rec.subscriber === "cluster" || rec.name === "cluster") && rec.items) {
+        const it = rec.items;
+        const prev = state.clusterLast;
+        if (prev && it.frames >= prev.frames) {
+          state.cluster.push({ t: rec.t_ns, lost: Math.max(0, it.alloc_fail - prev.alloc_fail), late: Math.max(0, it.late - prev.late) });
+          if (state.cluster.length > 3600) state.cluster.shift();
+        }
+        state.clusterLast = it;
+      }
+      break;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/records?after=" + state.next, { cache: "no-store" });
+    const j = await r.json();
+    for (const rec of j.records) ingest(rec);
+    state.next = j.next;
+    state.status = j.status;
+    render();
+    setTimeout(poll, j.records.length >= 4000 ? 0 : 500);
+  } catch (e) {
+    $("mode").textContent = "studio unreachable";
+    setTimeout(poll, 1500);
+  }
+}
+
+function windowed() {
+  const w = Number($("window").value);
+  const s = state.samples;
+  if (!w || !s.length) return s;
+  const tEnd = s[s.length - 1].t_ns, tMin = tEnd - w * 1e9;
+  let i = s.length - 1;
+  while (i > 0 && s[i - 1].t_ns >= tMin) i--;
+  return s.slice(i);
+}
+
+// ---------- canvas helpers ----------
+function setup(el, pad) {
+  const cv = el.querySelector("canvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return { g, w, h, pad: pad || { l: 52, r: 120, t: 14, b: 26 } };
+}
+function niceMax(v) { if (v <= 0) return 1; const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * e >= v) return m * e; return 10 * e; }
+function timeAxis(c, x0, x1) {
+  const { g, h, pad } = c;
+  g.font = "11px system-ui, -apple-system, Segoe UI, sans-serif"; g.fillStyle = css("--text-secondary");
+  g.strokeStyle = css("--axis"); g.lineWidth = 1;
+  g.beginPath(); g.moveTo(pad.l, h - pad.b + 0.5); g.lineTo(c.w - pad.r, h - pad.b + 0.5); g.stroke();
+  g.textAlign = "center"; g.textBaseline = "top";
+  const span = Math.max(1, x1 - x0), stepS = [5, 10, 15, 30, 60, 120, 300, 600, 1800].find((s) => span / 1e9 / s <= 8) || 3600;
+  const first = Math.ceil(secs(x0) / stepS) * stepS;
+  for (let s = first; s <= secs(x1); s += stepS) {
+    const x = pad.l + (state.t0 + s * 1e9 - x0) / span * (c.w - pad.l - pad.r);
+    g.fillText(Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0"), x, h - pad.b + 6);
+  }
+}
+function axes(c, x0, x1, yMax, yFmt) {
+  const { g, w, h, pad } = c;
+  g.font = "11px system-ui, -apple-system, Segoe UI, sans-serif";
+  g.fillStyle = css("--text-secondary");
+  g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (let k = 0; k <= 4; k++) {
+    const v = yMax * k / 4, y = pad.t + (h - pad.t - pad.b) * (1 - k / 4);
+    g.beginPath(); g.moveTo(pad.l, Math.round(y) + 0.5); g.lineTo(w - pad.r, Math.round(y) + 0.5); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(yFmt(v), pad.l - 6, y);
+  }
+  timeAxis(c, x0, x1);
+}
+const X = (c, t, x0, x1) => c.pad.l + (t - x0) / Math.max(1, x1 - x0) * (c.w - c.pad.l - c.pad.r);
+const Y = (c, v, yMax) => c.pad.t + (c.h - c.pad.t - c.pad.b) * (1 - v / yMax);
+function refLine(c, y, label, dash, side) {
+  const { g, w, pad } = c;
+  g.save(); g.strokeStyle = css("--text-secondary"); g.lineWidth = 1; g.setLineDash(dash);
+  g.beginPath(); g.moveTo(pad.l, Math.round(y) + 0.5); g.lineTo(w - pad.r, Math.round(y) + 0.5); g.stroke(); g.restore();
+  g.fillStyle = css("--text-secondary"); g.font = "11px system-ui, -apple-system, Segoe UI, sans-serif"; g.textAlign = "left"; g.textBaseline = "middle";
+  g.fillText(label, w - pad.r + 6, y + (side || 0));
+}
+// control-event ticks along the top of a chart
+function marks(c, x0, x1) {
+  const { g, pad, h } = c;
+  g.save(); g.font = "10px system-ui, -apple-system, Segoe UI, sans-serif"; g.textBaseline = "top";
+  let lastX = -Infinity;
+  for (const m of state.marks) {
+    if (m.t < x0 || m.t > x1) continue;
+    const x = Math.round(X(c, m.t, x0, x1)) + 0.5;
+    g.strokeStyle = css("--text-secondary"); g.setLineDash([2, 3]); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, h - pad.b); g.stroke();
+    if (x - lastX > 70) { g.fillStyle = css("--text-primary"); g.textAlign = "left"; g.fillText(m.label, x + 3, 1); lastX = x; }
+  }
+  g.restore();
+}
+
+// ---------- system chart: stacked by process ----------
+function drawSystem() {
+  const el = $("chart-sys"), s = windowed();
+  const c = setup(el);
+  if (!s.length) return;
+  const total = s[s.length - 1].total, yMax = total;
+  const x0 = s[0].t_ns, x1 = s[s.length - 1].t_ns;
+  axes(c, x0, x1, yMax, (v) => (v / MIB).toFixed(0));
+  const names = state.order.slice(0, 4);
+  const layers = [{ key: "system", color: "--other", label: "system & kernel" }].concat(names.map((n) => ({ key: n, color: colorOf(n), label: n })));
+  if (state.order.length > 4) layers.push({ key: "__more", color: "--other", label: "other managed" });
+  const stackAt = (smp) => {
+    const used = smp.total - smp.free, vals = {};
+    let sum = 0;
+    for (const p of smp.procs) if (managed(p)) {
+      const k = names.includes(p.name) ? p.name : "__more";
+      vals[k] = (vals[k] || 0) + p.private; sum += p.private;
+    }
+    vals.system = Math.max(0, used - sum);
+    return vals;
+  };
+  const stacks = s.map(stackAt);
+  const { g } = c;
+  let base = s.map(() => 0);
+  for (const L of layers) {
+    const top = base.map((b, i) => b + (stacks[i][L.key] || 0));
+    g.beginPath();
+    s.forEach((smp, i) => { const x = X(c, smp.t_ns, x0, x1), y = Y(c, top[i], yMax); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    for (let i = s.length - 1; i >= 0; i--) g.lineTo(X(c, s[i].t_ns, x0, x1), Y(c, base[i], yMax));
+    g.closePath(); g.fillStyle = css(L.color); g.fill();
+    g.beginPath(); s.forEach((smp, i) => { const x = X(c, smp.t_ns, x0, x1), y = Y(c, top[i], yMax); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.strokeStyle = css("--surface-1"); g.lineWidth = 2; g.stroke();
+    base = top;
+  }
+  const last = s[s.length - 1], tiers = last.tiers || {};
+  const lv = state.start?.config?.levels_pct_free || { low: 25, critical: 12 };
+  const lines = [
+    { v: total * (tiers.background || 750) / 1000, label: "background tier " + ((tiers.background || 750) / 10).toFixed(1) + "%", dash: [6, 4] },
+    { v: total * (tiers.normal || 900) / 1000, label: "normal tier " + ((tiers.normal || 900) / 10).toFixed(1) + "%", dash: [6, 4] },
+    { v: total * (1 - lv.low / 100), label: "LOW: " + lv.low + "% free", dash: [2, 3] },
+    { v: total * (1 - lv.critical / 100), label: "CRITICAL: " + lv.critical + "% free", dash: [2, 3] },
+  ];
+  const placed = lines.map((ln) => ({ ...ln, y: Y(c, ln.v, yMax) })).sort((a, b) => a.y - b.y);
+  let prevLabel = -Infinity;
+  for (const ln of placed) {
+    const ly = Math.max(ln.y, prevLabel + 13);
+    refLine(c, ln.y, ln.label, ln.dash, ly - ln.y);
+    prevLabel = ly;
+  }
+  marks(c, x0, x1);
+  $("legend-sys").innerHTML = layers.map((L) => `<span><i style="background:var(${L.color})"></i>${esc(L.label)}</span>`).join("");
+  hoverSetup(el, c, s, x0, x1, (smp) => {
+    const st = stackAt(smp);
+    return `<div><b>${fmtT(smp.t_ns)}</b> &nbsp; level ${esc(smp.level)}</div>` +
+      layers.slice().reverse().map((L) => `<div class="row"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${L.color})"></i> ${esc(L.label)}</span><span>${fmtMiB(st[L.key] || 0)}</span></div>`).join("") +
+      `<div class="row"><span>free</span><span>${fmtMiB(smp.free)}</span></div><div class="row"><span>total</span><span>${(smp.total).toLocaleString()} B</span></div>`;
+  });
+}
+
+// ---------- process chart ----------
+function drawProcs() {
+  const el = $("chart-proc"), s = windowed();
+  const c = setup(el);
+  if (!s.length) return;
+  const names = state.order.slice(0, 4);
+  let maxV = 32 * MIB;
+  for (const smp of s) for (const p of smp.procs) if (names.includes(p.name)) { maxV = Math.max(maxV, p.private, Math.min(p.cap || 0, p.private * 3)); }
+  const yMax = niceMax(maxV / MIB) * MIB;
+  const x0 = s[0].t_ns, x1 = s[s.length - 1].t_ns;
+  axes(c, x0, x1, yMax, (v) => (v / MIB).toFixed(0));
+  const { g } = c;
+  const labels = [];
+  for (const n of names) {
+    const color = css(colorOf(n));
+    g.save(); g.setLineDash([4, 3]); g.lineWidth = 1; g.strokeStyle = color; g.beginPath();
+    let on = false;
+    s.forEach((smp) => { const p = smp.procs.find((q) => q.name === n); const x = X(c, smp.t_ns, x0, x1);
+      if (p && p.cap) { const y = Y(c, Math.min(p.cap, yMax), yMax); on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; } else on = false; });
+    g.stroke(); g.restore();
+    g.beginPath(); g.lineWidth = 2; g.strokeStyle = color; g.lineJoin = "round";
+    let started = false, lastPt = null;
+    s.forEach((smp) => { const p = smp.procs.find((q) => q.name === n); if (!p) { started = false; return; }
+      const x = X(c, smp.t_ns, x0, x1), y = Y(c, p.private, yMax); started ? g.lineTo(x, y) : g.moveTo(x, y); started = true; lastPt = { x, y, p }; });
+    g.stroke();
+    if (lastPt) labels.push({ y: lastPt.y, text: n, x: lastPt.x });
+  }
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 13) labels[i].y = labels[i - 1].y + 13;
+  g.font = "11px system-ui, -apple-system, Segoe UI, sans-serif"; g.fillStyle = css("--text-primary"); g.textAlign = "left"; g.textBaseline = "middle";
+  for (const L of labels) g.fillText(L.text, c.w - c.pad.r + 6, L.y);
+  $("legend-proc").innerHTML = names.map((n) => `<span><i style="background:var(${colorOf(n)})"></i>${esc(n)}</span>`).join("") || '<span>no managed process yet</span>';
+  hoverSetup(el, c, s, x0, x1, (smp) => `<div><b>${fmtT(smp.t_ns)}</b></div>` + names.map((n) => {
+    const p = smp.procs.find((q) => q.name === n);
+    return p ? `<div class="row"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${colorOf(n)})"></i> ${esc(n)}</span><span>${fmtMiB(p.private)}${p.cap ? " / cap " + fmtMiB(p.cap) + " (" + esc(p.cap_reason || "") + ")" : ""}</span></div>` : "";
+  }).join(""));
+}
+
+// ---------- control lanes: who was in control ----------
+function drawLanes() {
+  const el = $("chart-lanes"), s = windowed();
+  const c = setup(el, { l: 104, r: 16, t: 6, b: 22 });
+  if (!s.length) return;
+  const x0 = s[0].t_ns, x1 = s[s.length - 1].t_ns;
+  const { g, h, pad } = c;
+  const laneH = (h - pad.t - pad.b) / LEVELS.length;
+  g.font = "11px system-ui, -apple-system, Segoe UI, sans-serif"; g.textBaseline = "middle"; g.textAlign = "right";
+  LEVELS.forEach((L, i) => {
+    const y = pad.t + laneH * i;
+    g.fillStyle = css("--wash"); g.fillRect(pad.l, y + 2, c.w - pad.l - pad.r, laneH - 4);
+    g.fillStyle = css("--text-secondary"); g.fillText(L.label, pad.l - 8, y + laneH / 2);
+  });
+  const segs = state.lanes;
+  for (let i = 0; i < segs.length; i++) {
+    const a = Math.max(segs[i].t, x0), b = Math.min(i + 1 < segs.length ? segs[i + 1].t : x1, x1);
+    if (b <= a) continue;
+    const L = LEVELS.findIndex((l) => l.key === segs[i].key);
+    const y = pad.t + laneH * L;
+    g.fillStyle = css(LEVELS[L].color);
+    const xa = X(c, a, x0, x1), xb = X(c, b, x0, x1);
+    g.beginPath(); g.roundRect ? g.roundRect(xa, y + 4, Math.max(2, xb - xa), laneH - 8, 3) : g.rect(xa, y + 4, Math.max(2, xb - xa), laneH - 8); g.fill();
+  }
+  timeAxis(c, x0, x1);
+  hoverSetup(el, c, s, x0, x1, (smp) => {
+    let k = "rules";
+    for (const sg of state.lanes) if (sg.t <= smp.t_ns) k = sg.key;
+    return `<div><b>${fmtT(smp.t_ns)}</b></div><div class="row"><span>in control</span><span>${esc(levelOf(k).label)}</span></div>` +
+      (smp.control ? `<div class="row"><span>memgov lease</span><span>${smp.control.lease ? esc(smp.control.holder + " / " + smp.control.mode) : "none (rules)"}</span></div>` : "");
+  });
+}
+
+// ---------- cluster chart ----------
+function drawCluster() {
+  const el = $("chart-cluster"), c = setup(el);
+  const w = Number($("window").value);
+  let d = state.cluster;
+  if (w && d.length) { const tMin = d[d.length - 1].t - w * 1e9; d = d.filter((p) => p.t >= tMin); }
+  if (!d.length) { $("cluster-note").textContent = "No reports from the cluster process yet."; return; }
+  const x0 = d[0].t, x1 = Math.max(d[d.length - 1].t, x0 + 1e9);
+  const yMax = Math.max(4, Math.ceil(Math.max(...d.map((p) => p.lost + p.late)) / 4) * 4);
+  axes(c, x0, x1, yMax, (v) => v.toFixed(0));
+  const { g } = c;
+  const bw = Math.max(2, (c.w - c.pad.l - c.pad.r) / Math.max(d.length, 1) - 2);
+  for (const p of d) {
+    const x = X(c, p.t, x0, x1) - bw / 2;
+    if (p.lost) { const y = Y(c, p.lost, yMax); g.fillStyle = css("--critical"); roundTop(g, x, y, bw, Y(c, 0, yMax) - y); }
+    if (p.late) { const yb = Y(c, p.lost, yMax), y = Y(c, p.lost + p.late, yMax); g.fillStyle = css("--other"); roundTop(g, x, y, bw, Math.max(0, yb - y - (p.lost ? 2 : 0))); }
+  }
+  const lost = d.reduce((a, p) => a + p.lost, 0), late = d.reduce((a, p) => a + p.late, 0);
+  $("cluster-note").innerHTML = `<span class="legend"><span><i style="background:var(--critical)"></i>lost to memory (allocation failed): ${lost}</span><span><i style="background:var(--other)"></i>late (timing jitter, VM baseline about 1/s): ${late}</span></span>`;
+  hoverSetup(el, c, d.map((p) => ({ t_ns: p.t, p })), x0, x1, (o) => `<div><b>${fmtT(o.t_ns)}</b></div><div class="row"><span>lost to memory</span><span>${o.p.lost}</span></div><div class="row"><span>late</span><span>${o.p.late}</span></div>`);
+}
+function roundTop(g, x, y, w, h) {
+  if (h <= 0) return;
+  const r = Math.min(4, w / 2, h);
+  g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r); g.lineTo(x + w, y + h); g.closePath(); g.fill();
+}
+
+// crosshair + tooltip
+function hoverSetup(el, c, pts, x0, x1, html) {
+  el._hover = { c, pts, x0, x1, html };
+  if (el._bound) return;
+  el._bound = true;
+  const tip = el.querySelector(".tip");
+  el.addEventListener("mousemove", (ev) => {
+    const h = el._hover; if (!h || !h.pts.length) return;
+    const r = el.getBoundingClientRect(), mx = ev.clientX - r.left;
+    let best = 0, bd = Infinity;
+    h.pts.forEach((p, i) => { const d = Math.abs(X(h.c, p.t_ns, h.x0, h.x1) - mx); if (d < bd) { bd = d; best = i; } });
+    const p = h.pts[best], x = X(h.c, p.t_ns, h.x0, h.x1);
+    render.paused = el.id;
+    redraw(el.id);
+    const g = h.c.g; g.save(); g.strokeStyle = css("--axis"); g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(x) + 0.5, h.c.pad.t); g.lineTo(Math.round(x) + 0.5, h.c.h - h.c.pad.b); g.stroke(); g.restore();
+    tip.innerHTML = h.html(p); tip.style.display = "block";
+    const tw = tip.offsetWidth; tip.style.left = Math.min(Math.max(0, x + 12), r.width - tw) + "px"; tip.style.top = "8px";
+  });
+  el.addEventListener("mouseleave", () => { tip.style.display = "none"; render.paused = null; render(); });
+}
+function redraw(id) { ({ "chart-sys": drawSystem, "chart-proc": drawProcs, "chart-lanes": drawLanes, "chart-cluster": drawCluster }[id] || drawCluster)(); }
+
+// ---------- panels ----------
+const ICON = {
+  ok: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--good)"/><path d="M4.5 8.2l2.3 2.2 4.7-4.8" stroke="#fff" stroke-width="1.8" fill="none"/></svg>',
+  warn: '<svg viewBox="0 0 16 16"><path d="M8 1.5l7 13H1z" fill="var(--warning)"/><path d="M8 6v4M8 11.6v.4" stroke="#0b0b0b" stroke-width="1.6"/></svg>',
+  bad: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--critical)"/><path d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" stroke="#fff" stroke-width="1.8"/></svg>',
+  idle: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--axis)" stroke-width="2"/></svg>',
+};
+const LEVEL = { ok: { icon: ICON.ok, label: "OK" }, low: { icon: ICON.warn, label: "LOW" }, critical: { icon: ICON.bad, label: "CRITICAL" } };
+function tiles() {
+  const s = state.samples[state.samples.length - 1];
+  const st = state.status, ctl = st.control || {};
+  $("mode").textContent = st.mode === "replay" ? (st.replay_done ? "replay finished" : "replay") : st.connected ? "live" : "link down";
+  $("link-dot").style.background = st.mode === "replay" ? "var(--series-1)" : st.connected ? "var(--good)" : "var(--critical)";
+  $("target").textContent = st.target ? " " + st.target : "";
+  $("rec-pill").hidden = !st.recording; $("rec-path").textContent = st.recording || "";
+  $("opt-btn").classList.toggle("on", !!st.optimizer); $("opt-btn").textContent = "Planning " + (st.optimizer ? "on" : "off");
+  $("footer").textContent = st.last_error ? "last message from the link: " + st.last_error : "";
+  const eff = effectiveLevel();
+  $("ctl-label").textContent = levelOf(eff).label; $("ctl-dot").style.background = `var(${levelOf(eff).color})`;
+  const sc = state.scenario;
+  $("sc-pill").hidden = !(sc && ctl.scenario_running); $("sc-pill-name").textContent = sc ? sc.name : "";
+  const live = st.mode === "live";
+  document.querySelectorAll("button.fault[data-fault]").forEach((b) => { b.disabled = !live || (b.dataset.fault === "advisor-hang" && !ctl.advisor); });
+  $("adv-btn").disabled = !live;
+  $("adv-btn").textContent = "AI advisor slot: " + (ctl.advisor ? "mock on" : "off");
+  $("adv-btn").classList.toggle("on", !!ctl.advisor);
+  $("sc-run").disabled = !live || !!ctl.scenario_running;
+  const last = ctl.last || {};
+  $("t-milp").textContent = last.solve_ms != null ? last.solve_ms.toFixed(1) + " ms" : "-";
+  const o = state.optimizer;
+  const ms = o && (o.stats?.binaries != null ? o.stats : o.stats?.milp);
+  $("t-milp-note").textContent = ms && ms.binaries != null ? `${ms.binaries} binaries, ${ms.constraints} constraints, ${ms.status}` : (ctl.solver_engine || "");
+  if (!s) return;
+  $("dry-pill").hidden = !s.dry_run;
+  $("proc-sub").textContent = s.dry_run ? "private memory; dashed = cap memgov would set (dry-run: not applied)" : "private memory; dashed = RLIMIT_DATA cap (budget)";
+  const L = LEVEL[s.level] || LEVEL.ok;
+  $("t-level").innerHTML = `<span class="status">${L.icon}${L.label}</span>`;
+  const lv = state.start?.config?.levels_pct_free;
+  $("t-level-note").textContent = lv ? `LOW below ${lv.low}% free, CRITICAL below ${lv.critical}%` : "";
+  $("t-free").textContent = fmtMiB(s.free);
+  $("t-free-note").textContent = `${(s.free * 100 / s.total).toFixed(1)}% of ${fmtMiB(s.total)}`;
+  const lost = state.clusterLast ? state.clusterLast.alloc_fail : null;
+  $("t-lost").textContent = lost == null ? "-" : String(lost);
+  $("t-lost-note").textContent = state.clusterLast ? `${state.clusterLast.frames} frames drawn, ${state.clusterLast.late} late (timing)` : "cluster not reporting";
+  $("t-dec").textContent = String(state.decisionCount);
+  const lat = state.lastLatency.slice().sort((a, b) => a - b);
+  $("t-dec-note").textContent = lat.length ? `median latency ${(lat[Math.floor(lat.length / 2)] / 1000).toFixed(0)} us, max ${(lat[lat.length - 1] / 1000).toFixed(0)} us` : "";
+  const prev = state.samples[Math.max(0, state.samples.length - 21)];
+  if (s.memgov && prev && prev.memgov && s.t_ns > prev.t_ns && s.memgov.pid === prev.memgov.pid) {
+    const cpu = (s.memgov.cpu_ns - prev.memgov.cpu_ns) / (s.t_ns - prev.t_ns) * 100;
+    $("t-cpu").textContent = cpu.toFixed(2) + "% CPU";
+    $("t-cpu-note").textContent = `${fmtMiB(s.memgov.private)} private, pid ${s.memgov.pid}`;
+  }
+  for (const id of ["tn", "tb", "apply-tiers"]) $(id).disabled = !live;
+  if (document.activeElement !== $("tn")) $("tn").value = s.tiers?.normal ?? "";
+  if (document.activeElement !== $("tb")) $("tb").value = s.tiers?.background ?? "";
+}
+// What is actually in control: link down or memgov restarting -> plain; no lease -> rules; else the lease mode.
+function effectiveLevel() {
+  const st = state.status, s = state.samples[state.samples.length - 1];
+  if (st.mode === "live" && !st.connected) return "plain";
+  if (st.mode !== "live") return s?.control?.lease ? (s.control.mode === "advisor" ? "advisor" : "solver") : "rules";
+  const ladder = st.control?.ladder?.active;
+  if (s && s.control && !s.control.lease) return "rules";
+  return ladder || "rules";
+}
+function ladderPanel() {
+  const st = state.status, ctl = st.control || {}, ladder = ctl.ladder || {};
+  const eff = effectiveLevel(), faults = ctl.faults || {};
+  const last = state.optimizer, ms = last && (last.stats?.binaries != null ? last.stats : last.stats?.milp);
+  const g = state.guard;
+  const row = (L, icon, stateText, detail) => `<tr><td><span class="lvl"><i class="dot" style="background:var(${L.color})"></i>${esc(L.label)}</span></td><td><span class="status">${icon}${esc(stateText)}</span></td><td class="why">${detail}</td></tr>`;
+  const live = st.mode === "live";
+  const rows = [];
+  // AI advisor
+  if (!ctl.advisor) rows.push(row(LEVELS[0], ICON.idle, "off", "AI model pending; turn on the mock to rehearse the slot"));
+  else rows.push(row(LEVELS[0], eff === "advisor" ? ICON.ok : ctl.advisor_hang ? ICON.bad : ICON.warn, eff === "advisor" ? "in control" : ctl.advisor_hang ? "hung (fault)" : "standby",
+    esc(ctl.advisor) + (last?.stats?.explanation ? `<br>${esc(last.stats.explanation)}` : "") + (last?.stats?.solver_check?.overruled === false ? " <span class='tag'>checked by the solver</span>" : "")));
+  // Solver
+  const solverState = eff === "solver" ? "in control" : eff === "advisor" ? "checking the advisor" : faults.solver_hang ? "hung (fault)" : faults.solver_error ? "failing (fault)" : ladder.active === "rules" ? "failed, probing" : "standby";
+  rows.push(row(LEVELS[1], eff === "solver" || eff === "advisor" ? ICON.ok : faults.solver_hang || faults.solver_error ? ICON.bad : ICON.warn, solverState,
+    esc(ctl.solver_engine || "MILP") + (ms ? `: ${ms.variables} variables (${ms.binaries} binary), ${ms.solve_ms} ms, ${esc(ms.status)}` : "")));
+  // memgov rules
+  rows.push(row(LEVELS[2], eff === "rules" ? ICON.warn : ICON.ok, eff === "rules" ? "in control" : "safety net (always on)",
+    `leak detector, pressure levels, tiers, last-resort kill${state.memgovFallbacks ? `; ${state.memgovFallbacks} fallback(s), last: ${esc(state.lastFallback?.reason || "")}` : ""}`));
+  // plain QNX
+  rows.push(row(LEVELS[3], eff === "plain" ? ICON.bad : ICON.idle, eff === "plain" ? (live && !st.connected ? "memgov unreachable" : "active") : "standby",
+    g ? `memgov-guard: ${esc(g.state)}, ${g.restarts} restart(s); ${esc(g.last_reason || "")}${g.last_cleared != null ? `, cleared ${g.last_cleared} limits in ${g.last_recovery_ms} ms` : ""}` : "memgov-guard clears every limit and restarts memgov if it dies or hangs"));
+  $("ladder").innerHTML = rows.join("");
+  const probe = ladder.next_probe_s != null ? ` next probe of the level above in ${ladder.next_probe_s.toFixed(0)} s.` : "";
+  const hang = faults.studio_hang_s ? ` Studio hang: ${faults.studio_hang_s.toFixed(0)} s left.` : "";
+  $("fault-msg").textContent = (probe + hang).trim();
+  const ev = state.events.slice(-30).reverse().map((e) => `<tr><td class="num">${fmtT(e.t)}</td><td><span class="tag">${esc(e.kind)}</span></td><td class="why">${esc(e.detail)}</td></tr>`);
+  $("events").innerHTML = ev.join("") || '<tr><td colspan="3" class="empty">No control events yet.</td></tr>';
+}
+function decisionsTable() {
+  const rows = state.decisions.slice(-120).reverse().map((d) => {
+    const change = d.action === "level" ? `${esc(d.old)} &rarr; ${esc(d.new)}` :
+      d.action === "tier" || d.action === "class_tier" ? `${d.old} &rarr; ${d.new}` :
+      d.action === "cap" || d.action === "uncap" ? `${d.old ? fmtMiB(d.old) : "none"} &rarr; ${d.new ? fmtMiB(d.new) : "none"}` :
+      d.action === "terminate" ? fmtMiB(d.old) : "";
+    const state_ = d.rejected ? "refused" : d.dry_run ? "dry-run" : d.applied ? "" : "not applied";
+    return `<tr><td class="num">${fmtT(d.t_ns)}</td><td><span class="tag">${esc(d.source)}</span></td><td>${esc(d.action)}${state_ ? ` <span class="tag">${state_}</span>` : ""}</td>` +
+      `<td>${esc(d.name || d.class || (d.pid ? d.pid : ""))}</td><td class="num">${change}</td><td class="why">${esc(d.reason)}${d.error ? ` <span class="err">${esc(d.error)}</span>` : ""}</td>` +
+      `<td class="num">${d.latency_ns != null && d.trigger !== "request" ? (d.latency_ns / 1000).toFixed(0) + " us" : ""}</td></tr>`;
+  });
+  $("decisions").innerHTML = rows.join("") || '<tr><td colspan="7" class="empty">No decisions yet.</td></tr>';
+}
+function procsTable() {
+  const s = state.samples[state.samples.length - 1];
+  if (!s) return;
+  const list = s.procs.slice().sort((a, b) => (managed(b) - managed(a)) || b.private - a.private);
+  $("procs").innerHTML = list.map((p) => {
+    const color = managed(p) ? colorOf(p.name) : null;
+    const flags = [p.leak ? "leak" : "", p.cap ? (s.dry_run ? "would cap (dry-run)" : "capped") : "", p.protected ? "protected" : ""].filter(Boolean).map((f) => `<span class="tag">${f}</span>`).join(" ");
+    const action = state.status.mode === "live" && managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
+    return `<tr><td>${color ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${color})"></i> ` : ""}${esc(p.name)}</td><td class="num">${p.pid}</td><td>${esc(p.protected ? "protected" : p.class)}</td>` +
+      `<td class="num" title="${p.private.toLocaleString()} bytes">${fmtMiB(p.private)}</td><td class="num" title="${p.cap ? p.cap.toLocaleString() + " bytes" : ""}">${p.cap ? fmtMiB(p.cap) : "-"}</td>` +
+      `<td>${p.cap ? esc(p.cap_reason || "") : ""}</td><td class="num">${p.tier ? (p.tier / 10).toFixed(1) + "%" : "-"}</td><td>${flags}</td><td>${action}</td></tr>`;
+  }).join("");
+}
+const planText = (pl, models) => {
+  if (!pl) return "-";
+  const caps = (pl.caps || []).map((c) => {
+    const m = (models || []).find((x) => x.pid === c.pid);
+    const name = m ? m.name : "pid " + c.pid;
+    if (!c.cap) return `${esc(name)}: no cap`;
+    return m && c.cap - m.current <= 1.5 * MIB ? `${esc(name)}: freeze` : `${esc(name)}: ${fmtMiB(c.cap)}`;
+  });
+  return caps.join(", ") || "none";
+};
+function optimizerPanel() {
+  const o = state.optimizer;
+  if (!o) return;
+  const p = o.predicted, st = o.stats || {}, grid = st.grid || st.milp?.grid;
+  const milp = st.binaries != null ? st : st.milp;
+  const chosen = o.planner;
+  const rows = [
+    { name: "Current policy", plan: o.current, res: p.current, chosen: false },
+  ];
+  if (grid) rows.push({ name: "Grid search (heuristic)", plan: grid.best, res: grid.predicted, chosen: false, time: grid.elapsed_us + " us" });
+  if (chosen.startsWith("milp")) rows.push({ name: "MILP solver (HiGHS)", plan: o.best, res: p.best, chosen: true, time: milp?.solve_ms + " ms" });
+  if (chosen === "advisor") rows.push({ name: "AI advisor slot (mock)", plan: o.best, res: p.best, chosen: true, time: st.advisor_ms + " ms" });
+  if (chosen.startsWith("milp") && st.advisor) rows.push({ name: "AI advisor slot (overruled)", plan: st.advisor.plan, res: { cost: st.advisor.check.advisor_cost }, chosen: false });
+  const tbl = rows.map((r) => `<tr class="${r.chosen ? "chosen" : ""}"><td>${r.chosen ? "<b>" + esc(r.name) + "</b>" : esc(r.name)}${r.chosen ? ' <span class="tag">chosen</span>' : ""}</td>` +
+    `<td class="num">${r.plan ? r.plan.tier_normal + "/" + r.plan.tier_background : "-"}</td><td>${planText(r.plan, o.models)}</td>` +
+    `<td class="num">${r.res?.min_free != null ? fmtMiB(r.res.min_free) : "-"}</td><td class="num">${r.res?.cost ?? "-"}</td><td class="num">${r.time || ""}</td></tr>`).join("");
+  const props = (o.proposals || []).map((x) => `<tr><td class="mono">${esc(x.command)}</td><td><span class="tag">${esc(x.verdict)}</span></td></tr><tr><td colspan="2" class="why">${esc(x.reason)}</td></tr>`).join("");
+  $("opt-sub").textContent = `${fmtT(o.t_ns)}: ${o.planner} at level ${o.level}` + (milp ? `; MILP ${milp.variables} variables (${milp.binaries} binary), ${milp.constraints} constraints, ${milp.time_points} time points, ${milp.solve_ms} ms, ${milp.status}` : "") + (o.dry_run ? " (dry-run: not sent)" : "");
+  $("opt-body").className = "";
+  $("opt-body").innerHTML = `<table><thead><tr><th>Plan</th><th class="num">Tiers n/b</th><th>Budgets</th><th class="num">Min free (30 s)</th><th class="num">Cost</th><th class="num">Time</th></tr></thead><tbody>${tbl}</tbody></table>` +
+    `<div class="sub" style="margin:6px 0">Reserve kept for the critical class: ${fmtMiB(o.reserve)}. Cost = 1000 x critical deficit + 50 x reserve shortfall + 10 x normal + 1 x background deficit (MiB*s), budgets at a quarter, + 2 per change.</div>` +
+    (props ? `<table><thead><tr><th>Proposal</th><th>Verdict</th></tr></thead><tbody>${props}</tbody></table>` : '<div class="sub">No change proposed: the current policy is already the cheapest (or not clearly worse).</div>');
+}
+function scenarioPanel() {
+  const b = state.battery;
+  if (b && !$("sc-select").options.length) {
+    $("sc-select").innerHTML = b.scenarios.map((s) => `<option value="${esc(s.name)}">${esc(s.title)}</option>`).join("");
+    showScenarioDesc();
+  }
+  const sc = state.scenario;
+  if (!sc) return;
+  const running = state.status.control?.scenario_running && !sc.finished;
+  $("sc-bar").hidden = !running;
+  const lastT = state.samples.length ? state.samples[state.samples.length - 1].t_ns : sc.started;
+  const el = Math.max(0, (lastT - (sc.started || lastT)) / 1e9);
+  if (running) $("sc-bar").firstElementChild.style.width = Math.min(100, el * 100 / (sc.seconds || 60)) + "%";
+  $("sc-state").innerHTML = `<b>${esc(sc.title || sc.name)}</b> (${esc(sc.mode)}): ` + (running ? `running, ${el.toFixed(0)} of ${sc.seconds} s` :
+    sc.state === "error" ? `<span class="fail">error: ${esc(sc.error)}</span>` : sc.state === "done" ? (sc.mode !== "managed" ? `recorded (${esc(sc.mode)}, not judged)` : sc.pass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>') + ` &mdash; <span class="mono">${esc(sc.session || "")}</span>` : esc(sc.state));
+  const results = sc.results && sc.results.length ? sc.results : (sc.expect || []).map((e) => ({ ...e, pending: true }));
+  $("sc-checks").innerHTML = results.map((r) => `<tr><td>${esc(r.why || r.metric)}<div class="mono why">${esc(r.metric)} ${esc(r.op)} ${esc(r.value)}</div></td>` +
+    `<td class="num">${r.pending ? "" : r.actual == null ? "no data" : esc(r.metric.includes("bytes") ? fmtMiB(r.actual) : r.metric.endsWith("_ns") ? (r.actual / 1e9).toFixed(1) + " s" : r.actual)}</td>` +
+    `<td>${r.pending ? '<span class="tag">pending</span>' : r.pass ? '<span class="status">' + ICON.ok + '<span class="pass">PASS</span></span>' : '<span class="status">' + ICON.bad + '<span class="fail">FAIL</span></span>'}</td></tr>`).join("");
+}
+function showScenarioDesc() {
+  const b = state.battery; if (!b) return;
+  const s = b.scenarios.find((x) => x.name === $("sc-select").value);
+  $("sc-desc").textContent = s ? `${s.description} (${s.seconds} s${s.faults ? ", faults: " + s.faults.map((f) => f.at_s + " s " + f.fault).join(", ") : ""})` : "";
+}
+function render() {
+  if (render.paused) { tiles(); return; }
+  tiles(); drawSystem(); drawProcs(); drawLanes(); drawCluster(); ladderPanel(); decisionsTable(); procsTable(); optimizerPanel(); scenarioPanel();
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", body });
+  return r.json().catch(() => ({ ok: r.ok }));
+}
+async function command(line) {
+  $("cmd-msg").textContent = "sending...";
+  const j = await post("/api/command", line);
+  $("cmd-msg").textContent = j.ok ? "sent: " + line : "not sent: " + (j.error || "");
+}
+$("apply-tiers").addEventListener("click", async () => {
+  const s = state.samples[state.samples.length - 1];
+  if (!s) return;
+  if (Number($("tn").value) !== s.tiers.normal) await command(`set-tier normal ${Number($("tn").value)} reason=operator from memgov studio`);
+  if (Number($("tb").value) !== s.tiers.background) await command(`set-tier background ${Number($("tb").value)} reason=operator from memgov studio`);
+});
+$("procs").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button.freeze");
+  if (b) command(`set-proc ${b.dataset.pid} cap=${b.dataset.cap} reason=operator froze it from memgov studio`);
+});
+document.querySelectorAll("button.fault[data-fault]").forEach((b) => b.addEventListener("click", async () => {
+  const j = await post("/api/fault", b.dataset.fault);
+  $("fault-msg").textContent = j.ok ? j.message : "not done: " + j.error;
+}));
+$("adv-btn").addEventListener("click", () => post("/api/advisor", state.status.control?.advisor ? "off" : "mock"));
+$("opt-btn").addEventListener("click", () => post("/api/optimizer", state.status.optimizer ? "off" : "on"));
+$("sc-select").addEventListener("change", showScenarioDesc);
+$("sc-run").addEventListener("click", async () => {
+  const j = await post("/api/scenario", $("sc-select").value + " " + $("sc-mode").value);
+  $("sc-msg").textContent = j.ok ? "starting (memgov restarts first)..." : "not started: " + j.error;
+});
+$("bench-run").addEventListener("click", async () => {
+  $("bench").innerHTML = '<tr><td colspan="7" class="empty">Running...</td></tr>';
+  const r = await (await fetch("/api/bench")).json();
+  $("bench").innerHTML = r.map((c) => c.rows.map((row, i) => {
+    const best = Math.min(...c.rows.filter((x) => x.cost != null).map((x) => x.cost));
+    const time = row.including_grid_us ?? row.time_us;
+    return `<tr class="${row.cost === best && i > 0 ? "chosen" : ""}"><td>${i ? "" : `<b>${esc(c.case)}</b><div class="why">${esc(c.what)}</div>`}</td><td>${esc(row.planner)}</td>` +
+      `<td class="num">${row.cost ?? esc(row.error)}</td><td class="num">${row.min_free_mib != null ? row.min_free_mib + " MiB" : ""}</td>` +
+      `<td>${row.keeps_reserve == null ? "" : row.keeps_reserve ? '<span class="status">' + ICON.ok + 'kept</span>' : '<span class="status">' + ICON.warn + 'short</span>'}</td>` +
+      `<td class="num">${row.caps ?? ""}</td><td class="num">${!time ? "-" : time < 1000 ? time + " us" : (time / 1000).toFixed(1) + " ms"}</td></tr>`;
+  }).join("")).join("");
+});
+$("theme-btn").addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  render();
+});
+const themeParam = new URLSearchParams(location.search).get("theme");
+if (themeParam === "light" || themeParam === "dark") document.documentElement.dataset.theme = themeParam;
+$("window").addEventListener("change", render);
+window.addEventListener("resize", render);
+fetch("/api/scenarios").then((r) => r.json()).then((b) => { state.battery = b; render(); }).catch(() => {});
+poll();
+</script>
+</body>
+</html>

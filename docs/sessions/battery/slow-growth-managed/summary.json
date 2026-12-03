@@ -1,0 +1,15 @@
+{
+  "decisions": 3,
+  "duration_ns": 63724787318,
+  "ended_utc": "20261129-131720",
+  "extra": {
+    "mode": "managed",
+    "pass": true,
+    "scenario": "slow-growth",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 29887209718016,
+  "last_t_ns": 29950934505334,
+  "records": 372,
+  "samples": 125
+}

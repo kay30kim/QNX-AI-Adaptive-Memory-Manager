@@ -1,0 +1,146 @@
+{
+  "capacities_mib": [
+    1024,
+    768,
+    640,
+    512,
+    448
+  ],
+  "cells": {
+    "adaptive": {
+      "1024": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      },
+      "448": {
+        "errors": 0,
+        "failed_checks": [
+          "tile_service_mean_us.map-tiles",
+          "tile_service_mean_us.media-thumbs"
+        ],
+        "passes": 1,
+        "proven": false,
+        "runs": 2
+      },
+      "512": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      },
+      "640": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      },
+      "768": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      }
+    },
+    "plain": {
+      "1024": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      },
+      "640": {
+        "errors": 0,
+        "failed_checks": [
+          "tile_service_mean_us.media-thumbs",
+          "time_critical_ns"
+        ],
+        "passes": 0,
+        "proven": false,
+        "runs": 2
+      },
+      "768": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      }
+    },
+    "static": {
+      "1024": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      },
+      "448": {
+        "errors": 0,
+        "failed_checks": [
+          "tile_service_mean_us.media-thumbs",
+          "time_critical_ns"
+        ],
+        "passes": 0,
+        "proven": false,
+        "runs": 2
+      },
+      "512": {
+        "errors": 0,
+        "failed_checks": [
+          "tile_service_mean_us.media-thumbs",
+          "time_critical_ns"
+        ],
+        "passes": 0,
+        "proven": false,
+        "runs": 2
+      },
+      "640": {
+        "errors": 0,
+        "failed_checks": [
+          "tile_service_mean_us.media-thumbs",
+          "time_critical_ns"
+        ],
+        "passes": 0,
+        "proven": false,
+        "runs": 2
+      },
+      "768": {
+        "errors": 0,
+        "failed_checks": [],
+        "passes": 2,
+        "proven": true,
+        "runs": 2
+      }
+    }
+  },
+  "minima": {
+    "adaptive": {
+      "lowest_proven_mib": 512,
+      "monotonic": true
+    },
+    "plain": {
+      "lowest_proven_mib": 768,
+      "monotonic": true
+    },
+    "static": {
+      "lowest_proven_mib": 768,
+      "monotonic": true
+    }
+  },
+  "modes": [
+    "plain",
+    "static",
+    "adaptive"
+  ],
+  "reference": "static",
+  "runs": 26,
+  "saving_percent": 33.333333333333336,
+  "target": "adaptive"
+}

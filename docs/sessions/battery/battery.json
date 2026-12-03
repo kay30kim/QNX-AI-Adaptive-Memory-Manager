@@ -1,0 +1,273 @@
+[
+  {
+    "error": null,
+    "mode": "baseline",
+    "name": "cockpit",
+    "pass": true,
+    "results": [],
+    "session": "docs/sessions/battery/cockpit-baseline"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "cockpit",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 248336384.0,
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "pass": true,
+        "value": 67108864.0,
+        "why": "at least half the 128 MiB reserve stays free"
+      }
+    ],
+    "session": "docs/sessions/battery/cockpit-managed"
+  },
+  {
+    "error": null,
+    "mode": "rules",
+    "name": "slow-leak",
+    "pass": true,
+    "results": [],
+    "session": "docs/sessions/battery/slow-leak-rules"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "slow-leak",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 2.0,
+        "metric": "caps_by_source.solver",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
+      }
+    ],
+    "session": "docs/sessions/battery/slow-leak-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "bursty-apps",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "caps_by_class.normal",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "normal apps are never capped when nothing leaks"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.voice-assistant",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the voice assistant always gets its inference buffer"
+      }
+    ],
+    "session": "docs/sessions/battery/bursty-apps-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-under-load",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      }
+    ],
+    "session": "docs/sessions/battery/ota-under-load-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "slow-growth",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "caps_by_process.telemetry-logger",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "slow legitimate growth is never capped"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.telemetry-logger",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the logger never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "session": "docs/sessions/battery/slow-growth-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "shm-gap",
+    "pass": true,
+    "results": [
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 264134656.0,
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "pass": true,
+        "value": 33554432.0,
+        "why": "the shared-memory leak is stopped before RAM runs out"
+      },
+      {
+        "actual": 585728.0,
+        "metric": "peak_private.ipc-broker",
+        "op": "<=",
+        "pass": true,
+        "value": 16777216.0,
+        "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+      }
+    ],
+    "session": "docs/sessions/battery/shm-gap-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "fallback-drill",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "control_fallbacks",
+        "op": ">=",
+        "pass": true,
+        "value": 2.0,
+        "why": "advisor -> solver and solver -> rules both happen"
+      },
+      {
+        "actual": 2.0,
+        "metric": "control_recoveries",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the ladder climbs back after the faults clear"
+      },
+      {
+        "actual": 2.0,
+        "metric": "lease_fallbacks",
+        "op": ">=",
+        "pass": true,
+        "value": 2.0,
+        "why": "memgov falls back when the lease is released and when it expires"
+      },
+      {
+        "actual": 1.0,
+        "metric": "memgov_restarts",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "memgov-guard restarts the hung memgov"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "session": "docs/sessions/battery/fallback-drill-managed"
+  }
+]

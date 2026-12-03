@@ -1,0 +1,103 @@
+{
+  "created_utc": "20261129-131516",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "A map update (300 MiB at 10 s) and an OTA buffer (450 MiB at 15 s) arrive while the camera and a browser already hold memory. Background work must yield before the critical displays do.",
+    "expect": [
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "value": 0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "metric": "time_critical_ns",
+        "op": "==",
+        "value": 0,
+        "why": "free RAM never falls below the CRITICAL level"
+      }
+    ],
+    "name": "ota-under-load",
+    "seconds": 50,
+    "title": "OTA download while the system is busy",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--pattern",
+          "steady",
+          "--base-mib",
+          "64",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "camera-pipeline"
+      },
+      {
+        "args": [
+          "--pattern",
+          "randomwalk",
+          "--base-mib",
+          "80",
+          "--peak-mib",
+          "200",
+          "--step-mib",
+          "30",
+          "--seed",
+          "3",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "browser"
+      },
+      {
+        "args": [
+          "--pattern",
+          "step",
+          "--base-mib",
+          "8",
+          "--peak-mib",
+          "300",
+          "--start-s",
+          "10",
+          "--hold-s",
+          "20",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "map-updater"
+      },
+      {
+        "args": [
+          "--start-s",
+          "15",
+          "--burst-mib",
+          "450",
+          "--hold-s",
+          "15",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "ota-update"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

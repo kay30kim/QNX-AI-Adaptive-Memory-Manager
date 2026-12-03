@@ -1,0 +1,4 @@
+memgov: dry-run on /dev/memgov, 500 ms sampling, 1073278976 bytes RAM, 26 processes
+{"type":"guard","t_ns":63158944247133,"guard_pid":78401561,"memgov_pid":78417946,"state":"watching","restarts":0,"last_reason":"","last_cleared":0,"last_recovery_ms":0.0}
+memgov: stopped
+{"type":"guard","t_ns":63173521511049,"guard_pid":78401561,"memgov_pid":-1,"state":"stopped","restarts":0,"last_reason":"","last_cleared":0,"last_recovery_ms":0.0}

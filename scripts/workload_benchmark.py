@@ -18,7 +18,7 @@ from workload_ai import examples, read_recordings, run_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ['baseline', 'pool', 'cache']
-METRICS = ['allocations', 'peak_owned_bytes', 'latency_p99_us', 'throughput_rps',
+METRICS = ['allocations', 'peak_owned_bytes', 'baseline_over_peak_payload', 'latency_p99_us', 'throughput_rps',
            'request_failures', 'cache_hit_ratio', 'cleanup_frees', 'post_cleanup_owned_bytes']
 CONFIG_FIELDS = ['pattern', 'seed', 'configured_requests', 'keys', 'block_bytes', 'interval_ms', 'sample_every']
 
@@ -142,6 +142,9 @@ def build_report(experiment, directory):
         selected = [cell for key, cell in sorted(complete_cells.items()) if key[:2] == (pattern, seed)]
         for mode in MODES:
             values = [measurements(cell[mode]) for cell in selected]
+            for value, cell in zip(values, selected):
+                reference = cell['baseline']['peak_owned_buffer_bytes']
+                value['baseline_over_peak_payload'] = reference / value['peak_owned_bytes'] if value['peak_owned_bytes'] else None
             changes = {}
             if mode != 'baseline':
                 for metric in ('allocations', 'peak_owned_bytes', 'latency_p99_us', 'throughput_rps'):
@@ -162,7 +165,7 @@ def build_report(experiment, directory):
             'failed_jobs': [j['job_id'] for j in experiment['jobs'] if j['status'] == 'failed'],
             'groups': groups, 'ai': experiment.get('ai', {'status': 'unknown'}),
             'notes': ['Only complete baseline/pool/cache triples enter comparisons; warmups are excluded.',
-                      'Payload peak owned bytes are application buffers, not VM RAM or process RSS.',
+                      'Peak owned bytes count live plus retained application buffers. Baseline / candidate peak payload is computed within each matched triple. QNX process private RAM is measured separately by ota-footprint.',
                       'Latency statistics describe per-run p99 values, not a pooled request-level p99.',
                       'Throughput includes configured pacing; service latency excludes scheduled waits.',
                       'Percent changes are (mode - paired baseline) / baseline; negative is better except throughput.',

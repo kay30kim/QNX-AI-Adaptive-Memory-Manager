@@ -1,0 +1,107 @@
+{
+  "mode": "managed",
+  "name": "cockpit",
+  "pass": true,
+  "results": [
+    {
+      "actual": 0.0,
+      "metric": "cluster_frames_lost_to_memory",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "the critical renderer never loses a frame to memory"
+    },
+    {
+      "actual": 0.0,
+      "metric": "time_critical_ns",
+      "op": "==",
+      "pass": true,
+      "value": 0.0,
+      "why": "free RAM never falls below the CRITICAL level"
+    },
+    {
+      "actual": 248336384.0,
+      "metric": "min_free_bytes",
+      "op": ">=",
+      "pass": true,
+      "value": 67108864.0,
+      "why": "at least half the 128 MiB reserve stays free"
+    }
+  ],
+  "session": "sessions\\20261129-130937-cockpit-managed",
+  "summary": {
+    "caps": 6,
+    "caps_by_class": {
+      "background": 4,
+      "normal": 2
+    },
+    "caps_by_process": {
+      "media-indexer": 1,
+      "nav-cache": 2,
+      "ota-update": 3
+    },
+    "caps_by_source": {
+      "rules": 3,
+      "solver": 3
+    },
+    "cluster_frames": 3574,
+    "cluster_frames_late": 124,
+    "cluster_frames_lost_to_memory": 0,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 4708329,
+    "decision_latency_p50_ns": 202727,
+    "decision_latency_p99_ns": 4708329,
+    "decisions": 21,
+    "decisions_applied": 21,
+    "decisions_refused": 0,
+    "duration_ns": 62003935683,
+    "failed_allocations": {
+      "cluster": 0,
+      "media-indexer": 537,
+      "nav-cache": 10,
+      "ota-update": 99
+    },
+    "free_trigger_latency_max_ns": 266987,
+    "leak_frozen_after_ns": 3996738247,
+    "lease_fallbacks": 0,
+    "level_changes": 4,
+    "media_indexer_failed_allocations": 537,
+    "memgov_cpu_ns": 70814563,
+    "memgov_cpu_percent_x1000": 114,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 248336384,
+    "nav_cache_drops": 1,
+    "nav_cache_released_bytes": 167772160,
+    "optimizer_cycles": 13,
+    "optimizer_median_us": 7747,
+    "optimizer_proposals": 9,
+    "optimizer_sent": 5,
+    "ota_update_failed_allocations": 99,
+    "peak_private": {
+      "cluster": 4751360,
+      "media-indexer": 88838144,
+      "nav-cache": 168411136,
+      "ota-update": 504885248
+    },
+    "peak_private_media_indexer": 88838144,
+    "peak_private_nav_cache": 168411136,
+    "peak_private_ota_update": 504885248,
+    "planners": {
+      "milp": 13
+    },
+    "samples": 125,
+    "session": "20261129-130937-cockpit-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 7,
+    "tier_changes_by_request": 2,
+    "time_critical_ns": 0,
+    "time_low_ns": 24491914643,
+    "uncaps": 2
+  },
+  "title": "Digital cockpit: leak + OTA burst",
+  "vm_after": "pages_free=0x34411 (836.066MB)"
+}

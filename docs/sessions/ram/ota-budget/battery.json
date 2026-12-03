@@ -1,0 +1,238 @@
+[
+  {
+    "error": null,
+    "mode": "baseline",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [],
+    "round": 1,
+    "session": "sessions\\20261129-223020-ota-budget-baseline"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "actual": 2097152.0,
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "actual": 1282048.0,
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "actual": 1.0,
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "round": 1,
+    "session": "sessions\\20261129-223039-ota-budget-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "actual": 2097152.0,
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "actual": 1282048.0,
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "actual": 1.0,
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "round": 2,
+    "session": "sessions\\20261129-223059-ota-budget-managed"
+  },
+  {
+    "error": null,
+    "mode": "baseline",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [],
+    "round": 2,
+    "session": "sessions\\20261129-223119-ota-budget-baseline"
+  },
+  {
+    "error": null,
+    "mode": "baseline",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [],
+    "round": 3,
+    "session": "sessions\\20261129-223139-ota-budget-baseline"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "actual": 2097152.0,
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "actual": 1282048.0,
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "actual": 1.0,
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "round": 3,
+    "session": "sessions\\20261129-223159-ota-budget-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "actual": 2097152.0,
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "actual": 1282048.0,
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "actual": 1.0,
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "round": 4,
+    "session": "sessions\\20261129-223218-ota-budget-managed"
+  },
+  {
+    "error": null,
+    "mode": "baseline",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [],
+    "round": 4,
+    "session": "sessions\\20261129-223238-ota-budget-baseline"
+  }
+]
