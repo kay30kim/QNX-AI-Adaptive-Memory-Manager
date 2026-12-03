@@ -59,6 +59,7 @@ struct Snapshot {
     hist_host: Vec<f64>,
     nodes: Vec<Node>,
     sources: Vec<String>,
+    app_lines: Vec<String>,
 }
 impl Snapshot {
     fn get(&self, key: &str) -> &str { self.fields.get(key).map(String::as_str).unwrap_or("") }
@@ -72,6 +73,7 @@ impl Snapshot {
             "hist_cpu" => self.hist_cpu = value.split_whitespace().filter_map(|v| v.parse().ok()).collect(),
             "hist_host" => self.hist_host = value.split_whitespace().filter_map(|v| v.parse().ok()).collect(),
             "src" => self.sources.push(value.to_owned()),
+            "app_line" => self.app_lines.push(value.to_owned()),
             "node" => {
                 let parts: Vec<&str> = value.splitn(4, '\t').collect();
                 if parts.len() == 4 {
@@ -142,6 +144,10 @@ impl Engine {
 
 // ---------------------------------------------------------------- UI state
 
+/// Where typed keys go: the menu prompt, the QNX program or the host program (Tab cycles).
+#[derive(Clone, Copy, PartialEq)]
+enum Focus { Menu, Program, Host }
+
 struct App {
     snap: Snapshot,
     connected: bool,
@@ -152,7 +158,7 @@ struct App {
     log_max_top: usize,
     input: String,
     program_input: String,
-    focus_program: bool,
+    focus: Focus,
     memory_open: bool,
     page: usize,
     max_page: usize,
@@ -186,7 +192,7 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 }
 fn styled(text: String, color: Color) -> Line<'static> { Line::from(Span::styled(text, Style::default().fg(color))) }
 fn log_color(kind: &str) -> Color {
-    match kind { "cmd" => Color::Magenta, "err" => Color::Red, "ok" => Color::Green, "input" => Color::White, _ => Color::Gray }
+    match kind { "cmd" => Color::Magenta, "err" => Color::Red, "ok" => Color::Green, "host" => Color::Yellow, "input" => Color::White, _ => Color::Gray }
 }
 
 enum Middle { Text(String, Color), Gauge { prefix: String, ratio: f64, color: Color, suffix: String }, Chart(Chart) }
@@ -320,7 +326,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     while left.len() < height - 7 { left.push(String::new()); }
     left.push(if tree { "  Up/Down move  Enter open  Esc back".into() } else { format!("  Page {}/{}  <-/-> programs", app.page + 1, app.max_page + 1) });
     left.push(if s.flag("recording") { " T Tree M Panel H pidin G REC S SSH".into() } else { " T Tree M Panel H pidin G CSV S SSH".into() });
-    left.push(if tree { "  Enter: open/run .cpp   Esc: back".into() } else { " I VM C Cfg P Probe V Tools Q Quit".into() });
+    left.push(if tree { "  Enter: open/run   Esc: back".into() } else { " I VM C Cfg P Probe ? Help Q Quit".into() });
     let prompt = if s.get("prompt").is_empty() { "  Select: " } else { s.get("prompt") };
     let room = left_width.saturating_sub(prompt.chars().count()).max(1);
     let typed = app.input.chars().count();
@@ -390,6 +396,8 @@ fn draw(f: &mut Frame, app: &mut App) {
             } else {
                 middle.push(Middle::Text(" needs guest probe (P)".into(), Color::Gray));
             }
+            // From the program's own "@@M" metric lines: allocated RAM, policy in force, latencies.
+            for line in &s.app_lines { middle.push(Middle::Text(line.clone(), Color::Gray)); }
         }
         middle.push(Middle::Text(String::new(), Color::Gray));
         middle.push(Middle::Text(" VM HOST  hypervisor process".into(), Color::Cyan));
@@ -444,6 +452,7 @@ fn draw(f: &mut Frame, app: &mut App) {
 
     // ---- right column: live output with scrollback and the program input line
     let interactive = s.flag("interactive");
+    let has_input = interactive || s.flag("host_interactive"); // input line for the QNX and/or host program
     let mut wrapped: Vec<(String, Color)> = Vec::new();
     let mut push_wrapped = |text: &str, color: Color| {
         let chars: Vec<char> = text.chars().collect();
@@ -452,7 +461,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     };
     for (kind, text) in &app.log { push_wrapped(text, log_color(kind)); }
     if interactive && !s.get("partial").is_empty() { push_wrapped(s.get("partial"), Color::White); }
-    let input_rows = usize::from(interactive);
+    let input_rows = usize::from(has_input);
     let visible_rows = rows.saturating_sub(2 + input_rows);
     app.log_max_top = wrapped.len().saturating_sub(visible_rows);
     let start = match app.log_top { Some(top) => { let top = top.min(app.log_max_top); app.log_top = Some(top); top } None => app.log_max_top };
@@ -462,20 +471,21 @@ fn draw(f: &mut Frame, app: &mut App) {
     ];
     for (text, color) in wrapped.iter().skip(start).take(visible_rows) { right.push(styled(text.clone(), *color)); }
     let mut cursor = (prompt_row, (prompt.chars().count() + visible.chars().count()).min(left_width - 1));
-    if interactive {
+    if has_input {
         while right.len() < rows - 1 { right.push(Line::default()); }
-        let prefix = if app.focus_program { " INPUT > " } else { " [Tab] input > " };
+        let prefix = match app.focus { Focus::Program => " QNX INPUT > ", Focus::Host => " HOST INPUT > ", Focus::Menu => " [Tab] input > " };
         let room = right_width.saturating_sub(prefix.len()).max(1);
         let count = app.program_input.chars().count();
         let tail: String = app.program_input.chars().skip(count.saturating_sub(room)).collect();
         let text = cut(&format!("{prefix}{tail}"), right_width);
-        if app.focus_program { cursor = (rows - 1, right_x + text.chars().count()); }
+        if app.focus != Focus::Menu { cursor = (rows - 1, right_x + text.chars().count()); }
         right.push(styled(text, Color::Cyan));
     }
     f.render_widget(Paragraph::new(right), Rect::new(right_x as u16, 0, right_width as u16, rows as u16));
 
-    let status = if app.connected { " Ratatui front end  |  engine: menu.ps1 -Serve  |  Ctrl+C: stop task / quit" } else { " Ratatui front end  |  starting engine (menu.ps1 -Serve)..." };
-    f.render_widget(Paragraph::new(styled(cut(status, width), Color::DarkGray)), Rect::new(0, rows as u16, width as u16, 1));
+    // Status line from the engine: what runs, the active run and the achieved guest sampling rate.
+    let status = if app.connected { format!(" Ratatui | {}", s.get("status")) } else { " Ratatui front end  |  starting engine (menu.ps1 -Serve)...".to_string() };
+    f.render_widget(Paragraph::new(styled(cut(&status, width), Color::DarkGray)), Rect::new(0, rows as u16, width as u16, 1));
     f.set_cursor_position(((cursor.1.min(width - 1)) as u16, cursor.0 as u16));
 }
 
@@ -510,13 +520,24 @@ fn handle_key(app: &mut App, engine: &mut Engine, key: KeyEvent) {
     let page = app.height.saturating_sub(4).max(1);
     let tree = app.snap.flag("tree");
     if key.code == KeyCode::Tab {
-        if app.focus_program { app.focus_program = false; }
-        else if app.snap.flag("interactive") && !tree { app.focus_program = true; app.log_top = None; }
+        // menu -> QNX program -> host program -> menu, skipping what is not running.
+        let qnx = app.snap.flag("interactive") && !tree;
+        let host = app.snap.flag("host_interactive") && !tree;
+        app.focus = match app.focus {
+            Focus::Menu if qnx => Focus::Program,
+            Focus::Menu | Focus::Program if host => Focus::Host,
+            _ => Focus::Menu,
+        };
+        if app.focus != Focus::Menu { app.log_top = None; }
         return;
     }
-    if app.focus_program {
+    if app.focus != Focus::Menu {
         match key.code {
-            KeyCode::Enter => { let text = std::mem::take(&mut app.program_input); engine.send("program", &text); app.log_top = None; }
+            KeyCode::Enter => {
+                let text = std::mem::take(&mut app.program_input);
+                engine.send(if app.focus == Focus::Host { "hostinput" } else { "program" }, &text);
+                app.log_top = None;
+            }
             KeyCode::Backspace => { app.program_input.pop(); }
             KeyCode::Char(c) if app.program_input.len() < 2048 => app.program_input.push(c),
             _ => {}
@@ -553,7 +574,7 @@ fn main() -> io::Result<()> {
     };
     let mut app = App {
         snap: Snapshot::default(), connected: false, closed: false, quit: false, log: VecDeque::new(), log_top: None, log_max_top: 0,
-        input: String::new(), program_input: String::new(), focus_program: false, memory_open: true, page: 0, max_page: 0, height: 0, width: 0,
+        input: String::new(), program_input: String::new(), focus: Focus::Menu, memory_open: true, page: 0, max_page: 0, height: 0, width: 0,
     };
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
@@ -564,7 +585,9 @@ fn main() -> io::Result<()> {
                 match message {
                     Message::Frame(snapshot) => {
                         app.snap = snapshot; app.connected = true;
-                        if !app.snap.flag("interactive") { app.focus_program = false; app.program_input.clear(); }
+                        // The program being typed into has ended (or its input was closed).
+                        let gone = match app.focus { Focus::Program => !app.snap.flag("interactive"), Focus::Host => !app.snap.flag("host_interactive"), Focus::Menu => false };
+                        if gone { app.focus = Focus::Menu; app.program_input.clear(); }
                     }
                     Message::Log(kind, text) => app.add_log(&kind, &text),
                     Message::Closed => app.closed = true,

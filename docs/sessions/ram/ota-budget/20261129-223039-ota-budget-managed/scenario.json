@@ -1,0 +1,143 @@
+{
+  "mode": "managed",
+  "name": "ota-budget",
+  "pass": true,
+  "results": [
+    {
+      "actual": 8388645.0,
+      "metric": "ota_adaptive.bytes",
+      "op": "==",
+      "pass": true,
+      "value": 8388645.0,
+      "why": "the whole image is verified, including the last 37 bytes"
+    },
+    {
+      "actual": 3953109707.0,
+      "metric": "ota_adaptive.crc32",
+      "op": "==",
+      "pass": true,
+      "value": 3953109707.0,
+      "why": "the same CRC as the whole-buffer and streaming verifiers"
+    },
+    {
+      "actual": 2097152.0,
+      "metric": "ota_adaptive.limit_bytes",
+      "op": "==",
+      "pass": true,
+      "value": 2097152.0,
+      "why": "memgov told the process its 2 MiB budget"
+    },
+    {
+      "actual": 1282048.0,
+      "metric": "ota_adaptive.private_bytes",
+      "op": "<=",
+      "pass": true,
+      "value": 2097152.0,
+      "why": "QNX measures the process inside its budget while the buffer is resident"
+    },
+    {
+      "actual": 1.0,
+      "metric": "caps_by_source.rules",
+      "op": ">=",
+      "pass": true,
+      "value": 1.0,
+      "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+    }
+  ],
+  "session": "sessions\\20261129-223039-ota-budget-managed",
+  "summary": {
+    "caps": 1,
+    "caps_by_class": {
+      "background": 1
+    },
+    "caps_by_process": {
+      "ota-adaptive": 1
+    },
+    "caps_by_source": {
+      "rules": 1
+    },
+    "cluster_counter_source": "stream",
+    "cluster_frames": null,
+    "cluster_frames_late": null,
+    "cluster_frames_lost_to_memory": null,
+    "cluster_frames_on_time": null,
+    "cluster_on_time_percent": null,
+    "cluster_report_span_ns": null,
+    "cluster_stream_frames": null,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": null,
+    "decision_latency_p50_ns": null,
+    "decision_latency_p99_ns": null,
+    "decisions": 2,
+    "decisions_applied": 2,
+    "decisions_refused": 0,
+    "duration_ns": 12001346825,
+    "failed_allocations": {},
+    "forecast_abs_error_median_bytes": null,
+    "forecast_abs_error_p90_bytes": null,
+    "forecast_bias_median_bytes": null,
+    "forecast_checks": 0,
+    "free_trigger_latency_max_ns": null,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 0,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 16336253,
+    "memgov_cpu_percent_x1000": 136,
+    "memgov_lifetimes": 1,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3104768,
+    "memgov_restarts": 0,
+    "min_free_bytes": 873496576,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "observed_dry_run": false,
+    "optimizer_cycles": 3,
+    "optimizer_median_us": 3270,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_adaptive": {
+      "buffer_bytes": 720896,
+      "bytes": 8388645,
+      "crc32": 3953109707,
+      "limit_bytes": 2097152,
+      "memgov": "enforcing",
+      "private_bytes": 1282048,
+      "samples": 4,
+      "service_ns": 15146081,
+      "system_used_bytes": 198209536,
+      "within_limit": true
+    },
+    "ota_ram": null,
+    "ota_update_failed_allocations": 0,
+    "peak_noncritical_private_bytes": 1282048,
+    "peak_private": {
+      "ota-adaptive": 1282048
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "peak_reported_held": {},
+    "peak_used_bytes": 199782400,
+    "planners": {
+      "milp": 3
+    },
+    "reaction_decisions": 0,
+    "reaction_latency_max_ns": null,
+    "reaction_latency_p50_ns": null,
+    "reaction_latency_p99_ns": null,
+    "samples": 25,
+    "session": "20261129-223039-ota-budget-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 1,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 0,
+    "time_low_ns": 0,
+    "time_unobserved_ns": 0,
+    "uncaps": 0
+  },
+  "title": "The same OTA verification inside a 2 MiB budget",
+  "vm_after": "pages_free=0x349ea (841.914MB)"
+}

@@ -1,0 +1,138 @@
+[
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-footprint",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "actual": 10.870646766169154,
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "pass": true,
+        "value": 4.0,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "round": 1,
+    "session": "sessions\\20261129-205011-ota-footprint-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-footprint",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "actual": 10.870646766169154,
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "pass": true,
+        "value": 4.0,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "round": 2,
+    "session": "sessions\\20261129-205032-ota-footprint-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-footprint",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "actual": 10.870646766169154,
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "pass": true,
+        "value": 4.0,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "round": 3,
+    "session": "sessions\\20261129-205053-ota-footprint-managed"
+  },
+  {
+    "error": null,
+    "mode": "managed",
+    "name": "ota-footprint",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "actual": 10.870646766169154,
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "pass": true,
+        "value": 4.0,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "round": 4,
+    "session": "sessions\\20261129-205114-ota-footprint-managed"
+  }
+]

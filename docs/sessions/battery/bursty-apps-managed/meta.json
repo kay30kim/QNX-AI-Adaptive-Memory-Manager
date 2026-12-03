@@ -1,0 +1,88 @@
+{
+  "created_utc": "20261129-131407",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "nav-cache spikes 160 MiB, voice-assistant loads a 96 MiB inference buffer on every wake word, a browser wanders between 40 and 260 MiB. Nobody leaks: the normal apps must keep being served.",
+    "expect": [
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "metric": "caps_by_class.normal",
+        "op": "==",
+        "value": 0,
+        "why": "normal apps are never capped when nothing leaks"
+      },
+      {
+        "metric": "failed_allocations.voice-assistant",
+        "op": "==",
+        "value": 0,
+        "why": "the voice assistant always gets its inference buffer"
+      }
+    ],
+    "name": "bursty-apps",
+    "seconds": 60,
+    "title": "Bursty normal apps, no leak",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "nav-cache"
+      },
+      {
+        "args": [
+          "--pattern",
+          "periodic",
+          "--base-mib",
+          "24",
+          "--peak-mib",
+          "120",
+          "--period-s",
+          "7",
+          "--hold-s",
+          "2",
+          "--cooperative",
+          "1",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "voice-assistant"
+      },
+      {
+        "args": [
+          "--pattern",
+          "randomwalk",
+          "--base-mib",
+          "40",
+          "--peak-mib",
+          "260",
+          "--step-mib",
+          "40",
+          "--seed",
+          "7",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "browser"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

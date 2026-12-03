@@ -89,6 +89,7 @@ Color log_color(const std::string& kind) {
     if (kind == "cmd") return Color::Magenta;
     if (kind == "err") return Color::Red;
     if (kind == "ok") return Color::Green;
+    if (kind == "host") return Color::Yellow;
     return kGray;
 }
 Element line(const std::string& s, Color c) { return text(s) | color(c); }
@@ -185,9 +186,13 @@ Element chart_element(const ChartSpec& chart, int width, int height) {
     return vbox(std::move(rows));
 }
 
+// Where typed keys go: the menu prompt, the QNX program or the host program (Tab cycles).
+enum class Focus { Menu, Program, Host };
+
 struct Ui {
     std::string input, program_input;
-    bool focus_program = false, memory_open = true, quit = false, live = true;
+    Focus focus = Focus::Menu;
+    bool memory_open = true, quit = false, live = true;
     size_t log_top = 0, log_max_top = 0;
     int page = 0, max_page = 0, width = 0, height = 0;
 };
@@ -242,7 +247,7 @@ Element render(const EngineState& st, Ui& ui) {
     while (static_cast<int>(left.size()) < height - 7) left.emplace_back();
     left.push_back(tree ? std::string("  Up/Down move  Enter open  Esc back") : "  Page " + std::to_string(ui.page + 1) + "/" + std::to_string(ui.max_page + 1) + "  <-/-> programs");
     left.push_back(s.flag("recording") ? " T Tree M Panel H pidin G REC S SSH" : " T Tree M Panel H pidin G CSV S SSH");
-    left.push_back(tree ? " Enter: open/run .cpp   Esc: back" : " I VM C Cfg P Probe V Tools Q Quit");
+    left.push_back(tree ? " Enter: open/run   Esc: back" : " I VM C Cfg P Probe ? Help Q Quit");
     std::string prompt = s.get("prompt").empty() ? "  Select: " : s.get("prompt");
     size_t room = std::max<size_t>(1, left_width - u8len(prompt) - 1);
     std::string prompt_line = prompt + u8tail(ui.input, room);
@@ -262,7 +267,7 @@ Element render(const EngineState& st, Ui& ui) {
         else if (starts_with(value, "  ") && !body.empty() && std::isdigit(static_cast<unsigned char>(body[0])) && body.find(". ") != std::string::npos) c = Color::White;
         else for (const char* key : {"I VM", "T Tree", "Q Quit", "Select:", "Host/IP", "SSH user", "SSH port", "SSH command", "VM name", "Tree:"})
             if (starts_with(body, key)) { c = Color::Cyan; break; }
-        if (row == prompt_row && !ui.focus_program) left_rows.push_back(hbox({line(fit(value, left_width - 1), c), text(" ") | inverted}));
+        if (row == prompt_row && ui.focus == Focus::Menu) left_rows.push_back(hbox({line(fit(value, left_width - 1), c), text(" ") | inverted}));
         else left_rows.push_back(line(fit(value, left_width), c));
     }
     auto column_separator = [&] { return hbox({text(" "), separator() | color(kDark), text(" ")}); };
@@ -305,6 +310,8 @@ Element render(const EngineState& st, Ui& ui) {
                 add(" data " + s.get("program_data") + "  heap " + s.get("program_heap"));
                 add(" peak data " + s.get("program_peak_data") + "  heap " + s.get("program_peak_heap"));
             } else add(s.flag("probe") ? " waiting for pidin..." : " needs guest probe (P)");
+            // From the program's own "@@M" metric lines: allocated RAM, policy in force, latencies.
+            for (const auto& app_line : s.app_lines) add(app_line);
         }
         add("");
         add(" VM HOST  hypervisor process", Color::Cyan);
@@ -342,29 +349,31 @@ Element render(const EngineState& st, Ui& ui) {
 
     // ---- right column: live output with scrollback and the program input line
     bool interactive = s.flag("interactive");
+    bool has_input = interactive || s.flag("host_interactive");  // input line for the QNX and/or host program
     std::vector<std::pair<std::string, Color>> wrapped;
     for (const auto& entry : st.log)
         for (auto& piece : wrap(entry.text, right_width)) wrapped.emplace_back(std::move(piece), log_color(entry.kind));
     if (interactive && !s.get("partial").empty())
         for (auto& piece : wrap(s.get("partial"), right_width)) wrapped.emplace_back(std::move(piece), Color::White);
-    int visible_rows = std::max(0, rows - 2 - (interactive ? 1 : 0));
+    int visible_rows = std::max(0, rows - 2 - (has_input ? 1 : 0));
     ui.log_max_top = wrapped.size() > static_cast<size_t>(visible_rows) ? wrapped.size() - visible_rows : 0;
     if (!ui.live) ui.log_top = std::min(ui.log_top, ui.log_max_top);
     size_t start = ui.live ? ui.log_max_top : ui.log_top;
     Elements right = {line(ui.live ? " OUTPUT [LIVE]   Up/PgUp: history" : " OUTPUT [PAUSED] End: live", Color::Cyan),
                       line(std::string(std::min(right_width, 40), '-'), Color::Cyan)};
     for (size_t i = start; i < std::min(wrapped.size(), start + visible_rows); ++i) right.push_back(line(wrapped[i].first, wrapped[i].second));
-    if (interactive) {
+    if (has_input) {
         while (static_cast<int>(right.size()) < rows - 1) right.push_back(text(""));
-        std::string prefix = ui.focus_program ? " INPUT > " : " [Tab] input > ";
+        std::string prefix = ui.focus == Focus::Program ? " QNX INPUT > " : ui.focus == Focus::Host ? " HOST INPUT > " : " [Tab] input > ";
         std::string value = u8take(prefix + u8tail(ui.program_input, std::max<size_t>(1, right_width - prefix.size() - 1)), right_width - 1);
         Elements input = {line(value, Color::Cyan)};
-        if (ui.focus_program) input.push_back(text(" ") | inverted);
+        if (ui.focus != Focus::Menu) input.push_back(text(" ") | inverted);
         right.push_back(hbox(std::move(input)));
     }
     columns.push_back(vbox(std::move(right)) | size(WIDTH, EQUAL, right_width));
 
-    std::string status = st.connected ? " FTXUI front end  |  engine: menu.ps1 -Serve  |  Ctrl+C: stop task / quit" : " FTXUI front end  |  starting engine (menu.ps1 -Serve)...";
+    // Status line from the engine: what runs, the active run and the achieved guest sampling rate.
+    std::string status = st.connected ? " FTXUI | " + s.get("status") : " FTXUI front end  |  starting engine (menu.ps1 -Serve)...";
     return vbox({hbox(std::move(columns)) | size(HEIGHT, EQUAL, rows), line(u8take(status, width), kDark)});
 }
 
@@ -393,12 +402,16 @@ void handle(const Event& event, Ui& ui, Engine& engine, const Snapshot& s) {
     size_t page = static_cast<size_t>(std::max(1, ui.height - 4));
     bool tree = s.flag("tree");
     if (event == Event::Tab) {
-        if (ui.focus_program) ui.focus_program = false;
-        else if (s.flag("interactive") && !tree) { ui.focus_program = true; ui.live = true; }
+        // menu -> QNX program -> host program -> menu, skipping what is not running.
+        bool qnx = s.flag("interactive") && !tree, host = s.flag("host_interactive") && !tree;
+        if (ui.focus == Focus::Menu && qnx) ui.focus = Focus::Program;
+        else if (ui.focus != Focus::Host && host) ui.focus = Focus::Host;
+        else ui.focus = Focus::Menu;
+        if (ui.focus != Focus::Menu) ui.live = true;
         return;
     }
-    if (ui.focus_program) {
-        if (event == Event::Return) { engine.send("program", ui.program_input); ui.program_input.clear(); ui.live = true; }
+    if (ui.focus != Focus::Menu) {
+        if (event == Event::Return) { engine.send(ui.focus == Focus::Host ? "hostinput" : "program", ui.program_input); ui.program_input.clear(); ui.live = true; }
         else if (event == Event::Backspace) { if (!ui.program_input.empty()) ui.program_input = u8take(ui.program_input, u8len(ui.program_input) - 1); }
         else if (event.is_character() && ui.program_input.size() < 2048) ui.program_input += event.character();
         return;
@@ -447,7 +460,9 @@ int main() {
     bool closed = false;
     auto renderer = Renderer([&] {
         std::lock_guard<std::mutex> lock(state->mu);
-        if (!state->snap.flag("interactive")) { ui.focus_program = false; ui.program_input.clear(); }
+        // The program being typed into has ended (or its input was closed).
+        bool gone = (ui.focus == Focus::Program && !state->snap.flag("interactive")) || (ui.focus == Focus::Host && !state->snap.flag("host_interactive"));
+        if (gone) { ui.focus = Focus::Menu; ui.program_input.clear(); }
         return render(*state, ui);
     });
     auto component = CatchEvent(renderer, [&](Event event) {

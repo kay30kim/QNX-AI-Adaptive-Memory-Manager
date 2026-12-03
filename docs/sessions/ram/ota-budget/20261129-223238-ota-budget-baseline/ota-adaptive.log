@@ -1,0 +1,1 @@
+{"strategy":"adaptive","pid":84369439,"bytes":8388645,"crc32":3953109707,"buffer_bytes":8388645,"resident_from_ns":63300307620351,"resident_until_ns":63302308966302,"service_ns":25895022,"memgov":"dry-run","limit_bytes":0,"policy_private_bytes":557056}

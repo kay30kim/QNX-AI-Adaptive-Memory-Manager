@@ -1,0 +1,58 @@
+{
+  "created_utc": "20261129-131726",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "ipc-broker leaks 20 MiB/s of shared-memory objects. Per-process accounting (PRIVATE_MEM) does not see shared mappings and RLIMIT_DATA does not cap them, so memgov's leak rule and caps are blind; this run records what still protects the critical process (free-RAM levels, tiers, the last-resort kill).",
+    "expect": [
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "value": 33554432,
+        "why": "the shared-memory leak is stopped before RAM runs out"
+      },
+      {
+        "metric": "peak_private.ipc-broker",
+        "op": "<=",
+        "value": 16777216,
+        "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+      }
+    ],
+    "name": "shm-gap",
+    "seconds": 45,
+    "title": "Known gap: a leak through shared memory",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--pattern",
+          "shm-leak",
+          "--base-mib",
+          "4",
+          "--rate-mib",
+          "20",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "ipc-broker"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}

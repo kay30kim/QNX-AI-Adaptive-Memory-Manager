@@ -1,0 +1,120 @@
+{
+  "mode": "managed",
+  "name": "ota-footprint",
+  "pass": true,
+  "results": [
+    {
+      "actual": 8388645.0,
+      "metric": "ota_ram.bytes",
+      "op": "==",
+      "pass": true,
+      "value": 8388645.0,
+      "why": "both strategies consume the complete image including the last 37 bytes"
+    },
+    {
+      "actual": 3953109707.0,
+      "metric": "ota_ram.crc32",
+      "op": "==",
+      "pass": true,
+      "value": 3953109707.0,
+      "why": "both produce the fixture CRC independently verified with zlib"
+    },
+    {
+      "actual": 10.870646766169154,
+      "metric": "ota_ram.private_factor",
+      "op": ">=",
+      "pass": true,
+      "value": 4.0,
+      "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+    }
+  ],
+  "session": "sessions\\20261129-205011-ota-footprint-managed",
+  "summary": {
+    "caps": 0,
+    "caps_by_class": {},
+    "caps_by_process": {},
+    "caps_by_source": {},
+    "cluster_counter_source": "stream",
+    "cluster_frames": null,
+    "cluster_frames_late": null,
+    "cluster_frames_lost_to_memory": null,
+    "cluster_frames_on_time": null,
+    "cluster_on_time_percent": null,
+    "cluster_report_span_ns": null,
+    "cluster_stream_frames": null,
+    "control_fallbacks": 0,
+    "control_recoveries": 0,
+    "decision_latency_max_ns": 16808434,
+    "decision_latency_p50_ns": 3082612,
+    "decision_latency_p99_ns": 16808434,
+    "decisions": 2,
+    "decisions_applied": 2,
+    "decisions_refused": 0,
+    "duration_ns": 11988809067,
+    "failed_allocations": {},
+    "free_trigger_latency_max_ns": null,
+    "leak_frozen_after_ns": null,
+    "lease_fallbacks": 0,
+    "level_changes": 0,
+    "media_indexer_failed_allocations": 0,
+    "memgov_cpu_ns": 147498551,
+    "memgov_cpu_percent_x1000": 1230,
+    "memgov_mode": "enforcing",
+    "memgov_private_bytes_max": 3100672,
+    "memgov_restarts": 0,
+    "min_free_bytes": 865832960,
+    "nav_cache_drops": 0,
+    "nav_cache_released_bytes": 0,
+    "observed_dry_run": false,
+    "optimizer_cycles": 2,
+    "optimizer_median_us": 4259,
+    "optimizer_proposals": 0,
+    "optimizer_sent": 0,
+    "ota_ram": {
+      "bytes": 8388645,
+      "crc32": 3953109707,
+      "private_factor": 10.870646766169154,
+      "saved_bytes": 8126464,
+      "saved_percent": 90.80091533180779,
+      "stream": {
+        "buffer_bytes": 262144,
+        "bytes": 8388645,
+        "crc32": 3953109707,
+        "private_bytes": 823296,
+        "samples": 4,
+        "service_ns": 53298802
+      },
+      "whole": {
+        "buffer_bytes": 8388645,
+        "bytes": 8388645,
+        "crc32": 3953109707,
+        "private_bytes": 8949760,
+        "samples": 4,
+        "service_ns": 58948501
+      }
+    },
+    "ota_update_failed_allocations": 0,
+    "peak_private": {
+      "ota-stream": 823296,
+      "ota-whole": 8949760
+    },
+    "peak_private_media_indexer": 0,
+    "peak_private_nav_cache": 0,
+    "peak_private_ota_update": 0,
+    "planners": {
+      "milp": 2
+    },
+    "samples": 25,
+    "session": "20261129-205011-ota-footprint-managed",
+    "stale_limits_cleared": 0,
+    "terminations": 0,
+    "tier_assignments": 2,
+    "tier_changes_by_request": 0,
+    "time_critical_ns": 0,
+    "time_low_ns": 0,
+    "time_unobserved_ns": 0,
+    "uncaps": 0
+  },
+  "title": "OTA verification with a bounded working buffer",
+  "vm_after": "pages_free=0x349fa (841.976MB)"
+}

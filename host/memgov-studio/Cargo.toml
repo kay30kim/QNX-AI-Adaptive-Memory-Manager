@@ -1,0 +1,27 @@
+[package]
+name = "memgov-studio"
+version = "0.2.0"
+edition = "2021"
+description = "Host viewer, recorder, policy solver and fallback controller for memgov on QNX 8.0"
+default-run = "memgov-studio"
+license = "MIT"
+
+[[bin]]
+name = "memgov-shadow"
+path = "src/shadow_main.rs"
+
+[features]
+default = ["highs"]
+# HiGHS (MIT, C++) is the MILP solver. It is built from source with CMake and a C++ compiler.
+highs = ["good_lp/highs"]
+# Pure-Rust fallback for machines without CMake: `cargo build --release --no-default-features --features microlp`
+microlp = ["good_lp/microlp"]
+
+[dependencies]
+serde_json = "1"
+good_lp = { version = "1.15", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

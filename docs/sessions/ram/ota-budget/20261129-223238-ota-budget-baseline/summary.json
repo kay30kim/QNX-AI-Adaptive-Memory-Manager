@@ -1,0 +1,15 @@
+{
+  "decisions": 2,
+  "duration_ns": 14655556778,
+  "ended_utc": "20261129-223252",
+  "extra": {
+    "mode": "baseline",
+    "pass": true,
+    "scenario": "ota-budget",
+    "stopped": "scenario"
+  },
+  "first_t_ns": 63297684493058,
+  "last_t_ns": 63312340049836,
+  "records": 64,
+  "samples": 25
+}

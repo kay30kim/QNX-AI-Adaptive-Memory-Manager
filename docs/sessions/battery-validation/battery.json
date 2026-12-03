@@ -1,0 +1,723 @@
+[
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "ota-footprint",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_ram.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "both strategies consume the complete image including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_ram.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "both produce the fixture CRC independently verified with zlib"
+      },
+      {
+        "actual": 10.870646766169154,
+        "metric": "ota_ram.private_factor",
+        "op": ">=",
+        "pass": true,
+        "value": 4.0,
+        "why": "the streamed verifier uses at most a quarter of the resident private bytes at the measured plateau"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040546-ota-footprint-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": false,
+    "mode": "baseline",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040607-ota-budget-baseline",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "ota-budget",
+    "pass": true,
+    "results": [
+      {
+        "actual": 8388645.0,
+        "metric": "ota_adaptive.bytes",
+        "op": "==",
+        "pass": true,
+        "value": 8388645.0,
+        "why": "the whole image is verified, including the last 37 bytes"
+      },
+      {
+        "actual": 3953109707.0,
+        "metric": "ota_adaptive.crc32",
+        "op": "==",
+        "pass": true,
+        "value": 3953109707.0,
+        "why": "the same CRC as the whole-buffer and streaming verifiers"
+      },
+      {
+        "actual": 2097152.0,
+        "metric": "ota_adaptive.limit_bytes",
+        "op": "==",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "memgov told the process its 2 MiB budget"
+      },
+      {
+        "actual": 1282048.0,
+        "metric": "ota_adaptive.private_bytes",
+        "op": "<=",
+        "pass": true,
+        "value": 2097152.0,
+        "why": "QNX measures the process inside its budget while the buffer is resident"
+      },
+      {
+        "actual": 1.0,
+        "metric": "caps_by_source.rules",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the budget was enforced with RLIMIT_DATA, not only announced"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040627-ota-budget-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": false,
+    "mode": "baseline",
+    "name": "cockpit",
+    "pass": true,
+    "results": [],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040647-cockpit-baseline",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "cockpit",
+    "pass": true,
+    "results": [
+      {
+        "actual": 1.0,
+        "metric": "caps_by_process.media-indexer",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the leaking process actually gets capped"
+      },
+      {
+        "actual": 524288000.0,
+        "metric": "peak_reported_held.ota-update",
+        "op": ">=",
+        "pass": true,
+        "value": 16777216.0,
+        "why": "the competing OTA workload reached its allocation phase"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 248233984.0,
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "pass": true,
+        "value": 67108864.0,
+        "why": "at least half the 128 MiB reserve stays free"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040758-cockpit-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": false,
+    "mode": "rules",
+    "name": "slow-leak",
+    "pass": true,
+    "results": [],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-040909-slow-leak-rules",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "slow-leak",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "caps_by_process.hmi-app",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the growing HMI received a budget"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 2.0,
+        "metric": "caps_by_source.solver",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the planner budgets the slow leak (memgov's leak rule never fires)"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041049-slow-leak-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "bursty-apps",
+    "pass": true,
+    "results": [
+      {
+        "actual": 125829120.0,
+        "metric": "peak_reported_held.voice-assistant",
+        "op": ">=",
+        "pass": true,
+        "value": 100663296.0,
+        "why": "the voice burst actually occurred"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "caps_by_class.normal",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "normal apps are never capped when nothing leaks"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.voice-assistant",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the voice assistant always gets its inference buffer"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041229-bursty-apps-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "ota-under-load",
+    "pass": true,
+    "results": [
+      {
+        "actual": 314572800.0,
+        "metric": "peak_reported_held.map-updater",
+        "op": ">=",
+        "pass": true,
+        "value": 268435456.0,
+        "why": "the map update consumed at least 256 MiB"
+      },
+      {
+        "actual": 123731968.0,
+        "metric": "peak_reported_held.ota-update",
+        "op": ">=",
+        "pass": true,
+        "value": 16777216.0,
+        "why": "the OTA burst actually used memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.camera-pipeline",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical camera never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041341-ota-under-load-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "slow-growth",
+    "pass": true,
+    "results": [
+      {
+        "actual": 123731968.0,
+        "metric": "peak_reported_held.telemetry-logger",
+        "op": ">=",
+        "pass": true,
+        "value": 104857600.0,
+        "why": "the uncapped logger actually grew past 100 MiB"
+      },
+      {
+        "actual": 0.0,
+        "metric": "caps_by_process.telemetry-logger",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "slow legitimate growth is never capped"
+      },
+      {
+        "actual": 0.0,
+        "metric": "failed_allocations.telemetry-logger",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the logger never fails an allocation"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041441-slow-growth-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "shm-gap",
+    "pass": true,
+    "results": [
+      {
+        "actual": 606076928.0,
+        "metric": "peak_reported_held.ipc-broker",
+        "op": ">=",
+        "pass": true,
+        "value": 268435456.0,
+        "why": "the broker held at least 256 MiB in shared objects"
+      },
+      {
+        "actual": 289.0,
+        "metric": "failed_allocations.ipc-broker",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "allocation pressure eventually stopped further growth"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 265142272.0,
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "pass": true,
+        "value": 33554432.0,
+        "why": "the shared-memory leak is stopped before RAM runs out"
+      },
+      {
+        "actual": 585728.0,
+        "metric": "peak_private.ipc-broker",
+        "op": "<=",
+        "pass": true,
+        "value": 16777216.0,
+        "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041551-shm-gap-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "fallback-drill",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "control_fallbacks",
+        "op": ">=",
+        "pass": true,
+        "value": 2.0,
+        "why": "advisor -> solver and solver -> rules both happen"
+      },
+      {
+        "actual": 2.0,
+        "metric": "control_recoveries",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the ladder climbs back after the faults clear"
+      },
+      {
+        "actual": 2.0,
+        "metric": "lease_fallbacks",
+        "op": ">=",
+        "pass": true,
+        "value": 2.0,
+        "why": "memgov falls back when the lease is released and when it expires"
+      },
+      {
+        "actual": 1.0,
+        "metric": "memgov_restarts",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "memgov-guard restarts the hung memgov"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041646-fallback-drill-managed",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "plain",
+    "name": "ram-contract",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 95.7,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 85.2,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041827-ram-contract-plain",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "static",
+    "name": "ram-contract",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 82.4,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 95.7,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-041937-ram-contract-static",
+    "total_bytes": 1073278976
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "adaptive",
+    "name": "ram-contract",
+    "pass": true,
+    "results": [
+      {
+        "actual": 2.0,
+        "metric": "tile_services",
+        "op": "==",
+        "pass": true,
+        "value": 2.0,
+        "why": "both elastic services reported their contract numbers"
+      },
+      {
+        "actual": 0.0,
+        "metric": "tile_services_incomplete",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "every scheduled request was answered: the same useful work"
+      },
+      {
+        "actual": 91.9,
+        "metric": "tile_service_mean_us.map-tiles",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "map answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 85.2,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "op": "<=",
+        "pass": true,
+        "value": 500.0,
+        "why": "media answers cost at most 0.5 ms of CPU on average"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_prealloc_failed",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "its frame buffers were allocated before any elastic memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 0.0,
+        "metric": "terminations",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "nothing is killed to make room"
+      },
+      {
+        "actual": 0.0,
+        "metric": "reclaim_over_credit",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "memgov never credited more than a donor really released"
+      }
+    ],
+    "round": 1,
+    "session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261130-042047-ram-contract-adaptive",
+    "total_bytes": 1073278976
+  }
+]

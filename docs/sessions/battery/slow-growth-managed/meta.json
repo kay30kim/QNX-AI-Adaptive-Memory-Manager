@@ -1,0 +1,71 @@
+{
+  "created_utc": "20261129-131616",
+  "git_commit": "5cd2b2a4cb885f505350a790a5cfa50db4795d1a",
+  "mode": "scenario",
+  "scenario": {
+    "config": "memgov-battery.conf",
+    "description": "telemetry-logger buffers records at 3 MiB/s and flushes at 120 MiB, with plenty of RAM free. Neither the leak rule nor the planner should cap it.",
+    "expect": [
+      {
+        "metric": "caps_by_process.telemetry-logger",
+        "op": "==",
+        "value": 0,
+        "why": "slow legitimate growth is never capped"
+      },
+      {
+        "metric": "failed_allocations.telemetry-logger",
+        "op": "==",
+        "value": 0,
+        "why": "the logger never fails an allocation"
+      },
+      {
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "value": 0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "name": "slow-growth",
+    "seconds": 60,
+    "title": "Legitimate slow growth (no false positives)",
+    "workloads": [
+      {
+        "args": [
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "cluster"
+      },
+      {
+        "args": [
+          "--pattern",
+          "steady",
+          "--base-mib",
+          "48",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "camera-pipeline"
+      },
+      {
+        "args": [
+          "--pattern",
+          "sawtooth",
+          "--base-mib",
+          "8",
+          "--peak-mib",
+          "120",
+          "--rate-mib",
+          "3",
+          "--seconds",
+          "{seconds}"
+        ],
+        "name": "telemetry-logger"
+      }
+    ]
+  },
+  "scenario_mode": "managed",
+  "target": "root@192.168.56.101:22",
+  "tool": "memgov-studio",
+  "version": "0.2.0"
+}
