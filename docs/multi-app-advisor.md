@@ -133,9 +133,10 @@ startup, controlled operation and the final rules-only period. They must not be
 reported as an AI-versus-solver speedup or memory saving. Applying a synthetic cap
 does not establish an OpenAI benefit.
 
-After this implementation, Step 15 still needs representative pressure patterns,
-repeated multi-application comparisons, long runs and evidence that an accepted
-real AI policy improves measured memory without violating service requirements.
+Step 15 now has a [multi-app campaign](multi-app-benchmark.md) covering steady,
+burst and pressure patterns and three planned 10-minute runs. Its latest run is
+incomplete after Modern Standby failures and a low-battery stop; long runs and
+evidence that a real AI policy improves memory without service regression remain.
 The separate Step 9 service-time target also remains open. Arbitrary third-party
 applications need their own health reporting and cooperative cache/buffer hooks;
 the three test executables do not make every QNX application adaptive.

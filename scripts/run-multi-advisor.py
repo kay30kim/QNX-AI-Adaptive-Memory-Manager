@@ -34,11 +34,14 @@ def configs():
             for i, (name, blocks) in enumerate(zip(APPS, (32, 128, 192)))}
 
 
-def commands(cfg):
+def commands(cfg, pressure=None, compact_logs=False):
     lines = ['#!/bin/sh', lab.SERIAL_DRIVER, 'waitfor /dev/ser1 10',
              '/proc/boot/memgov -i 1000 -c /proc/boot/memgov-multi.conf -s /dev/shmem/state > /dev/shmem/memgov.log 2>&1 &',
              'sleep 2', '/proc/boot/memgovctl stream 1000 --commands --serial-raw < /dev/ser1 > /dev/ser1 2>&1 &',
              'stream_pid=$!', 'sleep 1']
+    if pressure:
+        flags = ' '.join(f'--{k.replace("_", "-")} {v}' for k,v in pressure.items())
+        lines += [f'/proc/boot/pressure-load {flags} > /dev/shmem/pressure.log 2>&1 &', 'pressure_pid=$!']
     for index, (name, options) in enumerate(cfg.items()):
         flags = ' '.join(f'--{k.replace("_", "-")} {v}' for k, v in options.items())
         # A fixed, closed set of names and options; no shell input from the API.
@@ -46,10 +49,16 @@ def commands(cfg):
                   f'app_{index}=$!']
     for index, name in enumerate(cfg):
         lines += [f'wait $app_{index}', f'echo MULTI_DONE:{name}:$? > /dev/ser1']
+    if pressure:
+        lines += ['wait $pressure_pid', 'echo PRESSURE_DONE:$? > /dev/ser1']
     lines += ['sleep 4', 'kill -TERM $stream_pid', 'wait $stream_pid', 'sleep 1']
     for name in cfg:
-        lines += [f'echo MULTI_LOG_BEGIN:{name} > /dev/ser1', f'cat /dev/shmem/{name}.log > /dev/ser1',
+        export = "grep -v '^@@CACHE state=running '" if compact_logs else 'cat'
+        lines += [f'echo MULTI_LOG_BEGIN:{name} > /dev/ser1', f'{export} /dev/shmem/{name}.log > /dev/ser1',
                   f'echo MULTI_LOG_END:{name} > /dev/ser1']
+    if pressure:
+        lines += ['echo PRESSURE_LOG_BEGIN > /dev/ser1', 'cat /dev/shmem/pressure.log > /dev/ser1',
+                  'echo PRESSURE_LOG_END > /dev/ser1']
     return lines + ['echo MULTI_FINISHED > /dev/ser1', 'sleep 20']
 
 
@@ -116,24 +125,33 @@ class Drill:
 def run(args):
     key = '' if args.no_api or args.fault_drill else os.environ.get('OPENAI_API_KEY','').strip()
     analysis.require(args.no_api or args.fault_drill or key, 'OPENAI_API_KEY is missing')
-    out = ROOT/'measurements/multi-advisor'/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
+    out = getattr(args, 'out', None) or ROOT/'measurements/multi-advisor'/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
     out.mkdir(parents=True)
-    cfg = configs()
+    cfg = copy.deepcopy(getattr(args, 'configs', None) or configs())
+    pressure = getattr(args, 'pressure', None)
+    rules_only = getattr(args, 'rules_only', False)
+    control_seconds = getattr(args, 'control_seconds', 40)
+    timeout = getattr(args, 'timeout', 110)
+    compact_logs = getattr(args, 'compact_logs', False)
     paths = [ROOT/p for p in ('host/multi_advisor.py','host/live_advisor.py','scripts/run-multi-advisor.py',
              'scripts/run-live-advisor.py','host/qemu_serial.py','host/openai_shadow.py',
              'host/qnx_shadow_compare.py','host/advisor_contract.py','host/recording_io.py','config/memgov-multi.conf')]
-    paths += [ROOT/'.build/qnx'/n for n in ('memgov','memgovctl','memory_workload')]
+    # Keep one fingerprint across normal and pressure runs in a campaign.
+    paths += [ROOT/'.build/qnx'/n for n in ('memgov','memgovctl','memory_workload','memload')]
     paths += [compare.DEFAULT_EVALUATOR]
-    report = {'step':16, 'mode':'synthetic_fault_drill' if args.fault_drill else 'solver_only' if args.no_api else 'solver_openai',
+    report = {'step':16, 'mode':'rules_only' if rules_only else 'synthetic_fault_drill' if args.fault_drill else 'solver_only' if args.no_api else 'solver_openai',
               'applications':cfg, 'classes':APPS, 'checks':{}, 'passed':False,
               'measured_ai_superiority':False, 'synthetic_faults':args.fault_drill,
-              'control_window_seconds':40, 'sample_interval_ms':1000,
+              'control_window_seconds':control_seconds, 'sample_interval_ms':1000, 'pressure':pressure,
+              'compact_logs':compact_logs,
               'inputs_sha256':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
     publish(out/'report.json', report)
     print(f'Live view: {out / "status.html"}\nMaximum API requests: {1 if key else 0}', flush=True)
     aliases = {n:ROOT/'.build/qnx/memory_workload' for n in APPS}
     aliases['memgov-multi.conf'] = ROOT/'config/memgov-multi.conf'
-    lab.build_guest(out, 0, commands=commands(cfg), extra_files=aliases)
+    if pressure:
+        aliases['pressure-load'] = ROOT/'.build/qnx/memload'
+    lab.build_guest(out, 0, commands=commands(cfg, pressure, compact_logs), extra_files=aliases)
     link = lab.SerialGuest(args.qemu, out, compare.without_key())
     incoming, overflow = queue.Queue(4096), threading.Event()
     def read():
@@ -153,6 +171,9 @@ def run(args):
     reader.start()
     c = MultiController(link.send, out, key=key, model=args.model, max_requests=1 if key else 0)
     c.synthetic = args.fault_drill
+    if rules_only:
+        c.enabled = False
+        c.phase, c.reason = 'rules', 'Configured QNX rules; no solver or API control'
     c.view()
     if not args.no_browser:
         webbrowser.open((out/'status.html').as_uri())
@@ -160,20 +181,32 @@ def run(args):
     logs = {n:[] for n in APPS}
     exits, captured, records = {}, set(), []
     capture = None
+    pressure_lines, pressure_capture, pressure_exit, pressure_complete = [], False, None, False
     checks = report['checks']
     checks.update(uninterrupted_telemetry=True, critical_never_capped=True, shutdown_restored_while_apps_alive=False)
     began, ready_at, stop_at, last_seq = time.monotonic(), None, None, None
     finished = False
+    progress_at = began+30
     try:
         with (out/'stream.ndjson').open('w', encoding='utf-8') as stream:
-            while time.monotonic()-began < 110 and link.proc.poll() is None:
+            while time.monotonic()-began < timeout and link.proc.poll() is None:
                 analysis.require(not overflow.is_set(), 'Telemetry queue/line overflow')
                 try:
                     line = incoming.get(timeout=.025)
                 except queue.Empty:
                     line = ''
                 record = {}
-                if line.startswith('MULTI_DONE:'):
+                if line.startswith('PRESSURE_DONE:'):
+                    analysis.require(pressure_exit is None, 'Duplicate pressure completion')
+                    pressure_exit = int(line.split(':')[1])
+                elif line == 'PRESSURE_LOG_BEGIN':
+                    pressure_capture = True
+                elif line == 'PRESSURE_LOG_END':
+                    pressure_complete = pressure_capture
+                    pressure_capture = False
+                elif pressure_capture:
+                    pressure_lines.append(line)
+                elif line.startswith('MULTI_DONE:'):
                     _, name, code = line.split(':')
                     analysis.require(name in APPS and name not in exits, 'Invalid/duplicate completion')
                     exits[name] = int(code)
@@ -214,13 +247,21 @@ def run(args):
                     c.log('all_applications_ready', applications=list(APPS))
                 if drill and not c.closed:
                     drill.tick(c, record)
-                if not c.closed and ((ready_at and time.monotonic()-ready_at >= 40)
+                if not c.closed and ((ready_at and time.monotonic()-ready_at >= control_seconds)
                                      or (drill and drill.stage==4) or exits):
                     stop_at = c.sample['t_ns'] if c.sample else None
                     c.close()
                 if c.closed and members(c.sample) and restored(c.sample) and c.sample['t_ns'] > (stop_at or 0):
                     checks['shutdown_restored_while_apps_alive'] = True
                 c.tick()
+                if time.monotonic() >= progress_at:
+                    print(f'  progress {int(time.monotonic()-began)}s; phase={c.phase}; '
+                          f'app requests='+','.join(str(c.health.get(p['pid'],{}).get('requests',0))
+                          for p in (members(c.sample) or {}).values()), flush=True)
+                    progress_at += 30
+    except KeyboardInterrupt:
+        report['interrupted'] = True
+        checks['runner_completed_without_interruption'] = False
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         # Never include transport exception text, which may contain credentials.
         report['error_type'] = type(e).__name__
@@ -235,14 +276,18 @@ def run(args):
             publish(out/f'{name}.log', '\n'.join(logs[name])+'\n')
         checks['all_apps_completed'] = finished and captured==set(APPS) and exits==dict.fromkeys(APPS,0)
         checks['all_apps_healthy_before_control'] = ready_at is not None
-        checks['shared_solver_applied'] = c.stats['solver_confirmed'] > 0
+        checks['shared_solver_applied'] = c.stats['solver_confirmed'] > 0 if not rules_only else c.stats['solver_confirmed']==0
         metrics = {}
         for name in APPS:
             try:
                 metrics[name] = analysis.workload_summary('\n'.join(logs[name]), cfg[name])
                 checks[name+'_requests_integrity_cleanup'] = True
-            except ValueError:
+            except ValueError as error:
                 checks[name+'_requests_integrity_cleanup'] = False
+                report.setdefault('workload_errors', {})[name] = str(error)
+        if pressure:
+            publish(out/'pressure.log', '\n'.join(pressure_lines)+'\n')
+            checks['pressure_workload_completed'] = pressure_complete and pressure_exit == 0
         if drill:
             checks.update(drill.checks)
             checks['fault_drill_finished'] = drill.stage == 4
@@ -255,7 +300,9 @@ def run(args):
                 {m['name']:m['class'] for m in contract.load(p)['observation']['models']} == APPS for p in out.glob('api-*/request.json'))
             checks['api_usage_available'] = report['api']['usage_unknown_requests'] == 0
         events = [contract.parse_json(line) for line in (out/'events.ndjson').read_text(encoding='utf-8').splitlines()]
-        report.update(stats=c.stats, applications_metrics=metrics, api_requests=c.requests,
+        report.update(stats={**c.stats, 'ai_trials_completed':sum(e['event']=='trial_completed' for e in events)},
+                      applications_metrics=metrics, api_requests=c.requests,
+                      controller_events=events, elapsed_host_s=time.monotonic()-began,
                       ai_rejection_reasons=[e['reason'] for e in events if e['event']=='ai_rejected'],
                       passed=all(checks.values()))
         publish(out/'report.json', report)
