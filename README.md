@@ -416,7 +416,7 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 
 ## Documentation
 
-- [docs/policy-benchmark.md](docs/policy-benchmark.md): Step 15 repeated, matched QNX rules/solver/OpenAI measurements, RAM/latency charts, API token accounting, and explicit evidence limits.
+- [docs/policy-benchmark.md](docs/policy-benchmark.md): Step 15 matched QNX rules/solver/OpenAI measurements, live browser dashboard, RAM/latency charts, API accounting, and explicit evidence limits.
 - [docs/live-advisor.md](docs/live-advisor.md): Step 14 solver-first live QNX control, asynchronous OpenAI proposals, guarded trials, rollback, and an updating local status page.
 - [docs/qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): Step 13 captured/recorded QNX comparison, shared Rust scoring, and the original 16-step roadmap; no proposed policy is applied by that command.
 - [docs/openai-shadow.md](docs/openai-shadow.md): one-shot OpenAI shadow requests, key setup, offline tests and audit reports; no policy application.

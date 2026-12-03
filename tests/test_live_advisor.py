@@ -9,7 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'host'))
 import advisor_contract as contract
-from live_advisor import Controller, Worker, acceptance, fresh_candidate, command_for
+from live_advisor import Controller, Worker, acceptance, fresh_candidate, command_for, stream_sequence
+from recording_io import open_recording
 
 
 def sample(t=10_000_000_000):
@@ -168,6 +169,35 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(self.c.enabled)
         self.assertFalse(self.c.lease_wanted)
         self.assertEqual(self.c.reason,'telemetry_sequence_gap')
+
+    def test_hello_cursor_is_not_a_stream_record_before_backlog(self):
+        self.c.ingest({'type':'hello','version':4,'seq':15})
+        self.assertIsNone(self.c.last_seq)
+        self.c.ingest({'type':'event','kind':'report','seq':1})
+        self.c.ingest({'type':'hello','version':4,'seq':22})
+        self.c.ingest({'type':'event','kind':'report','seq':2})
+        self.assertEqual(self.c.last_seq,2)
+        self.assertTrue(self.c.enabled)
+        self.assertEqual(self.c.stats['rollbacks'],0)
+        self.assertEqual(stream_sequence({'type':'decision','seq':3}),3)
+        self.assertIsNone(stream_sequence({'type':'reply','seq':100}))
+
+    def test_viewer_read_does_not_interrupt_live_status_publication(self):
+        self.c.view()
+        path = self.c.out/'status.json'
+        with open_recording(path) as reader:
+            previous = json.load(reader)
+            self.c.reason = 'new live state'
+            self.c.view()
+            self.assertNotEqual(previous['reason'],self.c.reason)
+            self.assertEqual(json.loads(path.read_text())['reason'],self.c.reason)
+        self.assertTrue(self.c.enabled)
+
+    def test_overflow_still_disables_control_even_with_contiguous_sequence(self):
+        self.c.ingest({'type':'event','kind':'report','seq':1})
+        self.c.ingest({'type':'overflow','seq':2,'lost':'sample'})
+        self.assertFalse(self.c.enabled)
+        self.assertEqual(self.c.reason,'telemetry_overflow')
 
     def test_unexpected_lease_loss_clears_trial_instead_of_reasserting_ai(self):
         self.confirm('advisor')

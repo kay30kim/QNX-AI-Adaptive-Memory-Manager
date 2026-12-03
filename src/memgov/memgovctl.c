@@ -82,6 +82,9 @@ static int print_status(int fd) {
 
 /* Parses "set-proc ..." or "set-tier ..." tokens and sends the request. Prints one reply line. */
 static int run_command(int fd, char *line) {
+    /* Preserve failed wire input before tokenization, for transport diagnosis. */
+    char received[1024];
+    snprintf(received, sizeof received, "%s", line);
     char *save = NULL, *tok, *reason = NULL;
     char *r = strstr(line, "reason=");
     if (r) { reason = r + 7; *r = 0; }
@@ -223,6 +226,10 @@ static int run_command(int fd, char *line) {
     json_str(stdout, err ? strerror(err) : "");
     printf(",\"applied\":%s,\"message\":", res.applied ? "true" : "false");
     json_str(stdout, res.message);
+    if (err) {
+        printf(",\"received\":");
+        json_str(stdout, received);
+    }
     printf("}\n");
     fflush(stdout);
     pthread_mutex_unlock(&out_lock);

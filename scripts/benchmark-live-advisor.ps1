@@ -1,4 +1,4 @@
-param([switch]$NoApi, [switch]$NoBuild, [ValidateRange(1,10)][int]$Repeats=3,
+param([switch]$NoApi, [switch]$NoBuild, [switch]$NoBrowser, [ValidateRange(1,10)][int]$Repeats=3,
       [ValidateRange(1500,10000)][int]$Requests=1750, [uint32]$Seed=42,
       [ValidateSet('steady','burst','ramp')][string]$Pattern='steady', [string]$Model, [string]$PythonExe)
 $ErrorActionPreference = 'Stop'
@@ -25,6 +25,7 @@ if (!$NoApi) {
 }
 $options = @('--repeats',$Repeats,'--requests',$Requests,'--seed',$Seed,'--pattern',$Pattern)
 if ($NoApi) { $options += '--no-api' }
+if ($NoBrowser) { $options += '--no-browser' }
 if ($Model) { $options += @('--model',$Model) }
 & $PythonExe (Join-Path $PSScriptRoot 'benchmark-live-advisor.py') @options
 exit $LASTEXITCODE
