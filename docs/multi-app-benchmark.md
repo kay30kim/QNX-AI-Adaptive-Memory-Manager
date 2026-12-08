@@ -5,6 +5,12 @@ controller. It compares **rules**, **solver**, and **solver + OpenAI** on identi
 work in fresh diskless QNX guests. It does not assume that an LLM improves the
 existing optimizer.
 
+Latest campaign (2026-12-07): **all 30 jobs attempted, 28 passed, 8/10 valid
+three-mode groups**. Rules and solver completed their 10-minute runs; the hybrid
+run stopped early. Two failures remain open and no AI policy was applied. See
+[the recorded results](#recorded-results-2026-12-07) and
+[portable replay evidence](evidence/multi-benchmark/README.md).
+
 ## Run and inspect
 
 Connect AC power first. The launcher checks power **before building or starting
@@ -142,7 +148,7 @@ the failed request is not assigned zero cost. A fresh campaign was started only
 after a separate key-free connectivity probe received an HTTP response.
 The two attempts' performance results are not pooled.
 
-## Current measured status (2026-12-03)
+## Previous measured status (2026-12-03)
 
 The second campaign is `20261203-131900-697dc8`:
 
@@ -189,4 +195,97 @@ retries. Then run `scripts/verify-memory-control.ps1` for the separate original
 The previous target failure remains open. Current raw evidence is local/ignored
 under `measurements/`; the code and this documented outcome are tracked.
 
-Suggested commit: `test: benchmark multi-app QNX memory policies under load and soak`
+## Recorded results (2026-12-07)
+
+Campaign `20261207-221800-3a3433` ran on AC power with the launcher's scoped wake
+request active. The solver and QNX binaries were freshly built from commit
+`26dd9f0`; recorded source, configuration, binary and harness hashes stayed fixed
+throughout the campaign. No result from an earlier attempt was substituted.
+
+The first attempt, `20261207-221632-57c139`, could not connect QEMU's control
+socket under the sandbox and was stopped before any API call. Its local snapshot
+was not finalized by the interrupted process. It supplies no performance evidence.
+The fresh campaign used the same newly built binaries with the authorized launcher:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\benchmark-multi-advisor.ps1 -NoBrowser -NoBuild
+```
+
+`-NoBuild` here followed a successful build; it is not a substitute for building
+the recorded sources when reproducing the experiment. The machine-local Python
+runtime selection was refreshed after a desktop runtime update.
+
+| Profile | Passed jobs | Valid three-mode groups |
+| --- | ---: | ---: |
+| steady | 9/9 | 3/3 |
+| burst | 9/9 | 3/3 |
+| pressure | 8/9 | 2/3 |
+| soak | 2/3 | 0/1 |
+| **Total** | **28/30** | **8/10** |
+
+All 30 jobs were attempted. The campaign is still classified `incomplete`, with
+verdict `incomplete_evidence`, because two runs failed validation. This is not a
+30/30 stability pass.
+
+### Measurements from valid groups
+
+Summed application private RAM, in MiB: time-weighted within each run, then
+averaged across the included matched groups. The entire first pressure group is
+excluded, including its successful solver/hybrid runs. No soak group is included.
+
+| Profile | Included groups | Rules | Solver | Solver + OpenAI |
+| --- | ---: | ---: | ---: | ---: |
+| steady | 3 | 22.746 | 22.724 | 22.733 |
+| burst | 3 | 19.871 | 19.866 | 19.873 |
+| pressure | 2 | 21.601 | 21.593 | 21.578 |
+
+The archive's `report.json` retains each app's p99, throughput and matched
+percentage changes. These small RAM differences do not establish an AI benefit:
+all ten proposals were validated but rejected as `no_meaningful_improvement`,
+and **zero AI policies were confirmed**. Ten requests used 8,546 input and 1,457
+output tokens (**10,003 total**, no unknown usage). Response times ranged from
+2,391 to 4,859 ms. No dollar cost or statistical superiority is inferred.
+
+### Ten-minute runs
+
+| Mode | Result | App elapsed time | Completed requests per app |
+| --- | --- | --- | ---: |
+| rules | PASS | 599.982–599.983 s | 30,000 |
+| solver | PASS | 599.984–599.985 s | 30,000 |
+| solver + OpenAI | FAIL | host runner stopped at 485.875 s | final count unavailable |
+
+The two passing runs meet the predefined 599-second lower bound for the paced
+600-second workload. Every app completed the same request sequence and checksum,
+reported zero allocation failures, and passed cleanup and rule-restoration checks.
+The failed hybrid run prevents a valid three-mode soak comparison.
+
+### Failures retained for the stability follow-up
+
+1. **`pressure-01-rules`: media-cache allocation failure.** At guest time
+   24.221914 s, free RAM crossed into LOW (24.9%). A background cap was applied at
+   24.224423 s. Health then reported 1,018 completed requests and one allocation
+   failure; the process exited with code 1. Safety and navigation completed their
+   3,000 requests. The other two rules-pressure repetitions passed. Immediate
+   kernel allocation restrictions preceding cooperative cache adaptation are a
+   plausible cause, but the failed syscall's errno was not captured. The failure
+   is established independently by health, process-death and shell exit records.
+2. **`soak-01-hybrid`: host-side `OSError`.** The runner ended after 485.875 s.
+   Each app's last health report showed 24,110 requests and no allocation failures,
+   but final workload summaries were unavailable. Cleanup released the solver
+   lease and reverted both tiers. The report does not record the failing host
+   operation or errno, so neither an application failure nor a specific transport
+   or filesystem cause is asserted. The run remains excluded.
+
+All planned measurements were attempted; acceptance remains open until these
+failures are addressed and a fresh complete campaign passes. Do not patch
+this campaign with selected successful retries. The separate Step 9 500 µs mean
+service-time target was not rerun by this campaign and remains open.
+
+### Offline verification
+
+[The evidence bundle and verifier](evidence/multi-benchmark/README.md) retain all
+planned jobs, failed runs, raw telemetry, app logs, control events, API accounting
+and the exact aggregate. Offline verification reproduced **28 completed-job
+metrics and 30 API summaries**, matched the aggregate exactly, and verified the
+SHA-256 manifest for **301 files**. Evidence consistency is separate from test
+success; the verifier correctly reports the incomplete campaign.
