@@ -7,7 +7,7 @@ existing optimizer.
 
 Latest full campaign (2026-12-07): **all 30 jobs attempted, 28 passed, 8/10 valid
 three-mode groups**. Rules and solver completed their 10-minute runs; the hybrid
-run stopped early. Two failures remain open and no AI policy was applied. See
+run stopped early. That campaign retained two failed jobs and applied no AI policy. See
 [the recorded results](#recorded-results-2026-12-07) and
 [portable replay evidence](evidence/multi-benchmark/README.md).
 
@@ -17,13 +17,23 @@ jobs passed**. Actual Windows status-file conflicts recovered without stopping
 the host. Two executions failed QNX RPC-timeout checks; this is not full
 stability acceptance or a replacement for the 30-job campaign.
 
+A [host idle-standby follow-up](stability-validation.md#host-idle-standby-follow-up)
+then passed **12/12 jobs, 4/4 groups**, with no RPC failures or app disconnects.
+The campaign held both the system and display awake; its recorded UTC interval
+had no Windows sleep/standby events. QNX binaries and the 100 ms RPC deadline
+were unchanged. This is a focused stability result, not a new full campaign or
+evidence of an AI benefit.
+
 ## Run and inspect
 
 Connect AC power first. The launcher checks power **before building or starting
 a VM/API request**: long campaigns need AC; short preflights also stop if battery
 is at/below 15%. During the campaign a scoped Windows execution-state request
-prevents automatic idle sleep and is released on exit. No permanent power-plan
-or display setting is changed. Explicit user sleep still overrides this request;
+holds both the system and display awake, then restores the previous request on
+exit. Keeping the display awake avoids screen-off Modern Standby on the host;
+the earlier system-only request did not prevent recorded idle standby entries.
+No permanent power-plan or display setting is changed. Explicit user sleep or
+lid closure still overrides this request;
 see [Microsoft's execution-state documentation](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
 
 ```powershell
