@@ -142,6 +142,10 @@ def aggregate(experiment):
     limits=experiment['thresholds']
     screen=bool(included) and not excluded and 'hybrid' in modes and not api['usage_unknown_requests']
     for cell in included:
+        # Work may complete by recycling cache blocks after denied growth, but
+        # the original AI-effectiveness screen still requires zero raw denials.
+        screen &= all(app.get('allocation_failures', 0) == 0
+                      for run in cell.values() for app in run['metrics']['apps'].values())
         j=cell.get('hybrid',{})
         screen &= j.get('stats',{}).get('ai_confirmed',0)>0 and j.get('stats',{}).get('ai_trials_completed',0)>0
         screen &= j.get('metrics',{}).get('policy_exposure_seconds',{}).get('advisor',0)>=15

@@ -15,7 +15,7 @@ from pathlib import Path
 import advisor_contract as contract
 import openai_shadow as api
 import qnx_shadow_compare as compare
-from recording_io import atomic_replace
+from recording_io import publish, status_conflict, error_details
 
 MIB = 1048576
 HOLDER = 'ai-live'
@@ -152,6 +152,7 @@ class Controller:
         self.enabled, self.lease_wanted, self.closed = True, False, False
         self.events, self.last_view, self.rollback_at = [], 0, None
         self.stats = {'solver_confirmed': 0, 'ai_confirmed': 0, 'ai_rejected': 0, 'rollbacks': 0, 'api_validated':0}
+        self.status_publication = {}
         self.log('started', model=model, max_api_requests=max_requests, step=14)
 
     def log(self, event, **fields):
@@ -463,12 +464,35 @@ class Controller:
             self.view()
             self.last_view = now
 
+    def publish_view(self, name, value):
+        # Status pages are disposable views, not measurement evidence. A locked
+        # reader must not stall lease renewal or terminate healthy workloads.
+        # Retry with fresh content on the next normal view tick, without sleep.
+        assert name in ('status.json', 'status.html')
+        try:
+            publish(self.out/name, value)
+        except OSError as error:
+            if not status_conflict(error):
+                raise
+            state = self.status_publication.setdefault(name, {'deferred':0, 'pending':False})
+            state['deferred'] += 1
+            state['last_error'] = error_details(error, 'publish_status')
+            if not state['pending']:
+                self.log('status_publish_deferred', artifact=name, error=state['last_error'])
+            state['pending'] = True
+            return False
+        state = self.status_publication.get(name)
+        if state and state['pending']:
+            state['pending'] = False
+            self.log('status_publish_recovered', artifact=name, deferred=state['deferred'])
+        return True
+
     def view(self):
         status = {'step':14, 'phase':self.phase,'reason':self.reason, 'requests':self.requests,
                   'stats':self.stats, 'sample':self.sample, 'health':self.health,
-                  'events':self.events, 'finished':self.closed, 'synthetic_faults':self.synthetic, 'measured_ai_superiority':False}
-        compare.write_json(self.out/'status.json.tmp', status)
-        atomic_replace(self.out/'status.json.tmp', self.out/'status.json')
+                  'events':self.events, 'finished':self.closed, 'synthetic_faults':self.synthetic, 'measured_ai_superiority':False,
+                  'status_publication':self.status_publication}
+        self.publish_view('status.json', status)
         esc = lambda s: html.escape(str(s))
         used = (self.sample['total']-self.sample['free'])/MIB if self.sample else 0
         total = self.sample['total']/MIB if self.sample else 1
@@ -484,12 +508,10 @@ class Controller:
 <p>실제 QNX 사용 RAM: {used:.2f} / {total:.0f} MiB</p><progress max="{total}" value="{used}"></progress>
 <p>Solver 적용 확인 {self.stats['solver_confirmed']} · AI 적용 확인 {self.stats['ai_confirmed']} · 거절 {self.stats['ai_rejected']} · 복구 요청 {self.stats['rollbacks']}</p>
 <p>API 요청 {self.requests}/{self.max_requests} · {'실행 종료 — 저장된 결과' if self.closed else '2초마다 화면 갱신'}<br>적용 성공은 메모리 절감 증명이 아닙니다. 효과 비교는 Step 15에서 진행합니다.</p></section>
-<section><h2>실제 서비스 측정값</h2><table><tr><th>PID</th><th>처리 요청</th><th>할당 실패</th><th>구간 p99 (µs)</th><th>처리량 (req/s)</th></tr>{health_rows}</table>
+<section><h2>실제 서비스 측정값</h2><table><tr><th>PID</th><th>처리 요청</th><th>요청 실패</th><th>구간 p99 (µs)</th><th>처리량 (req/s)</th></tr>{health_rows}</table>
 <p>p99는 최근 10개 요청의 서비스 시간입니다. 장기 성능 비교는 별도 반복 실험이 필요합니다.</p></section>
 <section><h2>제어 기록</h2><table>{rows}</table><p><a href="status.json">측정값과 상태 JSON</a> · <a href="events.ndjson">전체 이벤트</a></p></section></html>'''
-        temp = self.out/'status.html.tmp'
-        temp.write_text(text,encoding='utf-8')
-        temp.replace(self.out/'status.html')
+        self.publish_view('status.html', text)
 
     def close(self):
         if not self.closed:

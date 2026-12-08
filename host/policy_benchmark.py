@@ -52,8 +52,21 @@ def workload_summary(log, expected):
     require(final['sequence'] == summary['sequence_hash'] and final['checksum'] == summary['result_checksum'],
             'Final workload signatures disagree')
     require(re.fullmatch('[0-9a-f]{16}', summary['sequence_hash']) is not None, 'Invalid sequence hash')
-    require(int(summary['allocation_failures']) == 0 and int(summary['post_cleanup_owned_bytes']) == 0,
-            'Allocation failure or incomplete cleanup')
+    denied = int(summary['allocation_failures'])
+    recovery = {}
+    if 'recovered_allocations' in summary or 'request_failures' in summary:
+        require('recovered_allocations' in summary and 'request_failures' in summary,
+                'Incomplete allocation recovery accounting')
+        recovered = int(summary['recovered_allocations'])
+        failed_requests = int(summary['request_failures'])
+        require(denied == recovered >= 0 and failed_requests == 0,
+                'Unrecovered allocation or failed request')
+        recovery = {'recovered_allocations': recovered, 'request_failures': failed_requests}
+    else:
+        # Old logs cannot prove recovery. Preserve their strict acceptance and
+        # exact metric schema so previously archived campaigns remain replayable.
+        require(denied == 0, 'Allocation failure without recovery accounting')
+    require(int(summary['post_cleanup_owned_bytes']) == 0, 'Incomplete cleanup')
     if not (connection['connected'] == '1' and connection['disconnects'] == '0' and final['connected'] == '1'):
         failures = [fields(s) for s in lines if s.startswith('memgov_cache failure_stage=')]
         detail = f'; stage={failures[0]["failure_stage"]}, error={failures[0]["error"]}' if failures else '; failure stage not recorded'
@@ -61,7 +74,7 @@ def workload_summary(log, expected):
     numbers = {k: float(summary[k]) for k in ('elapsed_seconds', 'latency_p99_us', 'throughput_rps')}
     require(all(math.isfinite(v) and v > 0 for v in numbers.values()), 'Missing/invalid measured timing')
     return {**numbers, 'completed': int(summary['completed']), 'sequence_hash': summary['sequence_hash'],
-            'result_checksum': summary['result_checksum'], 'allocation_failures': 0,
+            'result_checksum': summary['result_checksum'], 'allocation_failures': denied, **recovery,
             'payload_peak_mib': int(final['peak'])/MIB, 'cache_capacity_bytes': int(final['capacity']),
             'cache_hit_ratio': int(summary['cache_hits'])/expected['requests'],
             'reclaimed_bytes': int(connection['released_bytes'])}
@@ -169,6 +182,8 @@ def aggregate(experiment):
     hybrid_pairs = [p for p in pairs if p['candidate']=='hybrid' and p['reference']=='solver']
     limits = experiment['thresholds']
     screen = bool(len(included) == experiment['repeats'] and len(included) >= 3 and hybrid_pairs)
+    screen = screen and all(run['metrics'].get('allocation_failures', 0) == 0
+                            for cell in included for run in cell.values())
     screen = screen and all(c['hybrid'].get('stats',{}).get('ai_confirmed',0) > 0
                             and c['hybrid'].get('stats',{}).get('ai_trials_completed',0) > 0
                             and c['hybrid']['metrics']['policy_exposure_seconds']['advisor'] >= 15

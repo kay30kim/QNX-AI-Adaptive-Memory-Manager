@@ -1,5 +1,7 @@
 """Atomic status publication and concurrent observers on Windows and POSIX."""
 import os
+import json
+from pathlib import Path
 
 if os.name == 'nt':
     import ctypes
@@ -57,3 +59,44 @@ def atomic_replace(source, target):
         source.replace(target)
         return
     raise ctypes.WinError(error)
+
+
+def publish(path, value):
+    """Strict publication for reports/evidence; callers must not hide failures."""
+    temp = path.with_suffix(path.suffix + '.tmp')
+    temp.write_text(value if isinstance(value, str) else json.dumps(value, indent=2, allow_nan=False),
+                    encoding='utf-8')
+    atomic_replace(temp, path)
+
+
+def status_conflict(error):
+    # Only errors that leave the destination in place. ReplaceFileW 1176/1177
+    # may have renamed/deleted it and must not be treated as a harmless reader.
+    # https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-replacefilew
+    return getattr(error, 'winerror', None) in (5, 32, 33, 1175)
+
+
+def error_details(error, operation):
+    """Useful host diagnostics without exception text, filenames or locals.
+
+    Transport exceptions can embed API credentials. Keep numeric OS codes and
+    repository source locations only; never serialize str(error)/args.
+    """
+    result = {'type': type(error).__name__, 'operation': operation}
+    for field in ('errno', 'winerror'):
+        value = getattr(error, field, None)
+        if type(value) is int:
+            result[field] = value
+    root = Path(__file__).resolve().parents[1]
+    trace, frame = [], error.__traceback__
+    while frame is not None:
+        try:
+            name = Path(frame.tb_frame.f_code.co_filename).resolve().relative_to(root).as_posix()
+        except ValueError:
+            pass
+        else:
+            trace.append({'source': name, 'line': frame.tb_lineno,
+                          'function': frame.tb_frame.f_code.co_name})
+        frame = frame.tb_next
+    result['trace'] = trace
+    return result

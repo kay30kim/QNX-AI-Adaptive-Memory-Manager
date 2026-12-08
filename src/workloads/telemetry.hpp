@@ -56,6 +56,7 @@ inline Stats summarize(const std::vector<Sample>& samples, size_t begin, size_t 
         stats.memory.allocations -= before.allocations;
         stats.memory.frees -= before.frees;
         stats.memory.allocation_failures -= before.allocation_failures;
+        stats.memory.recovered_allocations -= before.recovered_allocations;
         stats.memory.allocated_bytes -= before.allocated_bytes;
         stats.memory.pool_hits -= before.pool_hits;
         stats.memory.pool_misses -= before.pool_misses;

@@ -80,6 +80,12 @@ class BenchmarkTests(unittest.TestCase):
                 j['metrics']['policy_exposure_seconds']['advisor']=20
                 j['metrics']['private_mean_mib']=90
         self.assertTrue(b.aggregate(e)['descriptive_screen_passed'])
+        for mode in b.MODES:
+            changed = copy.deepcopy(e)
+            job = next(j for j in changed['jobs'] if j['mode'] == mode)
+            job['metrics'].update(allocation_failures=1, recovered_allocations=1, request_failures=0)
+            self.assertEqual(b.aggregate(changed)['complete_pairs'], 3)
+            self.assertFalse(b.aggregate(changed)['descriptive_screen_passed'])
         for field in ('latency','throughput','rollback','exposure','unfinished_trial'):
             changed = copy.deepcopy(e)
             j = next(j for j in changed['jobs'] if j['mode']=='hybrid')
@@ -139,6 +145,25 @@ cache_hits=80 cache_misses=20'''
                     ('elapsed_seconds=2.1','elapsed_seconds=nan')]:
             with self.subTest(a=a),self.assertRaises(ValueError):
                 b.workload_summary(log.replace(a,z,1),cfg)
+
+        recovered_log = log.replace('allocation_failures=0',
+            'allocation_failures=2 recovered_allocations=2 request_failures=0')
+        recovered = b.workload_summary(recovered_log, cfg)
+        self.assertEqual(recovered['allocation_failures'], 2)
+        self.assertEqual(recovered['recovered_allocations'], 2)
+        self.assertEqual(recovered['request_failures'], 0)
+        self.assertNotIn('recovered_allocations', m)  # Historical replay stays exact.
+        for before, after in (
+                ('recovered_allocations=2', 'recovered_allocations=1'),
+                ('recovered_allocations=2', 'recovered_allocations=3'),
+                ('request_failures=0', 'request_failures=1'),
+                (' request_failures=0', ''),
+                (' recovered_allocations=2', ''),
+                ('post_cleanup_owned_bytes=0', 'post_cleanup_owned_bytes=65536'),
+                ('checksum=123', 'checksum=456'),
+                ('completed=100', 'completed=99')):
+            with self.subTest(before=before, after=after), self.assertRaises(ValueError):
+                b.workload_summary(recovered_log.replace(before, after, 1), cfg)
 
     def test_report_escapes_failure_and_has_no_live_refresh_when_done(self):
         e = experiment()

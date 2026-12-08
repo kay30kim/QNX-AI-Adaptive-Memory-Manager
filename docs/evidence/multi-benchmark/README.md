@@ -52,3 +52,27 @@ QEMU, AC power and API configuration described in the benchmark guide.
 Verifier validation also covered the historical interrupted campaign, a completed
 API-free pressure campaign packaged as ZIP, and rejection of a modified file
 against its manifest. The current archive was replayed successfully after export.
+
+## Stability follow-up
+
+[`20261207-233235-4d05d6.zip`](20261207-233235-4d05d6.zip) retains focused
+pressure/soak validation: **10/12 jobs passed, 2/4 groups valid**, with two
+executions excluded after QNX RPC timeouts. See the
+[changes, tests and remaining issue](../../stability-validation.md).
+
+The 1,847,220-byte archive contains 129 manifested files, including `source.patch`
+and `provenance.json` for uncommitted code/test changes over `14d430e`. The source
+patch excludes documentation and generated evidence. No commit was created.
+Archive SHA-256:
+
+```text
+5e153ad5d7876d46c75915e8a63979d542a737001c4aecd6565a577d4ae3b8bb
+```
+
+```powershell
+python docs/evidence/multi-benchmark/verify.py docs/evidence/multi-benchmark/20261207-233235-4d05d6.zip
+```
+
+Expected: ten completed jobs replayed, 12 API summaries checked, 129 hashes
+verified, `incomplete` / `incomplete_evidence`. Successful replay is not a
+12/12 pass or evidence of an AI benefit.
