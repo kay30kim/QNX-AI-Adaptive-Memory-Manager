@@ -4,7 +4,7 @@ import html
 import json
 
 from live_advisor import Controller, MIB
-from recording_io import atomic_replace
+from recording_io import publish
 
 APPS = {'safety-ui': 'critical', 'nav-cache': 'normal', 'media-cache': 'background'}
 
@@ -33,12 +33,6 @@ def signature(sample):
     ps = members(sample)
     return tuple((n, p['pid'], p['start_ns'], p['class'], p['protected'])
                  for n, p in ps.items()) if ps else None
-
-
-def publish(path, value):
-    temp = path.with_suffix(path.suffix + '.tmp')
-    temp.write_text(value if isinstance(value, str) else json.dumps(value, indent=2, allow_nan=False), encoding='utf-8')
-    atomic_replace(temp, path)
 
 
 class MultiController(Controller):
@@ -137,8 +131,9 @@ class MultiController(Controller):
         status = {'step':16, 'phase':self.phase, 'reason':self.reason, 'stats':self.stats,
                   'requests':self.requests, 'sample':self.sample, 'apps':apps, 'events':self.events,
                   'finished':finished, 'control_finished':self.closed, 'synthetic_faults':self.synthetic,
-                  'measured_ai_superiority':False, 'outcome':self.outcome}
-        publish(self.out/'status.json', status)
+                  'measured_ai_superiority':False, 'outcome':self.outcome,
+                  'status_publication':self.status_publication}
+        self.publish_view('status.json', status)
         esc = lambda x: html.escape(str(x))
         cards = []
         scale = max([a['process']['private']/MIB for a in apps if a['process']]+[16])
@@ -155,7 +150,7 @@ class MultiController(Controller):
             cards.append(f'''<article><h2>{esc(a['name'])}</h2><p>{esc(a['class'])} · {freshness}</p>
 <p>프로세스 private RAM <b>{memory}</b></p><progress value="{ram or 0}" max="{scale}"></progress>
 <p>캐시 용량 <b>{cache}</b> · 프로세스 cap {cap}</p>
-<p>처리 {h.get('requests','—')} · 실패 {h.get('failures','—')}<br>구간 p99 {h.get('p99_us','—')} µs · 처리량 {h.get('rps_milli',0)/1000:.1f} req/s</p>
+<p>처리 {h.get('requests','—')} · 요청 실패 {h.get('failures','—')}<br>구간 p99 {h.get('p99_us','—')} µs · 처리량 {h.get('rps_milli',0)/1000:.1f} req/s</p>
 <small>{'중요 앱: cap 변경 금지, 상태 감시 포함' if a['class']=='critical' else '공동 정책의 제어 대상'} · PID {p['pid'] if p else '—'}</small></article>''')
         used = (self.sample['total']-self.sample['free'])/MIB if self.sample else 0
         total = self.sample['total']/MIB if self.sample else 512
@@ -176,4 +171,4 @@ class MultiController(Controller):
 <div class="apps">{''.join(cards)}</div>
 <p>앱 막대는 공통 0–{scale:.1f} MiB 눈금. 캐시 용량은 앱이 보고한 payload 한도이며 private RAM과 다릅니다.<br>최근 100개 요청의 서비스 p99와 대기를 포함한 처리량을 10개 요청마다 갱신합니다. 이 실행은 연결·제어 검증이며 AI의 절감 효과를 증명하지 않습니다.</p>
 {outcome}<section><h2>공동 정책 기록</h2><table>{rows}</table><p><a href="status.json">상태 JSON</a> · <a href="events.ndjson">전체 이벤트</a></p></section></html>'''
-        publish(self.out/'status.html', text)
+        self.publish_view('status.html', text)

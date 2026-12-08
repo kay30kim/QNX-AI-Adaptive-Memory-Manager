@@ -32,6 +32,21 @@ int main() {
     assert(recentFailed.failures == 1 && recentFailed.completed == 9 && recentFailed.p99_ns == 9000);
     const auto empty = telemetry::summarize(samples, 0, 0, 0, 0);
     assert(empty.attempted == 0 && empty.throughput == 0);
+    // A failed optional growth followed by successful reuse is successful work,
+    // but its raw allocator denial remains visible, including interval deltas.
+    runtime::BufferStats recovered;
+    recovered.allocation_calls = 2;
+    recovered.allocations = 1;
+    recovered.allocation_failures = recovered.recovered_allocations = 1;
+    std::vector<telemetry::Sample> reused{{100, 50, 0, true, recovered}};
+    recovered.allocation_calls = 3;
+    recovered.allocation_failures = recovered.recovered_allocations = 2;
+    reused.push_back({200, 50, 0, true, recovered});
+    const auto recovered_total = telemetry::summarize(reused, 0, 2, 0, 200);
+    assert(recovered_total.completed == 2 && recovered_total.failures == 0);
+    assert(recovered_total.memory.allocation_failures == 2 && recovered_total.memory.recovered_allocations == 2);
+    const auto recovered_window = telemetry::summarize(reused, 1, 2, 100, 200);
+    assert(recovered_window.memory.allocation_failures == 1 && recovered_window.memory.recovered_allocations == 1);
     std::ostringstream out;
     telemetry::csv_header(out);
     telemetry::csv_row(out, "failure-test", "summary", "allocation_failed", "steady", 42,

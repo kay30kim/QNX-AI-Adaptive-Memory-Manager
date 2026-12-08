@@ -6,9 +6,10 @@
 
 static std::set<void*> outstanding;
 static bool fail_next = false;
+static bool deny_growth = false;
 static unsigned computations = 0;
 static void* allocate(size_t bytes) {
-    if (fail_next) { fail_next = false; return nullptr; }
+    if (deny_growth || fail_next) { fail_next = false; return nullptr; }
     void* p = std::malloc(bytes);
     CHECK(p && outstanding.insert(p).second);
     return p;
@@ -72,11 +73,60 @@ int main() {
         runtime::BoundedCache cache(32, 2, 64, allocate, deallocate);
         CHECK(cache.get_or_compute(1, result, compute));
         fail_next = true;
-        CHECK(!cache.get_or_compute(2, result, compute));
+        CHECK(cache.get_or_compute(2, result, compute));
         CHECK(cache.stats().allocation_failures == 1 && cache.stats().cache_entries == 1);
+        CHECK(cache.stats().recovered_allocations == 1 && cache.stats().cache_evictions == 1);
+        CHECK(cache.stats().allocations == 1 && outstanding.size() == 1);
+        const auto before = computations;
+        CHECK(cache.get_or_compute(2, result, compute));
+        CHECK(computations == before); // recovered result is cached correctly
         CHECK(cache.get_or_compute(1, result, compute) && result == a);
         CHECK(cache.get_or_compute(2, result, compute));
         CHECK(cache.stats().cache_entries == 2 && cache.stats().invalid_releases == 0);
+    }
+    CHECK(outstanding.empty());
+    {
+        // Under sustained allocation denial, existing payloads still serve new
+        // work. Verify LRU selection, exact results, ownership and raw counters.
+        runtime::BoundedCache cache(32, 8, 256, allocate, deallocate);
+        for (uint32_t key = 1; key <= 3; ++key) CHECK(cache.get_or_compute(key, result, compute));
+        CHECK(cache.get_or_compute(1, a, compute)); // LRU is key 2
+        deny_growth = true;
+        CHECK(cache.get_or_compute(4, result, compute));
+        auto before = computations;
+        CHECK(cache.get_or_compute(1, result, compute) && result == a);
+        CHECK(cache.get_or_compute(3, result, compute));
+        CHECK(computations == before); // eviction kept both newer entries
+        for (uint32_t key = 5; key < 205; ++key) {
+            CHECK(cache.get_or_compute(key, result, compute));
+            uint64_t expected = 0;
+            for (size_t i = 0; i < 32; ++i) expected += (key + i) & 255;
+            CHECK(result == expected);
+            CHECK(outstanding.size() == 3 && cache.stats().live_bytes == 96);
+            CHECK(cache.stats().retained_bytes == 0 && cache.stats().cache_entries == 3);
+        }
+        const auto s = cache.stats();
+        CHECK(s.allocation_failures == 201 && s.recovered_allocations == 201);
+        CHECK(s.allocations == 3 && s.cache_evictions == 201 && s.invalid_releases == 0);
+        CHECK(s.pool_exhaustions == 0 && cache.request_peak_owned() == 96);
+        deny_growth = false;
+        CHECK(cache.get_or_compute(205, result, compute)); // growth may resume
+        CHECK(cache.stats().cache_entries == 4 && outstanding.size() == 4);
+        cache.clear();
+        CHECK(outstanding.empty() && cache.stats().allocations == cache.stats().frees);
+    }
+    CHECK(outstanding.empty());
+    for (size_t limit : {size_t(0), size_t(64)}) {
+        // No block exists to recycle: a failed cold/bypass request remains a
+        // real failure, leaves its output untouched and does not compute.
+        runtime::BoundedCache cache(32, 2, limit, allocate, deallocate);
+        result = UINT64_MAX;
+        const auto before = computations;
+        fail_next = true;
+        CHECK(!cache.get_or_compute(1, result, compute));
+        CHECK(result == UINT64_MAX && computations == before && outstanding.empty());
+        CHECK(cache.stats().allocation_failures == 1 && cache.stats().recovered_allocations == 0);
+        CHECK(cache.get_or_compute(1, result, compute) && result == a);
     }
     CHECK(outstanding.empty());
     {
@@ -95,7 +145,8 @@ int main() {
         CHECK(cache.set_capacity(SIZE_MAX)); // capped by original pool limit
         CHECK(cache.effective_capacity_bytes() == 128 && outstanding.size() == 2);
         fail_next = true;
-        CHECK(!cache.get_or_compute(5, result, compute));
+        CHECK(cache.get_or_compute(5, result, compute));
+        CHECK(cache.stats().allocation_failures == 1 && cache.stats().recovered_allocations == 1);
         CHECK(cache.get_or_compute(1, result, compute) && result == a);
         CHECK(cache.set_capacity(0) && outstanding.empty());
         CHECK(cache.stats().cache_entries == 0 && cache.metadata_bytes() == 0);

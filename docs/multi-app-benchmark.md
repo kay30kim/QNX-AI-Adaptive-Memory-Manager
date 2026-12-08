@@ -5,11 +5,17 @@ controller. It compares **rules**, **solver**, and **solver + OpenAI** on identi
 work in fresh diskless QNX guests. It does not assume that an LLM improves the
 existing optimizer.
 
-Latest campaign (2026-12-07): **all 30 jobs attempted, 28 passed, 8/10 valid
+Latest full campaign (2026-12-07): **all 30 jobs attempted, 28 passed, 8/10 valid
 three-mode groups**. Rules and solver completed their 10-minute runs; the hybrid
 run stopped early. Two failures remain open and no AI policy was applied. See
 [the recorded results](#recorded-results-2026-12-07) and
 [portable replay evidence](evidence/multi-benchmark/README.md).
+
+The subsequent [stability follow-up](stability-validation.md) tested cache
+recovery and host publication changes on pressure and soak profiles: **10/12
+jobs passed**. Actual Windows status-file conflicts recovered without stopping
+the host. Two executions failed QNX RPC-timeout checks; this is not full
+stability acceptance or a replacement for the 30-job campaign.
 
 ## Run and inspect
 
@@ -106,6 +112,18 @@ The predeclared descriptive effectiveness screen requires:
 - **Every app's** full-run p99 worsens by at most 5%, and its throughput falls
   by at most 5%; aggregate throughput cannot hide harm to the critical app.
 - No dropped work, allocation failure, unknown API usage or control recovery.
+
+The stability follow-up distinguishes a rejected allocation attempt from a failed
+request. A cache may reuse an existing LRU payload after denied growth; raw
+`allocation_failures` remain in the log and metrics, with separate
+`recovered_allocations` and `request_failures`. New logs pass only when every
+denial was recovered, no request failed, the complete work/checksums match and
+cleanup succeeds. Historical logs without recovery counters still require zero
+allocation failures. A completed run with recovered denials can establish work
+preservation, but the stricter AI-effectiveness screen above still requires zero
+raw allocation denials in every included mode. The memory reserve, pressure,
+timing and telemetry thresholds are unchanged; older runs are not pooled with
+the modified workload.
 
 These are not the looser runtime guard thresholds. A valid API reply, a predicted
 score, a synthetic actuator trial, or lower RAM from incomplete work is never
