@@ -3,8 +3,11 @@
 Two focused changes address the failures retained in the
 [first full comparison](multi-app-benchmark.md#recorded-results-2026-12-07).
 All 12 planned executions finished: **10 passed, two failed, 2/4 three-mode
-groups are valid**. Stability acceptance remains open because QNX RPC timeouts
-disconnected apps in two executions.
+groups are valid**. That campaign failed stability acceptance because QNX RPC
+timeouts disconnected apps in two executions. The later
+[host idle-standby follow-up](#host-idle-standby-follow-up) passed 12/12 focused
+executions after adding a display wake request; full-campaign acceptance remains
+separate.
 
 ## Changes and fault coverage
 
@@ -89,7 +92,7 @@ All four API requests validated but were rejected as
 544 output = **3,966 tokens**, no unknown usage; responses took 3,297–3,640 ms.
 No AI saving or superiority claim is made.
 
-## Remaining RPC-timeout issue
+## RPC timeouts retained in this campaign
 
 - `pressure-03-solver`: navigation failed `reclaim_info`, media failed `policy`,
   both with QNX error 260 and the unchanged 100 ms deadline. Their last health
@@ -106,11 +109,11 @@ governor/procfs service. `RECLAIM_INFO` is a small handler; no adjacent cap chan
 explains its timeout. The deadline was not increased, failures were not ignored,
 and passing retries were not substituted.
 
-Next diagnostics should align client RPC wall/thread-CPU timing, slow governor
-handler timing and host arrival timestamps while retaining the 100 ms deadline
-and fail-closed behavior. A fresh full campaign is still needed after this is
-resolved. The separate 500 µs service-time target and AI-effectiveness work also
-remain open.
+The subsequent power audit below found a host power-state confounder. If timeouts
+recur with idle standby prevented, align client RPC wall/thread-CPU timing, slow
+governor handler timing and host arrival timestamps while retaining the 100 ms
+deadline and fail-closed behavior. A fresh full campaign is still needed. The
+separate 500 µs service-time target and AI-effectiveness work also remain open.
 
 ## Retained evidence
 
@@ -119,3 +122,78 @@ retain all planned jobs, failed results, raw logs, control events and API record
 Replay reproduced ten accepted-job metrics and 12 API summaries, matched the
 aggregate exactly and verified 129 files. This establishes evidence consistency,
 not successful stability acceptance.
+
+## Host idle-standby follow-up
+
+A later Windows System-log query succeeded and found these Kernel-Power events
+during the previous campaign's observation window. All times below are UTC.
+
+| Time on 2026-12-08 | Event | Recorded reason |
+| --- | --- | --- |
+| 06:43:03.025 | 506, enter Modern Standby | Idle Timeout |
+| 06:43:04.395 | 507, exit Modern Standby | Input Touchpad |
+| 06:46:13.025 | 506, enter Modern Standby | Idle Timeout |
+| 06:47:24.525 | 507, exit Modern Standby | Input Keyboard |
+| 06:59:05.711 | 506, enter Modern Standby | Idle Timeout |
+
+Standby entries overlap the execution windows of both failed jobs and the passing
+solver soak. They establish that the earlier system-only wake request did not
+exclude idle standby; they do not prove that standby caused every RPC timeout.
+Event 506 starts a Modern Standby session, whose screen-off and sleep phases are
+distinct. It is not a measure of continuous CPU suspension. The last entry has
+no matching exit inside the query window. See Microsoft's descriptions of
+[Modern Standby states](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/modern-standby-states)
+and [execution-state requests](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
+
+The multi-app benchmark now requests `ES_DISPLAY_REQUIRED` together with
+`ES_SYSTEM_REQUIRED | ES_CONTINUOUS` for the campaign's lifetime. The shared helper
+keeps its system-only default for other callers. Previous thread flags are
+restored on completion, exception or interruption; no permanent power setting
+changes. Explicit sleep and lid actions still take precedence. Eight host tests
+cover flag selection, restoration, rejection and the benchmark's use of the
+display hold. Campaign records include UTC start/end times and distinguish the
+requested display hold from Windows accepting the request.
+
+### Results with the display hold
+
+Campaign `20261208-083237-0c0ddb` ran on AC from
+`2026-12-08T15:32:37.955352Z` to `2026-12-08T16:14:22.747572Z`, using the same
+command above. All **12/12 jobs passed; 4/4 three-mode groups are valid**.
+
+| Profile/mode | Outcome | Completed work per app |
+| --- | --- | ---: |
+| Pressure, 3 repetitions × 3 modes | 9/9 passed | 3,000 per execution |
+| 600 s rules | Passed | 30,000 |
+| 600 s solver | Passed | 30,000 |
+| 600 s solver + OpenAI | Passed | 30,000 |
+
+All 36 app logs report zero disconnects and zero failed requests; no RPC failure
+is recorded. The previously failing `pressure-03-solver` and `soak-01-rules`
+both passed connection/control and work-integrity checks. Across the campaign,
+351,000 requests completed. In `pressure-01-rules`, media-cache recorded one raw
+allocation denial and one successful recovery, with zero failed requests. This
+provides a live example of the existing cache recovery; the raw denial remains
+visible and does not satisfy the stricter zero-denial AI-effectiveness screen.
+
+The Windows System-log query succeeded for the recorded UTC interval and found
+zero Kernel-Power events 42, 107, 506 or 507. The archive retains the query status,
+time bounds, query time and exporter, alongside the earlier five-event audit.
+An inaccessible log is reported as unavailable, not as zero events.
+
+Input hashes match the preceding campaign except for `host/power_activity.py`
+and `scripts/benchmark-multi-advisor.py`. QNX binaries, controller code, workload
+configuration, 100 ms RPC deadline and acceptance thresholds are unchanged.
+No inputs changed during the run. The archive includes the source/test patch
+over `f12982b`.
+
+All four API responses validated and were rejected as
+`no_meaningful_improvement`: zero applied AI policies, verdict `ai_not_applied`.
+Usage was 3,402 input + 561 output = **3,963 tokens**, with no unknown usage;
+responses took 4,953–7,578 ms. Passing stability does not demonstrate AI savings.
+
+This run removes the observed idle-standby confounder and did not reproduce the
+timeouts. It does not establish standby as the sole historical cause or prove
+indefinite reliability. Normal/burst profiles and the full 30-job campaign were
+not rerun. The [portable archive](evidence/multi-benchmark/README.md#host-idle-standby-follow-up)
+replays all 12 jobs, all 12 API summaries and the aggregate, with 132 file hashes
+verified. Earlier failed campaigns remain intact.
