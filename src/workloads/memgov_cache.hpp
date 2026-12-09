@@ -30,9 +30,10 @@ class MemgovCache {
     memgov_client_t client_{};
     size_t wanted_, block_, ceiling_;
     uint64_t last_limit_ = UINT64_MAX;
+    uint64_t last_reclaimable_ = UINT64_MAX;
     bool connected_ = false;
     std::chrono::steady_clock::time_point next_{};
-    unsigned updates_ = 0, reclaims_ = 0, disconnects_ = 0;
+    unsigned updates_ = 0, reclaims_ = 0, disconnects_ = 0, reclaim_reports_ = 0;
     uint64_t released_ = 0;
     static void timeout() {
         uint64_t ns = 100000000;
@@ -53,10 +54,10 @@ class MemgovCache {
         log("fallback", cache);
     }
 public:
-    MemgovCache(BoundedCache& cache, size_t wanted, size_t block)
+    MemgovCache(BoundedCache& cache, size_t wanted, size_t block, const char* name = "memory_workload")
         : wanted_(wanted), block_(block), ceiling_(wanted) {
         client_.fd = client_.chid = client_.coid = -1;
-        connected_ = memgov_connect(&client_, "memory_workload") == 0;
+        connected_ = memgov_connect(&client_, name) == 0;
         if (!connected_) fallback(cache, "connect", errno);
         else poll(cache, true);
     }
@@ -104,24 +105,34 @@ public:
             if (ok) ceiling_ = 0; // Don't refill the just-reclaimed cache at the next poll.
             timeout();
             if (memgov_reclaim_ack(&client_, request.id, released, !released) != 0) { fallback(cache, "reclaim_ack", errno); return; }
+            last_reclaimable_ = UINT64_MAX; // Reconcile after the server credits this acknowledgement.
             ++reclaims_; released_ += released;
             log("reclaim", cache, released);
         }
-        timeout();
-        if (memgov_set_reclaimable(&client_, cache.stats().cache_bytes) != 0) fallback(cache, "set_reclaimable", errno);
+        // This is persistent state in memgov, not a heartbeat. Repeating an
+        // unchanged value every 100 ms floods the shared stream with N clients.
+        // Health reports keep their own cadence; every reclaimable change and
+        // the post-acknowledgement value still reaches the governor.
+        const uint64_t reclaimable = cache.stats().cache_bytes;
+        if (reclaimable != last_reclaimable_) {
+            timeout();
+            if (memgov_set_reclaimable(&client_, reclaimable) != 0) { fallback(cache, "set_reclaimable", errno); return; }
+            last_reclaimable_ = reclaimable;
+            ++reclaim_reports_;
+        }
     }
     void summary() const {
-        std::fprintf(stderr, "memgov_cache updates=%u reclaims=%u disconnects=%u released_bytes=%llu connected=%d\n",
-                     updates_, reclaims_, disconnects_, static_cast<unsigned long long>(released_), connected_);
+        std::fprintf(stderr, "memgov_cache updates=%u reclaims=%u disconnects=%u released_bytes=%llu connected=%d reclaim_reports=%u\n",
+                     updates_, reclaims_, disconnects_, static_cast<unsigned long long>(released_), connected_, reclaim_reports_);
     }
     bool connected() const { return connected_; }
-    void health(uint64_t requests, uint64_t failures, uint64_t p99_us, uint64_t rps_milli) {
+    void health(uint64_t requests, uint64_t failures, uint64_t p99_us, uint64_t rps_milli, uint64_t capacity) {
         if (!connected_) return;
-        const char* keys[] = {"health", "requests", "failures", "p99_us", "rps_milli"};
+        const char* keys[] = {"health", "requests", "failures", "p99_us", "rps_milli", "cache_capacity"};
         int64_t vals[] = {1, static_cast<int64_t>(requests), static_cast<int64_t>(failures),
-                          static_cast<int64_t>(p99_us), static_cast<int64_t>(rps_milli)};
+                          static_cast<int64_t>(p99_us), static_cast<int64_t>(rps_milli), static_cast<int64_t>(capacity)};
         timeout();
-        memgov_report(&client_, 0, 5, keys, vals);
+        memgov_report(&client_, 0, 6, keys, vals);
     }
     uint64_t released_bytes() const { return released_; }
 };

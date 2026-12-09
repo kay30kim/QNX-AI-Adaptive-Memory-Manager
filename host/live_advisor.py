@@ -319,6 +319,14 @@ class Controller:
             return False
         contract.plan(plan, snapshot['observation'])
         reserve = snapshot['observation']['reserve']
+        # Mirror the target's current free-floor precondition. A forecast may
+        # recommend a cap while the measured machine already lacks headroom.
+        # Do not send a knowingly inadmissible batch or replace the current
+        # lease; QNX's independent pressure rules continue to run.
+        if self.sample['free'] < reserve or self.sample.get('level') == 'critical':
+            self.log('policy_deferred', mode=mode, reason='current_memory_below_safety_floor',
+                     free_bytes=self.sample['free'], reserve_bytes=reserve)
+            return False
         self.command_id += 1
         line = command_for(plan, self.sample, reserve, self.command_id)
         self.lease_wanted = True

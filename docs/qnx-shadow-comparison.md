@@ -206,7 +206,7 @@ cache/pool, prediction experiments and runtime cache resizing. The table below
 continues that numbering; implementation subtasks must not restart at Step 1 or
 replace the remaining steps with a different sequence.
 
-| Step | Agreed scope | Status after this comparison work |
+| Step | Agreed scope | Current status (original numbering) |
 | --- | --- | --- |
 | 9 | Merge Nicolas's work and reproduce memory-budget/reclaim experiments | Mechanisms verified; the service-time target was not met and remains a Step 15 validation item |
 | 10 | Connect the existing C++ cache to memgov budgets and reclamation | Complete for the documented integration cases |
@@ -214,12 +214,13 @@ replace the remaining steps with a different sequence.
 | 12 | Define AI input/output and reject invalid proposals | Complete: offline contract and validation |
 | 13 | Connect the real API; record AI proposals and compare with the solver without application | Complete for captured/recorded QNX input and shared-simulator scoring; the verified run was a tie |
 | 14 | Control with the solver first, then asynchronously apply validated AI candidates and recover on degradation | Implemented in the [dedicated live QNX lab](live-advisor.md): solver-first control, fresh evaluation, guarded trials and rollback; real API retained the solver, synthetic fault trials exercise application/recovery |
-| 15 | Repeatedly measure memory, service time and API cost to verify effects | [Comparison runner and live browser dashboard implemented](policy-benchmark.md); corrected transport completed 9/9 runs and 3/3 matched groups without rollback/disconnect (`20261203-110824-5afd45`); no AI policy was applied, so AI savings and broader stability/performance targets remain unverified |
-| 16 | Extend AI control across multiple applications | Remaining: memgov already has a multi-process foundation, but AI coordination is not connected |
+| 15 | Repeatedly measure memory, service time and API cost to verify effects | Single-app comparison passed 9/9 runs. The new [multi-app comparison and soak runner](multi-app-benchmark.md) is implemented; its latest 30-run plan has 18 passed, two failed during Modern Standby, one interrupted on low battery and nine unstarted. Four full three-mode groups are valid; zero AI policies applied. AC-powered completion, 10-minute runs and the separate 500 µs target remain open |
+| 16 | Extend AI control across multiple applications | Implemented and verified in the [three-application QNX lab](multi-app-advisor.md): shared observations/plans, critical-app protection, per-app health, coordinated cap application/readback and whole-policy recovery; 16/16 fault-drill and 12/12 real-API checks passed; the real proposal tied the solver, so AI savings remain unproven |
 
-**Step 15's comparison tooling and this three-group control run are verified;
-AI effectiveness and broader stability/performance validation remain.
-Step 16 is the next unimplemented main step.** Step 13 completion means
+**Step 15's comparison tooling, pressure admission correction and host power
+preflight are implemented. The broader campaign was stopped on low battery;
+AI effectiveness, three 10-minute runs and the 500 µs target remain unverified.
+Step 16's three-app implementation is now connected; extending its measured-effect evidence remains Step 15 work.** Step 13 completion means
 the observation/proposal/comparison path works; it does not mean AI saves memory
 or beats the solver. The dedicated Step 14 runner now connects continuous live
 input, current-state validation before application, asynchronous proposals,
