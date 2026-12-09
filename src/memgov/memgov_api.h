@@ -274,4 +274,13 @@ typedef struct {
 } memgov_rules_status_t;
 #define DCMD_MEMGOV_RULES_STATUS __DIOF(_DCMD_MISC, 0x4f, memgov_rules_status_t)
 
+/* DCMD_MEMGOV_PLATFORM: where memgov runs, as memgov-identify classified it when memgov started:
+ * one JSON object (mg_platform.h: detected, reasons, indicators, evidence without the PCI list).
+ * An older memgov answers ENOTTY. */
+typedef struct {
+    uint32_t len;
+    char json[6140];
+} memgov_platform_t;
+#define DCMD_MEMGOV_PLATFORM  __DIOF(_DCMD_MISC, 0x50, memgov_platform_t)
+
 #endif

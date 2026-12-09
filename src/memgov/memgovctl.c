@@ -58,7 +58,17 @@ static void json_str(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-/* One "hello" JSON line: memgov's status, its pid and who holds the control lease. */
+/* memgov's platform report (DCMD_MEMGOV_PLATFORM), or NULL from a memgov that predates it. */
+static const char *platform_json(int fd) {
+    static memgov_platform_t p;
+    memset(&p, 0, sizeof p);
+    if (devctl(fd, DCMD_MEMGOV_PLATFORM, &p, sizeof p, NULL) != EOK || p.len == 0 || p.len >= sizeof p.json || p.json[0] != '{') return NULL;
+    p.json[p.len] = 0;
+    return p.json;
+}
+
+/* One "hello" JSON line: memgov's status, its pid, who holds the control lease and, from a memgov
+ * that reports it, where the target runs ("platform", see mg_platform.h). */
 static int print_status(int fd) {
     memgov_status_t s;
     int err = devctl(fd, DCMD_MEMGOV_STATUS, &s, sizeof s, NULL);
@@ -75,7 +85,10 @@ static int print_status(int fd) {
     json_str(stdout, s.lease_holder);
     printf(",\"mode\":");
     json_str(stdout, s.lease_mode);
-    printf(",\"ms_left\":%u},\"fallbacks\":%u}\n", s.lease_ms_left, s.fallbacks);
+    printf(",\"ms_left\":%u},\"fallbacks\":%u", s.lease_ms_left, s.fallbacks);
+    const char *plat = platform_json(fd);
+    if (plat) printf(",\"platform\":%s", plat);
+    printf("}\n");
     fflush(stdout);
     return 0;
 }
@@ -328,6 +341,7 @@ static int print_limits(int pid) {
 static void usage(void) {
     fprintf(stderr,
             "usage: memgovctl status\n"
+            "       memgovctl platform        where memgov runs (qemu, bare-metal or unknown) and the evidence\n"
             "       memgovctl top [interval_ms]\n"
             "       memgovctl stream [backlog] [--commands] [--serial-raw]\n"
             "       memgovctl set-proc <pid> [class=<c>] [cap=<bytes>|none] [dry] [source=<s>] [reason=<text>]\n"
@@ -342,6 +356,14 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "status") == 0) {
         int fd = open_memgov();
         return fd == -1 ? 1 : print_status(fd);
+    }
+    if (strcmp(argv[1], "platform") == 0) {
+        int fd = open_memgov();
+        if (fd == -1) return 1;
+        const char *plat = platform_json(fd);
+        if (!plat) { fprintf(stderr, "memgovctl: this memgov does not report its platform\n"); return 1; }
+        printf("%s\n", plat);
+        return 0;
     }
     if (strcmp(argv[1], "limits") == 0 && argc > 2) return print_limits(atoi(argv[2]));
     if (strcmp(argv[1], "top") == 0) return top(argc > 2 ? (unsigned)atoi(argv[2]) : 500);
