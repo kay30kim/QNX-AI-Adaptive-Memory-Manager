@@ -1,6 +1,7 @@
 # Builds everything and installs it on the QNX VM.
 #   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild]
-# root:    /data/home/root/memgov   memgov, memgovctl, memgov-guard, memgov_policy_test, configs
+# root:    /data/home/root/memgov   memgov, memgovctl, memgov-guard, memgov-agent, memgov-supervisor, the tests, configs
+#          /data/home/root/memgov/kb   the target's knowledge base (created empty, never overwritten here)
 # qnxuser: ~/memgov-demo            the workloads, installed under their use-case names:
 #   cluster, nav-cache                          (their own programs)
 #   media-indexer, ota-update                   (copies of mem-hog)
@@ -30,11 +31,14 @@ if (-not $NoBuild) {
 
 Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
 $qnx = Join-Path $Root '.build\qnx'
-Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov' | Out-Null
-Copy-ToVm $HostAddress 'root' @((Join-Path $qnx 'memgov'), (Join-Path $qnx 'memgovctl'), (Join-Path $qnx 'memgov-guard'), (Join-Path $qnx 'memgov_policy_test'),
-    (Join-Path $Root 'config\memgov-cockpit.conf'), (Join-Path $Root 'config\memgov-battery.conf'), (Join-Path $Root 'config\memgov-static.conf'),
-    (Join-Path $Root 'config\memgov-elastic.conf')) '/data/home/root/memgov/'
-Invoke-Vm $HostAddress 'root' 'cd /data/home/root/memgov; chmod 755 memgov memgovctl memgov-guard memgov_policy_test' | Out-Null
+Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov/kb; chmod 700 /data/home/root/memgov/kb' | Out-Null
+$rootPrograms = @('memgov', 'memgovctl', 'memgov-guard', 'memgov_policy_test', 'memgov-agent', 'memgov-supervisor', 'memgov_rules_test', 'memgov_agent_test') |
+    Where-Object { Test-Path (Join-Path $qnx $_) }
+$rootFiles = @($rootPrograms | ForEach-Object { Join-Path $qnx $_ }) +
+    @('memgov-cockpit.conf', 'memgov-battery.conf', 'memgov-static.conf', 'memgov-elastic.conf', 'memgov-learned.conf', 'memgov-supervisor.conf') |
+    ForEach-Object { if ($_ -like '*.conf') { Join-Path $Root "config\$_" } else { $_ } } | Where-Object { Test-Path $_ }
+Copy-ToVm $HostAddress 'root' $rootFiles '/data/home/root/memgov/'
+Invoke-Vm $HostAddress 'root' ("cd /data/home/root/memgov; chmod 755 " + ($rootPrograms -join ' ')) | Out-Null
 Invoke-Vm $HostAddress 'qnxuser' 'mkdir -p memgov-demo' | Out-Null
 # Deterministic 8 MiB + 37 byte fixture, with a partial final chunk.
 $imagePath = Join-Path $qnx 'ota-fixture.bin'
