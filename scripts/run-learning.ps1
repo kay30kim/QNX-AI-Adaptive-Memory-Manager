@@ -40,6 +40,13 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Supervisor = Join-Path $Root '.build\host\memgov-supervisor.exe'
 $Report = Join-Path $Root '.build\host\memgov-learn-report.exe'
 $SshOpts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5')
+# a QEMU guest started by scripts\qemu-target.ps1 is reached through its own ssh config
+$SshF = ''
+if ($env:MEMGOV_SSH_CONFIG) {
+    $SshOpts = @('-F', $env:MEMGOV_SSH_CONFIG) + $SshOpts
+    if ($env:MEMGOV_SSH_CONFIG -match '\s') { throw 'MEMGOV_SSH_CONFIG must not contain spaces here (the supervisor runs the link command line)' }
+    $SshF = "-F $($env:MEMGOV_SSH_CONFIG -replace '\\', '/') "
+}
 
 function Invoke-Target([string]$User, [string]$Script) {
     # Scripts go to the target's shell on stdin: no quoting through Windows PowerShell, LF only.
@@ -98,7 +105,7 @@ $hostSup = $null
 $stopFile = Join-Path $Out 'stop'
 $perIt = 10 + 18 + $Gap + 3
 $runS = 60 + $Iterations * $perIt + 120
-$link = "ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=1 -o ServerAliveCountMax=3 root@$HostAddress $Dir/memgov-agent --link"
+$link = "ssh $SshF-T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=1 -o ServerAliveCountMax=3 root@$HostAddress $Dir/memgov-agent --link"
 function Start-HostSupervisor([string]$extra) {
     if (-not (Test-Path $Supervisor)) { throw "build the host programs first: scripts\build-host.ps1" }
     $kbHost = Join-Path $Out 'sup-kb'
