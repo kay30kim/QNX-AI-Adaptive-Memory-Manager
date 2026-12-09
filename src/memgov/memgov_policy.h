@@ -627,6 +627,12 @@ typedef struct {
     uint64_t granted_ns, renewed_ns, expires_ns;
     uint32_t ms;
     uint64_t renewals;
+    /* Fenced (v2) leases: the holder gets a token (epoch, nonce) and every control request must carry
+     * it. The epoch grows on every grant, so a controller that lost the lease (expired, preempted)
+     * can never have a request accepted again with its old token. */
+    int fenced;
+    uint32_t priority;              /* a higher priority may preempt a lower one (standby < primary) */
+    uint64_t epoch, nonce;
 } mg_lease;
 
 enum { MG_LEASE_RENEWED = 0, MG_LEASE_GRANTED = 1, MG_LEASE_RELEASED = 2, MG_LEASE_NONE = 3 };
@@ -640,6 +646,7 @@ static inline void mg_config_commit(mg_config *c, uint32_t base[MG_NCLASS]) {
  * Returns MG_LEASE_GRANTED for a new holder or mode (worth an event), MG_LEASE_RENEWED for a plain
  * renewal, MG_LEASE_RELEASED when an active lease is given up, MG_LEASE_NONE for a release without one. */
 static inline int mg_lease_update(mg_lease *l, const char *holder, const char *mode, uint32_t ms, uint64_t now) {
+    if (l->active && l->fenced) return MG_LEASE_NONE;   /* legacy requests never touch a fenced lease */
     if (!ms) {
         if (!l->active) return MG_LEASE_NONE;
         l->active = 0;
@@ -655,10 +662,61 @@ static inline int mg_lease_update(mg_lease *l, const char *holder, const char *m
         l->renewals++;
     }
     l->active = 1;
+    l->fenced = 0;
+    l->priority = 0;
     l->ms = ms;
     l->renewed_ns = now;
     l->expires_ns = now + (uint64_t)ms * MG_MS;
+    if (!same) l->epoch++;          /* a legacy grant also ends every older fenced token */
     return same ? MG_LEASE_RENEWED : MG_LEASE_GRANTED;
+}
+
+/* Fenced lease (DCMD_MEMGOV_LEASE2). token (epoch, nonce) = 0 asks for the lease; the current token
+ * renews it (ms > 0) or releases it (ms = 0). Arbitration happens here, in the target, so two
+ * controllers can never both hold accepted control:
+ *   - free lease (none, expired, or legacy-held by nobody) -> GRANTED with a new epoch;
+ *   - held by another controller: PREEMPT if priority is strictly higher (the caller must undo the
+ *     old holder's changes first, as for a fallback), else BUSY;
+ *   - renew/release with a token that is not the current one -> STALE (re-acquire from scratch).
+ * new_nonce must be unpredictable to other clients (memgov draws it from the kernel's random source). */
+enum { MG_L2_GRANTED = 0, MG_L2_RENEWED, MG_L2_RELEASED, MG_L2_PREEMPTED, MG_L2_BUSY, MG_L2_STALE };
+static const char *const mg_l2_names[6] __attribute__((unused)) = { "granted", "renewed", "released", "preempted", "busy", "stale" };
+
+static inline int mg_lease_token_ok(const mg_lease *l, uint64_t epoch, uint64_t nonce, uint64_t now) {
+    return l->active && l->fenced && now <= l->expires_ns && epoch == l->epoch && nonce == l->nonce;
+}
+
+static inline int mg_lease2_update(mg_lease *l, const char *holder, const char *mode, uint32_t priority, uint32_t ms,
+                                   uint64_t epoch, uint64_t nonce, uint64_t new_nonce, uint64_t now) {
+    int live = l->active && now <= l->expires_ns;
+    if (epoch || nonce) {
+        if (!live || !l->fenced || epoch != l->epoch || nonce != l->nonce) return MG_L2_STALE;
+        if (!ms) { l->active = 0; return MG_L2_RELEASED; }
+        l->renewals++;
+        l->ms = ms;
+        l->renewed_ns = now;
+        l->expires_ns = now + (uint64_t)ms * MG_MS;
+        return MG_L2_RENEWED;
+    }
+    if (!ms) return MG_L2_STALE;                        /* nothing to release without a token */
+    int result = MG_L2_GRANTED;
+    if (live) {
+        uint32_t held = l->fenced ? l->priority : 0;   /* a legacy holder has the lowest priority */
+        if (priority <= held) return MG_L2_BUSY;
+        result = MG_L2_PREEMPTED;
+    }
+    snprintf(l->holder, MG_HOLDER, "%s", holder);
+    snprintf(l->mode, MG_HOLDER, "%s", mode);
+    l->active = 1;
+    l->fenced = 1;
+    l->priority = priority;
+    l->epoch++;
+    l->nonce = new_nonce ? new_nonce : 1;
+    l->granted_ns = l->renewed_ns = now;
+    l->renewals = 0;
+    l->ms = ms;
+    l->expires_ns = now + (uint64_t)ms * MG_MS;
+    return result;
 }
 
 static inline int mg_lease_expired(const mg_lease *l, uint64_t now) {
