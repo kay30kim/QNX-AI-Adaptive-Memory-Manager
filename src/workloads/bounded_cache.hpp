@@ -41,6 +41,16 @@ class BoundedCache {
         peak_live_ = std::max(peak_live_, pool_.stats().live_bytes);
         peak_owned_ = std::max(peak_owned_, pool_.stats().live_bytes + pool_.stats().retained_bytes);
     }
+    size_t evict_lru() {
+        const size_t index = tail_;
+        if (index == none || !pool_.release(entries_[index].block)) return none;
+        unlink(index);
+        entries_[index].block = nullptr;
+        --cache_.cache_entries;
+        cache_.cache_bytes -= block_bytes_;
+        ++cache_.cache_evictions;
+        return index;
+    }
 public:
     BoundedCache(size_t bytes, size_t pool_blocks, size_t cache_bytes,
                  void* (*allocate)(size_t) = std::malloc, void (*deallocate)(void*) = std::free)
@@ -105,6 +115,7 @@ public:
         result.cache_bypasses = cache_.cache_bypasses;
         result.cache_bytes = cache_.cache_bytes;
         result.cache_entries = cache_.cache_entries;
+        result.recovered_allocations = cache_.recovered_allocations;
         return result;
     }
     template<class Compute>
@@ -133,18 +144,23 @@ public:
         }
         size_t index = 0;
         if (cache_.cache_entries == entry_limit_) {
-            index = tail_;
             // Evict BEFORE acquiring: respects the pool limit with no extra scratch block.
-            if (!pool_.release(entries_[index].block)) return false;
-            unlink(index);
-            entries_[index].block = nullptr;
-            --cache_.cache_entries;
-            cache_.cache_bytes -= block_bytes_;
-            ++cache_.cache_evictions;
+            index = evict_lru();
+            if (index == none) return false;
         } else {
             while (entries_[index].block) ++index;
         }
+        const auto failures_before = pool_.stats().allocation_failures;
         auto* block = pool_.acquire();
+        if (!block && cache_.cache_entries && pool_.stats().allocation_failures > failures_before) {
+            // A kernel limit can reject growth before cooperative policy polling
+            // observes it. Recycle the LRU payload without requesting more RAM.
+            // Keep the raw allocator denial and count this recovery separately.
+            index = evict_lru();
+            if (index == none) return false;
+            block = pool_.acquire();
+            if (block) ++cache_.recovered_allocations;
+        }
         observe();
         if (!block) return false;
         result = compute(key, block, block_bytes_);

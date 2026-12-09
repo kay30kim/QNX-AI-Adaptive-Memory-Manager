@@ -1,5 +1,6 @@
 """Matched multi-app QNX campaign: normal, burst, pressure and bounded soak runs."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -27,8 +28,10 @@ def main(args):
     modes=analysis.MODES[:2] if args.no_api else analysis.MODES
     jobs=analysis.plan(args.profiles,args.repeats,args.seconds,args.soak_seconds,args.seed,modes)
     power=check_power(require_ac=sum(j['config']['duration_s'] for j in jobs)>=600)
-    with keep_awake() as active:
-        return campaign(args,jobs,{**power,'windows_wake_request':active})
+    with keep_awake(keep_display=True) as active:
+        return campaign(args,jobs,{**power,'windows_wake_request':active,
+                                  'windows_display_request':active,
+                                  'display_hold_requested':True})
 
 
 def campaign(args,jobs,power):
@@ -38,6 +41,7 @@ def campaign(args,jobs,power):
     out=ROOT/'measurements/multi-benchmark'/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:6])
     out.mkdir(parents=True)
     experiment={'schema':1,'step':15,'status':'running','modes':modes,'model':args.model,
+                'started_at_utc':datetime.now(timezone.utc).isoformat(),
                 'thresholds':analysis.THRESHOLDS, 'repeats':args.repeats,'seconds':args.seconds,
                 'soak_seconds':args.soak_seconds,'profiles':args.profiles,
                 'ram_mib':512,'cpus':2,'sample_interval_ms':1000,
@@ -114,6 +118,7 @@ def campaign(args,jobs,power):
         experiment.pop('active_job',None)
         if experiment['status']!='interrupted':
             experiment['status']='complete' if all(j['status']=='complete' for j in experiment['jobs']) else 'incomplete'
+        experiment['finished_at_utc']=datetime.now(timezone.utc).isoformat()
         report=save()
         print(f'Completed: {report["complete_jobs"]}/{report["expected_jobs"]}; '
               f'groups: {report["included_pairs"]}/{report["expected_pairs"]}; {report["verdict"]}\nOpen: {out/"report.html"}',flush=True)

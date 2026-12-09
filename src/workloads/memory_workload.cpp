@@ -180,6 +180,7 @@ int main(int argc, char** argv) {
     const uint32_t hot_keys = o.keys / 4 ? o.keys / 4 : 1;
     const auto start = std::chrono::steady_clock::now();
     bool allocation_failed = false;
+    uint64_t request_failures = 0;
     uint64_t live_peak_owned = 0;
     size_t health_begin = 0;
     auto emit_live = [&](const char* state) {
@@ -202,7 +203,7 @@ int main(int argc, char** argv) {
             // Recompute the actual percentile from raw requests, not an average
             // of interval percentiles. Report frequency stays at ten requests.
             const auto window = telemetry::recent(samples, o.health_window);
-            governor->health(completed, s.allocation_failures, window.p99_ns / 1000,
+            governor->health(completed, request_failures, window.p99_ns / 1000,
                              static_cast<uint64_t>(window.throughput * 1000), cache->effective_capacity_bytes());
             health_begin = samples.size();
         }
@@ -244,7 +245,7 @@ int main(int argc, char** argv) {
                 const uint64_t end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
                 samples.push_back({end_ns, end_ns - start_ns, start_ns > scheduled_us * 1000 ? start_ns - scheduled_us * 1000 : 0,
                     success, memory, cache->request_peak_live(), cache->request_peak_owned()});
-                if (!success) { std::fprintf(stderr, "Cache request failed at request %u.\n", i); allocation_failed = true; break; }
+                if (!success) { ++request_failures; std::fprintf(stderr, "Cache request failed at request %u.\n", i); allocation_failed = true; break; }
                 result_checksum += result;
             } else {
                 unsigned char* raw;
@@ -264,6 +265,7 @@ int main(int argc, char** argv) {
                 const uint64_t live_peak = memory.live_bytes;
                 const uint64_t owned_peak = memory.live_bytes + memory.retained_bytes;
                 if (!block) {
+                    ++request_failures;
                     std::fprintf(stderr, "Allocation failed: request=%u bytes=%u completed=%llu\n",
                         i, o.bytes, static_cast<unsigned long long>(completed));
                     const uint64_t end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
@@ -337,9 +339,10 @@ int main(int argc, char** argv) {
         const char* status = allocation_failed ? (memory.pool_exhaustions ? "pool_exhausted" : "allocation_failed") : (completed == o.requests ? "complete" : "interrupted");
         try {
             const auto stats = telemetry::summarize(samples, 0, samples.size(), 0, elapsed_ns);
-            std::fprintf(report, "run_id=%s status=%s frees=%llu allocation_failures=%llu\n"
+            std::fprintf(report, "run_id=%s status=%s frees=%llu allocation_failures=%llu recovered_allocations=%llu request_failures=%llu\n"
                 "latency_p99_us=%.3f throughput_rps=%.3f live_buffer_bytes=%llu peak_live_buffer_bytes=%llu retained_buffer_bytes=%llu\n",
                 o.run_id, status, static_cast<unsigned long long>(memory.frees), static_cast<unsigned long long>(memory.allocation_failures),
+                static_cast<unsigned long long>(memory.recovered_allocations), static_cast<unsigned long long>(request_failures),
                 stats.p99_ns / 1000.0, stats.throughput, static_cast<unsigned long long>(memory.live_bytes),
                 static_cast<unsigned long long>(stats.peak_live), static_cast<unsigned long long>(memory.retained_bytes));
             std::fprintf(report, "pool_hits=%llu pool_misses=%llu pool_exhaustions=%llu cleanup_frees=%llu post_cleanup_owned_bytes=%llu\n",
