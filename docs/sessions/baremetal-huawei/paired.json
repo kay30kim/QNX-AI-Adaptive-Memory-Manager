@@ -1,0 +1,352 @@
+[
+  {
+    "also": [
+      {
+        "managed_median": 5158092800.0,
+        "metric": "peak_noncritical_private_bytes",
+        "reference_median": 6948909056.0
+      },
+      {
+        "managed_median": 5666652160.0,
+        "metric": "peak_used_bytes",
+        "reference_median": 7467511808.0
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "time_critical_ns",
+        "reference_median": 33000002380.0
+      }
+    ],
+    "attempted": 1,
+    "better": "higher",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 48.138888888888886,
+    "max_factor": 1.92822710230316,
+    "median_delta": 48.138888888888886,
+    "median_factor": 1.92822710230316,
+    "metric": "cluster_on_time_percent",
+    "min_delta": 48.138888888888886,
+    "min_factor": 1.92822710230316,
+    "pass": null,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 5158092800.0,
+            "metric": "peak_noncritical_private_bytes",
+            "reference_value": 6948909056.0
+          },
+          {
+            "managed_value": 5666652160.0,
+            "metric": "peak_used_bytes",
+            "reference_value": 7467511808.0
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "time_critical_ns",
+            "reference_value": 33000002380.0
+          }
+        ],
+        "delta": 48.138888888888886,
+        "factor": 1.92822710230316,
+        "managed_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-064158-cockpit-managed",
+        "managed_value": 100.0,
+        "reference_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-064037-cockpit-baseline",
+        "reference_value": 51.861111111111114,
+        "round": 1
+      }
+    ],
+    "scenario": "cockpit"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 21002929.0,
+        "metric": "ota_adaptive.service_ns",
+        "reference_median": 25246991.0
+      },
+      {
+        "managed_median": 720896.0,
+        "metric": "ota_adaptive.buffer_bytes",
+        "reference_median": 8388645.0
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": 3.0
+    },
+    "max_delta": -7667712.0,
+    "max_factor": 6.980830670926518,
+    "median_delta": -7667712.0,
+    "median_factor": 6.980830670926518,
+    "metric": "ota_adaptive.private_bytes",
+    "min_delta": -7667712.0,
+    "min_factor": 6.980830670926518,
+    "pass": true,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 21002929.0,
+            "metric": "ota_adaptive.service_ns",
+            "reference_value": 25246991.0
+          },
+          {
+            "managed_value": 720896.0,
+            "metric": "ota_adaptive.buffer_bytes",
+            "reference_value": 8388645.0
+          }
+        ],
+        "delta": -7667712.0,
+        "factor": 6.980830670926518,
+        "managed_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-064007-ota-budget-managed",
+        "managed_value": 1282048.0,
+        "reference_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-063938-ota-budget-baseline",
+        "reference_value": 8949760.0,
+        "round": 1
+      }
+    ],
+    "scenario": "ota-budget"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 33.6,
+        "metric": "tile_service_mean_us.map-tiles",
+        "reference_median": 33.1
+      },
+      {
+        "managed_median": 34.5,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "reference_median": 34.1
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "reclaim_credited_bytes",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "grants_after_reclaim",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 6573842432.0,
+        "metric": "min_free_bytes",
+        "reference_median": 6577807360.0
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 3964928.0,
+    "max_factor": 0.9955690842926784,
+    "median_delta": 3964928.0,
+    "median_factor": 0.9955690842926784,
+    "metric": "peak_used_bytes",
+    "min_delta": 3964928.0,
+    "min_factor": 0.9955690842926784,
+    "pass": null,
+    "reference": "plain",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 33.6,
+            "metric": "tile_service_mean_us.map-tiles",
+            "reference_value": 33.1
+          },
+          {
+            "managed_value": 34.5,
+            "metric": "tile_service_mean_us.media-thumbs",
+            "reference_value": 34.1
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "reclaim_credited_bytes",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "grants_after_reclaim",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 6573842432.0,
+            "metric": "min_free_bytes",
+            "reference_value": 6577807360.0
+          }
+        ],
+        "delta": 3964928.0,
+        "factor": 0.9955690842926784,
+        "managed_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-065632-ram-contract-adaptive",
+        "managed_value": 894832640.0,
+        "reference_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-065353-ram-contract-plain",
+        "reference_value": 890867712.0,
+        "round": 1
+      }
+    ],
+    "scenario": "ram-contract"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 33.6,
+        "metric": "tile_service_mean_us.map-tiles",
+        "reference_median": 35.5
+      },
+      {
+        "managed_median": 34.5,
+        "metric": "tile_service_mean_us.media-thumbs",
+        "reference_median": 36.2
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "reclaim_credited_bytes",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "grants_after_reclaim",
+        "reference_median": 0.0
+      },
+      {
+        "managed_median": 6573842432.0,
+        "metric": "min_free_bytes",
+        "reference_median": 6577664000.0
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 3821568.0,
+    "max_factor": 0.9957292930217655,
+    "median_delta": 3821568.0,
+    "median_factor": 0.9957292930217655,
+    "metric": "peak_used_bytes",
+    "min_delta": 3821568.0,
+    "min_factor": 0.9957292930217655,
+    "pass": null,
+    "reference": "static",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 33.6,
+            "metric": "tile_service_mean_us.map-tiles",
+            "reference_value": 35.5
+          },
+          {
+            "managed_value": 34.5,
+            "metric": "tile_service_mean_us.media-thumbs",
+            "reference_value": 36.2
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "reclaim_credited_bytes",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "grants_after_reclaim",
+            "reference_value": 0.0
+          },
+          {
+            "managed_value": 6573842432.0,
+            "metric": "min_free_bytes",
+            "reference_value": 6577664000.0
+          }
+        ],
+        "delta": 3821568.0,
+        "factor": 0.9957292930217655,
+        "managed_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-065632-ram-contract-adaptive",
+        "managed_value": 894832640.0,
+        "reference_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-065513-ram-contract-static",
+        "reference_value": 891011072.0,
+        "round": 1
+      }
+    ],
+    "scenario": "ram-contract"
+  },
+  {
+    "also": [
+      {
+        "managed_median": 1496985600.0,
+        "metric": "min_free_bytes",
+        "reference_median": 4386471936.0
+      },
+      {
+        "managed_median": 5112954880.0,
+        "metric": "peak_noncritical_private_bytes",
+        "reference_median": 2244751360.0
+      },
+      {
+        "managed_median": 100.0,
+        "metric": "cluster_on_time_percent",
+        "reference_median": 100.0
+      }
+    ],
+    "attempted": 1,
+    "better": "lower",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 0.0,
+    "max_factor": null,
+    "median_delta": 0.0,
+    "median_factor": null,
+    "metric": "time_critical_ns",
+    "min_delta": 0.0,
+    "min_factor": null,
+    "pass": null,
+    "reference": "rules",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 1496985600.0,
+            "metric": "min_free_bytes",
+            "reference_value": 4386471936.0
+          },
+          {
+            "managed_value": 5112954880.0,
+            "metric": "peak_noncritical_private_bytes",
+            "reference_value": 2244751360.0
+          },
+          {
+            "managed_value": 100.0,
+            "metric": "cluster_on_time_percent",
+            "reference_value": 100.0
+          }
+        ],
+        "delta": 0.0,
+        "factor": null,
+        "managed_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-064509-slow-leak-managed",
+        "managed_value": 0.0,
+        "reference_session": "C:\\Users\\Nico\\Desktop\\programas\\qnx\\sessions\\20261209-064319-slow-leak-rules",
+        "reference_value": 0.0,
+        "round": 1
+      }
+    ],
+    "scenario": "slow-leak"
+  }
+]

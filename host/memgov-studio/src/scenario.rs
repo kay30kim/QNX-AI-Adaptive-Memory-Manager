@@ -6,6 +6,11 @@
 //! faults on time, stop everything, copy the workload logs into the session and check the
 //! expectations against the recorded numbers (report::summarize). The result goes into
 //! scenario.json in the session and into the live view.
+//!
+//! RAM scaling: battery sizes are written for ram_scaling.reference_mib (1 GiB). On a target with
+//! more RAM, a scenario marked scale_with_ram runs with its size arguments, the listed memgov
+//! config keys and its expectations marked "scale" multiplied by total RAM / reference, so every
+//! load is the same share of RAM as on the reference VM. The factor is recorded with the session.
 
 use crate::{report, session, ssh_run, Args, Shared};
 use serde_json::{json, Value};
@@ -46,6 +51,77 @@ pub fn all_names(battery: &Value) -> Vec<String> {
     v.sort();
     v.dedup();
     v
+}
+
+const MIB: f64 = 1024.0 * 1024.0;
+
+/// Size factor for `sc` on a target with `total_bytes` of RAM: total / ram_scaling.reference_mib,
+/// rounded down to 1/100, for scenarios marked scale_with_ram; 1 at or below the reference and
+/// for scenarios with fixed sizes.
+pub fn ram_scale(battery: &Value, sc: &Value, total_bytes: u64) -> f64 {
+    if sc["scale_with_ram"] != true {
+        return 1.0;
+    }
+    let reference = battery["ram_scaling"]["reference_mib"].as_f64().filter(|r| *r > 0.0).unwrap_or(1024.0) * MIB;
+    let k = (total_bytes as f64 / reference * 100.0).floor() / 100.0;
+    if k > 1.0 { k } else { 1.0 }
+}
+
+/// `sc` with its sizes multiplied by `k`: the value after each flag in ram_scaling.args and every
+/// expectation marked "scale". The factor is kept as "ram_scale".
+pub fn scale_scenario(battery: &Value, sc: &Value, k: f64) -> Value {
+    let mut sc = sc.clone();
+    if k == 1.0 {
+        return sc;
+    }
+    let flags: Vec<&str> = battery["ram_scaling"]["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    for w in sc["workloads"].as_array_mut().into_iter().flatten() {
+        if let Some(args) = w["args"].as_array_mut() {
+            for i in 1..args.len() {
+                let is_size = args[i - 1].as_str().is_some_and(|f| flags.contains(&f));
+                if let (true, Some(n)) = (is_size, args[i].as_str().and_then(|s| s.parse::<f64>().ok())) {
+                    args[i] = json!(format!("{:.0}", (n * k).round()));
+                }
+            }
+        }
+    }
+    for e in sc["expect"].as_array_mut().into_iter().flatten() {
+        if e["scale"] == true {
+            if let Some(v) = e["value"].as_f64() {
+                e["value"] = json!((v * k).round() as u64);
+            }
+        }
+    }
+    sc["ram_scale"] = json!(k);
+    sc
+}
+
+/// Target command that writes `scaled` next to `config` (in ROOT_DIR) with the memgov keys of
+/// ram_scaling.config multiplied by `k`; a key the config does not set is added from its listed default.
+fn scaled_config_command(battery: &Value, config: &str, scaled: &str, k: f64) -> Result<String, String> {
+    let (mut prog, mut end) = (String::new(), String::new());
+    for (i, (key, default)) in battery["ram_scaling"]["config"].as_object().into_iter().flatten().enumerate() {
+        let default = default.as_f64().filter(|d| d.is_finite() && *d > 0.0);
+        let Some(default) = default.filter(|_| shell_safe(key)) else { return Err(format!("invalid ram_scaling.config entry {key}")) };
+        prog.push_str(&format!("$1==\"{key}\" {{ printf \"%s=%.0f\\n\", $1, $2*{k}; s{i}=1; next }} "));
+        end.push_str(&format!("if (!s{i}) printf \"{key}=%.0f\\n\", {default}*{k}; "));
+    }
+    Ok(format!("cd {ROOT_DIR} && awk -F= '{prog}{{ print }} END {{ {end}}}' {config} > {scaled} && cat {scaled}"))
+}
+
+/// Total RAM of the target in bytes (/proc/vm/stats page_count times the page size).
+fn target_ram(a: &Args, host: &str, to: Duration) -> Result<u64, String> {
+    let out = ssh_run(a, "root", host, "grep page_count= /proc/vm/stats; getconf PAGESIZE 2>/dev/null || echo 4096", to)?;
+    let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    let pages = lines.next().and_then(|l| l.strip_prefix("page_count=")).and_then(|v| v.split_whitespace().next()).and_then(|v| match v.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    });
+    let page = lines.next().and_then(|l| l.parse::<u64>().ok()).filter(|p| *p > 0);
+    match (pages, page) {
+        (Some(n), Some(p)) if n > 0 => Ok(n * p),
+        _ => Err(format!("cannot read the target's RAM size: {out}")),
+    }
 }
 
 /// How one scenario mode runs. The three base modes are
@@ -180,7 +256,7 @@ pub fn verify(dir: &Path) -> Result<Value, String> {
     let mode = meta["scenario_mode"].as_str().ok_or("missing scenario_mode")?;
     let summary = report::summarize(dir).map_err(|e| e.to_string())?;
     let (pass, rows) = assess(sc, mode, &summary)?;
-    Ok(json!({"session":dir, "name":sc["name"], "mode":mode, "pass":pass, "results":rows}))
+    Ok(json!({"session":dir, "name":sc["name"], "mode":mode, "pass":pass, "results":rows, "ram_scale":sc["ram_scale"]}))
 }
 
 fn note(shared: &Shared, state: &str, extra: Value) {
@@ -242,10 +318,21 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
     let mut owns_recorder = false;
     shared.scenario_running.store(true, Ordering::Relaxed);
     let result = (|| -> Result<Value, String> {
+        let total = target_ram(a, host, to)?;
+        let ram_k = ram_scale(battery, sc, total);
+        let scaled = scale_scenario(battery, sc, ram_k);
+        let sc = &scaled;
         note(shared, "preparing", json!({"name": name, "mode": mode, "title": sc["title"], "description": sc["description"], "seconds": seconds, "expect": sc["expect"], "faults": sc["faults"]}));
         crate::apply_fault(shared, "clear")?;
         crate::set_advisor(shared, if sc["advisor"] == true { Some("mock") } else { None }, true);
         ssh_run(a, "root", host, &stop_command(&names), to)?;
+        let ram_config = format!("ram-{config}");
+        let config = if ram_k > 1.0 && battery["ram_scaling"]["config"].as_object().is_some_and(|m| !m.is_empty()) {
+            ssh_run(a, "root", host, &scaled_config_command(battery, config, &ram_config, ram_k)?, to)?;
+            ram_config.as_str()
+        } else {
+            config
+        };
         shared.dry_run.store(baseline, Ordering::Relaxed);
         shared.optimizer_on.store(spec.base != "rules", Ordering::Relaxed);
         let start = format!("cd {ROOT_DIR}; (nohup ./memgov-guard -- ./memgov -c {config}{} > /tmp/memgov-guard.log 2>&1 < /dev/null &); sleep 1; ./memgovctl status",
@@ -253,6 +340,9 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         let out = ssh_run(a, "root", host, &start, to)?;
         let hello: Value = out.lines().find(|l| l.contains("\"hello\"")).and_then(|l| serde_json::from_str(l).ok()).ok_or_else(|| format!("memgov did not start: {out}"))?;
         let pid = hello["memgov_pid"].as_i64().unwrap_or(0);
+        if hello["total"].as_u64().is_some_and(|t| t != total) {
+            return Err(format!("memgov reports {} bytes of RAM, /proc/vm/stats {total}", hello["total"]));
+        }
         // the link reconnects by itself; wait until it streams from this memgov
         let t0 = Instant::now();
         loop {
@@ -276,6 +366,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
             "working_tree_dirty": std::process::Command::new("git").args(["status", "--porcelain"]).output().ok()
                 .filter(|out| out.status.success()).map(|out| !out.stdout.is_empty()),
             "planning": {"engine": crate::solver::ENGINE, "interval_s": a.interval_s, "reserve_mib": a.reserve_mib},
+            "ram": {"total_bytes": total, "reference_mib": battery["ram_scaling"]["reference_mib"], "scale": ram_k, "memgov_config": config},
         });
         let rec = session::Recorder::create(&a.sessions, &format!("{name}-{mode}"), meta).map_err(|e| format!("cannot create the session: {e}"))?;
         let dir: PathBuf = rec.dir.clone();
@@ -330,7 +421,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
             format!("{}: {e}", dir.display())
         })?;
         let result = json!({"name": name, "mode": mode, "judged": judged, "title": sc["title"], "pass": pass, "results": rows, "session": dir.display().to_string(),
-                            "summary": summary, "vm_after": logs.trim()});
+                            "summary": summary, "vm_after": logs.trim(), "ram_scale": ram_k});
         rec.finish(json!({"stopped": "scenario", "scenario": name, "mode": mode, "pass": pass}))
             .map_err(|e| format!("cannot finish the session: {e}"))?;
         std::fs::write(dir.join("scenario.json"), serde_json::to_vec_pretty(&result).unwrap()).map_err(|e| e.to_string())?;
@@ -376,7 +467,11 @@ pub fn markdown(results: &[Value]) -> String {
         } else {
             "FAIL".to_string()
         };
-        s.push_str(&format!("| {} | {} | {} | {} | {} |\n", r["name"].as_str().unwrap_or(""), r["round"].as_u64().map(|n| n.to_string()).unwrap_or_else(|| "-".into()), r["mode"].as_str().unwrap_or(""), verdict, checks.join("<br>")));
+        let mode = match r["ram_scale"].as_f64().filter(|k| *k > 1.0) {
+            Some(k) => format!("{} (sizes x{k})", r["mode"].as_str().unwrap_or("")),
+            None => r["mode"].as_str().unwrap_or("").to_string(),
+        };
+        s.push_str(&format!("| {} | {} | {} | {} | {} |\n", r["name"].as_str().unwrap_or(""), r["round"].as_u64().map(|n| n.to_string()).unwrap_or_else(|| "-".into()), mode, verdict, checks.join("<br>")));
     }
     s
 }
@@ -396,6 +491,41 @@ mod tests {
             assert!(!s["expect"].as_array().unwrap().is_empty());
         }
         assert!(all_names(&b).contains(&"camera-pipeline".to_string()));
+    }
+
+    #[test]
+    fn ram_scaling_keeps_the_reference_vm_unchanged_and_scales_marked_sizes() {
+        let b = load(None).unwrap();
+        let cockpit = find(&b, "cockpit").unwrap();
+        let mib = 1024 * 1024u64;
+        // the 1 GiB VM (QNX reports 1023.6 MiB) and smaller VMs of the capacity sweep: no change
+        for total in [1023 * mib + 600 * 1024, 512 * mib, 1024 * mib] {
+            assert_eq!(ram_scale(&b, cockpit, total), 1.0);
+        }
+        assert_eq!(scale_scenario(&b, cockpit, 1.0), *cockpit);
+        // fixed-size scenarios never scale
+        for name in ["ota-footprint", "ota-budget", "ram-contract"] {
+            assert_eq!(ram_scale(&b, find(&b, name).unwrap(), 7122 * mib), 1.0, "{name}");
+        }
+        // the Huawei: 7122 MiB
+        let k = ram_scale(&b, cockpit, 7122 * mib);
+        assert_eq!(k, 6.95);
+        let s = scale_scenario(&b, cockpit, k);
+        let args = |w: &str| -> Vec<String> {
+            s["workloads"].as_array().unwrap().iter().find(|x| x["name"] == w).unwrap()["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(args("media-indexer"), ["--rate-mib", "139", "--seconds", "{seconds}"]);
+        assert_eq!(args("ota-update"), ["--start-s", "25", "--burst-mib", "4170", "--hold-s", "20", "--seconds", "{seconds}"]);
+        assert_eq!(args("nav-cache")[..4], ["--spike-mib", "1112", "--degraded-mib", "111"]);
+        assert_eq!(args("cluster"), ["--seconds", "{seconds}"]); // the critical frame buffer keeps its size
+        let expect = |m: &str| s["expect"].as_array().unwrap().iter().find(|e| e["metric"] == m).unwrap()["value"].clone();
+        assert_eq!(expect("min_free_bytes"), json!(466_406_605u64));
+        assert_eq!(expect("cluster_frames_lost_to_memory"), json!(0));
+        assert_eq!(s["ram_scale"], json!(6.95));
+        let cmd = scaled_config_command(&b, "memgov-battery.conf", "ram-memgov-battery.conf", k).unwrap();
+        assert!(cmd.contains(r#"$1=="leak.growth_mib" { printf "%s=%.0f\n", $1, $2*6.95; s0=1; next }"#), "{cmd}");
+        assert!(cmd.contains(r#"if (!s0) printf "leak.growth_mib=%.0f\n", 32*6.95;"#), "{cmd}");
+        assert!(cmd.ends_with("memgov-battery.conf > ram-memgov-battery.conf && cat ram-memgov-battery.conf"), "{cmd}");
     }
 
     #[test]

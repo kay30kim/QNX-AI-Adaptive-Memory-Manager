@@ -75,6 +75,17 @@ the submission binaries (2026-11-30): 10/10 scenarios PASS, 12 judged runs**
 ([summary](docs/sessions/battery-validation/battery.md), raw sessions in
 `docs/sessions/battery-validation/validation-sessions.zip`).
 
+### Bare metal (Huawei laptop, 7122 MiB)
+
+The same binaries and scripts on a physical Ryzen 5 3500U laptop booted from USB: **48/48 integration
+checks and 10/10 battery scenarios PASS** (12 judged runs). The pressure scenarios scale their sizes with RAM
+(x6.95; see *Bare metal and other RAM sizes*). In the cockpit A/B the cluster lost **1,733 of 3,600** frames
+to memory without enforcement and **0** with memgov. Time at CRITICAL fell from 33.0 s to 0, and no frame
+was late in either run. Evidence and the differences from the VM are in
+[docs/sessions/baremetal-huawei/](docs/sessions/baremetal-huawei/). The same USB image in QEMU (2 GiB,
+x1.99) also passed 48/48. Its cockpit A/B lost 1,576 frames without memgov and 0 with it
+([docs/sessions/qemu-usb-image/](docs/sessions/qemu-usb-image/)).
+
 ### Smallest RAM for the same work: 768 → 512 MiB
 
 Two elastic services (`map-tiles`, `media-thumbs`) each need a 192 MiB cache, at different times; the
@@ -266,7 +277,7 @@ Design details: [docs/architecture.md](docs/architecture.md).
 | | |
 |---|---|
 | QNX | QNX OS 8.0.0 (build 2026/10/30), x86_64 |
-| Target | VirtualBox VM, 2 vCPUs, 1 GiB RAM, host-only network. QEMU x86_64 should work the same way but was not tested. |
+| Target | VirtualBox VM, 2 vCPUs, 1 GiB RAM, host-only network. Also bare metal: Huawei laptop, Ryzen 5 3500U, 8 GB (QNX sees 7122 MiB), booted from USB, and the same image in QEMU (see *Bare metal and other RAM sizes*). |
 | Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2), static binaries |
 | Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and a C++ compiler (MSVC) for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests) |
 
@@ -290,6 +301,31 @@ scripts\run-battery.ps1 -HostAddress <vm-ip> -Open      # all 10 scenarios, chec
 scripts\test-memgov.ps1 -HostAddress <vm-ip>            # 48 integration checks over SSH
 scripts\ram-sweep.ps1 -Capacities 1024,768,640,512      # minimum guest RAM per strategy (reboots the VM per size)
 ```
+
+**Bare metal and other RAM sizes.** The same scripts run on a physical x86_64 PC booted from the QNX
+8.0 USB image built in `..\qnx_amd_image` (`.\flash.ps1` there). That image already has root and qnxuser
+key login, `/data/home/root` and `awk`, and announces itself as `qnx-amd.local`. Nothing limits the RAM.
+
+```powershell
+ssh-keygen -R qnx-amd.local      # once after each reflash (new host key), then accept the new key:
+ssh -o StrictHostKeyChecking=accept-new root@qnx-amd.local true
+scripts\deploy.ps1 -HostAddress qnx-amd.local
+scripts\test-memgov.ps1 -HostAddress qnx-amd.local -NoBuild
+scripts\run-battery.ps1 -HostAddress qnx-amd.local -NoBuild -NoDeploy
+```
+
+The same image also runs in QEMU (`..\qnx_amd_image\qemu.ps1`, TCG, SSH forwarded to 127.0.0.1:22433). With an
+`~/.ssh/config` entry `Host qnx-qemu` (HostName 127.0.0.1, Port 22433), use `-HostAddress qnx-qemu`. Pass
+`-Port 22433` to run-battery.ps1, because memgov-studio sets the SSH port itself.
+
+Battery sizes are written for 1 GiB (`ram_scaling` in [scenarios/battery.json](scenarios/battery.json)).
+On a target with more RAM, every scenario marked `scale_with_ram` multiplies its size arguments, memgov's
+`leak.growth_mib` and its byte expectations by RAM / 1 GiB, so each load is the same share of RAM
+(x6.95 on a laptop where QNX sees 7122 MiB). The factor is saved in each session's `meta.json` (`ram`)
+and shown in the battery table. On the 1 GiB VM, and at the smaller sizes of the RAM sweep, the factor is
+1 and nothing changes. The OTA scenarios and `ram-contract` keep fixed sizes. On a large machine
+`ram-contract` passes trivially, so the 768 → 512 MiB capacity result needs the VM sweep.
+`test-memgov.ps1` sizes its grant reserve from the free RAM it measures, so the reclaim check works at any size.
 
 **Step by step**
 

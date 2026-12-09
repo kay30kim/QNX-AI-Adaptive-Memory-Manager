@@ -214,9 +214,25 @@ Remote 'root' 'for p in media-indexer ota-update; do slay -s TERM $p >/dev/null 
 
 Write-Host "`n== admission and verified reclaim (DCMD_MEMGOV_REQUEST, MEMGOV_EVENT_RECLAIM)"
 # media-thumbs fills its 192 MiB cache, finishes its busy phase and stays idle with the cache. Then
-# map-tiles asks for 192 MiB; with a 60% reserve that does not fit, so memgov must ask media-thumbs.
+# map-tiles asks for 192 MiB. The reserve (grant.reserve_pct, a share of RAM) is sized from the free
+# RAM measured now so that about 96 MiB of headroom is left, whatever the RAM size (about 54% on the
+# 1 GiB VM, 90% with 7 GiB): the request does not fit, so memgov must ask media-thumbs.
+$ram = Remote 'root' "grep -E '^(page_count|pages_free)=' /proc/vm/stats; getconf PAGESIZE 2>/dev/null || echo 4096"
+$pages = @{}
+foreach ($l in $ram -split "`n") { if ($l -match '^(page_count|pages_free)=(0x[0-9a-fA-F]+|\d+)') { $pages[$matches[1]] = [double][Convert]::ToInt64($matches[2], $(if ($matches[2] -like '0x*') { 16 } else { 10 })) } }
+$page = [double](($ram -split "`n" | Where-Object { $_ -match '^\d+\s*$' } | Select-Object -Last 1) -as [int])
+if (-not $page) { $page = 4096 }
+$reservePct = 60
+if ($pages.page_count -and $pages.pages_free) {
+    $pct = [math]::Floor(($pages.pages_free * $page - 192MB - 96MB) * 100 / ($pages.page_count * $page))
+    if ($pct -ge 1 -and $pct -le 95) { $reservePct = $pct }
+}
+Write-Host "   grant.reserve_pct=$reservePct ($([math]::Round($pages.page_count * $page / 1MB)) MiB RAM, $([math]::Round($pages.pages_free * $page / 1MB)) MiB free)"
+$grantsConf = Join-Path $qnx 'memgov-test-grants.conf'
+$conf = (Get-Content (Join-Path $Root 'config\memgov-test-grants.conf')) -replace '^grant\.reserve_pct=.*', "grant.reserve_pct=$reservePct"
+[IO.File]::WriteAllText($grantsConf, (($conf -join "`n") + "`n"))
 $ErrorActionPreference = 'Continue'
-& scp @Ssh (Join-Path $Root 'config\memgov-test-grants.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
+& scp @Ssh $grantsConf "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
 $ErrorActionPreference = 'Stop'
 $svc = '--period-s 30 --lead-s 2 --busy-s 2 --tiles 192 --rate 10 --miss-us 200 --policy adaptive'
 Remote 'root' "cd $Dir; for p in memgov map-tiles media-thumbs; do slay -s TERM `$p >/dev/null 2>&1; done; sleep 1; rm -f /dev/shmem/memgov.state; (nohup ./memgov -c memgov-test-grants.conf > /tmp/memgov-test.log 2>&1 < /dev/null &); sleep 1; (nohup ./memgovctl stream 0 > /tmp/memgov-test-grants.ndjson 2>&1 < /dev/null &); echo ok" | Out-Null

@@ -20,7 +20,7 @@
 
 #include "../libmemgov/libmemgov.h"
 
-#define MAX_CHUNKS 4096
+#define MIN_CHUNKS 4096   /* chunk slots at least (8 GiB of 2 MiB chunks); more when the sizes need them */
 
 static volatile sig_atomic_t running = 1;
 static void on_stop(int sig) { (void)sig; running = 0; }
@@ -60,7 +60,12 @@ int main(int argc, char **argv) {
     printf("%s: mode %s, memgov %s\n", base, burst ? "burst" : "leak", connected ? "connected" : "not running");
     fflush(stdout);
 
-    static void *chunks[MAX_CHUNKS];
+    /* Room for the whole burst or the whole leak (sizes scale with the target's RAM). */
+    uint64_t most_mib = burst ? burst_mib : (uint64_t)rate_mib * seconds;
+    uint64_t slots = most_mib / chunk_mib + 2;
+    const int max_chunks = slots > MIN_CHUNKS ? (slots > 1u << 24 ? 1 << 24 : (int)slots) : MIN_CHUNKS;
+    void **chunks = calloc((size_t)max_chunks, sizeof *chunks);
+    if (!chunks) { fprintf(stderr, "%s: no memory for %d chunk slots\n", base, max_chunks); return 1; }
     int held = 0;
     const size_t chunk = (size_t)chunk_mib * 1024 * 1024;
     /* leak: one chunk every chunk/rate seconds; burst: as fast as possible, retry every 100 ms */
@@ -72,13 +77,13 @@ int main(int argc, char **argv) {
     while (running && (!seconds || now_ns() - start < (uint64_t)seconds * 1000000000ull)) {
         uint64_t now = now_ns();
         int want = 0;
-        if (!burst) want = held < MAX_CHUNKS;
+        if (!burst) want = held < max_chunks;
         else if (phase == 0 && now - start >= (uint64_t)start_s * 1000000000ull) { phase = 1; }
-        if (burst && phase == 1) want = held < burst_chunks && held < MAX_CHUNKS;
+        if (burst && phase == 1) want = held < burst_chunks && held < max_chunks;
         if (want) {
             /* A burst asks for everything at once (a step, not a ramp); a leak adds one chunk. */
             int tries = burst ? burst_chunks : 1;
-            for (int t = 0; t < tries && held < (burst ? burst_chunks : MAX_CHUNKS); ++t) {
+            for (int t = 0; t < tries && held < (burst ? burst_chunks : max_chunks); ++t) {
                 void *p = malloc(chunk);
                 if (!p) { fails++; break; }
                 memset(p, 0x5a, chunk);

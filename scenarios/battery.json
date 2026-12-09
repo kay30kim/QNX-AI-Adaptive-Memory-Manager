@@ -1,5 +1,20 @@
 {
-  "about": "Preloaded scenario battery for memgov on a 1 GiB QNX 8.0 VM. Each scenario restarts memgov (under memgov-guard) with its config, starts the workloads as qnxuser, injects the listed faults, records a session and checks the expectations. Sizes assume 1 GiB of RAM. Workload names are installed copies of memload, mem-hog, nav-cache and cluster (scripts/deploy.ps1).",
+  "about": "Preloaded scenario battery for memgov on a 1 GiB QNX 8.0 VM. Each scenario restarts memgov (under memgov-guard) with its config, starts the workloads as qnxuser, injects the listed faults, records a session and checks the expectations. Sizes are written for 1 GiB of RAM (ram_scaling.reference_mib). On a target with more RAM, every scenario marked scale_with_ram multiplies the size arguments listed in ram_scaling.args, the memgov config keys in ram_scaling.config and the expectations marked scale by total RAM / reference, so each load is the same share of RAM; at or below the reference nothing changes. The OTA fixture checks and the ram-contract capacity experiment keep fixed sizes. Workload names are installed copies of memload, mem-hog, nav-cache and cluster (scripts/deploy.ps1).",
+  "ram_scaling": {
+    "reference_mib": 1024,
+    "args": [
+      "--base-mib",
+      "--peak-mib",
+      "--rate-mib",
+      "--step-mib",
+      "--burst-mib",
+      "--spike-mib",
+      "--degraded-mib"
+    ],
+    "config": {
+      "leak.growth_mib": 32
+    }
+  },
   "scenarios": [
     {
       "name": "ota-footprint",
@@ -112,6 +127,7 @@
       "title": "Digital cockpit: leak + OTA burst",
       "description": "The cluster renders at 60 fps while nav-cache spikes, media-indexer leaks 20 MiB/s and at 25 s an OTA download asks for 600 MiB at once. Run as A/B: baseline (memgov observes only) vs managed.",
       "seconds": 60,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "ab": true,
       "workloads": [
@@ -125,6 +141,10 @@
         {
           "name": "nav-cache",
           "args": [
+            "--spike-mib",
+            "160",
+            "--degraded-mib",
+            "16",
             "--seconds",
             "{seconds}"
           ]
@@ -163,7 +183,8 @@
           "metric": "peak_reported_held.ota-update",
           "op": ">=",
           "value": 16777216,
-          "why": "the competing OTA workload reached its allocation phase"
+          "why": "the competing OTA workload reached its allocation phase",
+          "scale": true
         },
         {
           "metric": "cluster_frames_lost_to_memory",
@@ -181,7 +202,8 @@
           "metric": "min_free_bytes",
           "op": ">=",
           "value": 67108864,
-          "why": "at least half the 128 MiB reserve stays free"
+          "why": "at least half the 128 MiB reserve stays free",
+          "scale": true
         }
       ],
       "paired": {
@@ -199,6 +221,7 @@
       "title": "A slow leak the rules cannot see",
       "description": "hmi-app (normal class) leaks 5 MiB/s from 280 MiB: below memgov's leak detector (32 MiB in 5 s), and normal processes are only frozen at CRITICAL. With memgov's rules alone the system reaches CRITICAL before anything stops it; the planner's 30 s forecast gives the app a budget before the reserve is touched. Runs twice: rules only, then managed.",
       "seconds": 90,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "modes": [
         "rules",
@@ -286,6 +309,7 @@
       "title": "Bursty normal apps, no leak",
       "description": "nav-cache spikes 160 MiB, voice-assistant loads a 96 MiB inference buffer on every wake word, a browser wanders between 40 and 260 MiB. Nobody leaks: the normal apps must keep being served.",
       "seconds": 60,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "workloads": [
         {
@@ -298,6 +322,10 @@
         {
           "name": "nav-cache",
           "args": [
+            "--spike-mib",
+            "160",
+            "--degraded-mib",
+            "16",
             "--seconds",
             "{seconds}"
           ]
@@ -344,7 +372,8 @@
           "metric": "peak_reported_held.voice-assistant",
           "op": ">=",
           "value": 100663296,
-          "why": "the voice burst actually occurred"
+          "why": "the voice burst actually occurred",
+          "scale": true
         },
         {
           "metric": "cluster_frames_lost_to_memory",
@@ -371,6 +400,7 @@
       "title": "OTA download while the system is busy",
       "description": "A map update (300 MiB at 10 s) and an OTA buffer (450 MiB at 15 s) arrive while the camera and a browser already hold memory. Background work must yield before the critical displays do.",
       "seconds": 50,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "workloads": [
         {
@@ -444,13 +474,15 @@
           "metric": "peak_reported_held.map-updater",
           "op": ">=",
           "value": 268435456,
-          "why": "the map update consumed at least 256 MiB"
+          "why": "the map update consumed at least 256 MiB",
+          "scale": true
         },
         {
           "metric": "peak_reported_held.ota-update",
           "op": ">=",
           "value": 16777216,
-          "why": "the OTA burst actually used memory"
+          "why": "the OTA burst actually used memory",
+          "scale": true
         },
         {
           "metric": "cluster_frames_lost_to_memory",
@@ -477,6 +509,7 @@
       "title": "Legitimate slow growth (no false positives)",
       "description": "telemetry-logger buffers records at 3 MiB/s and flushes at 120 MiB, with plenty of RAM free. Neither the leak rule nor the planner should cap it.",
       "seconds": 60,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "workloads": [
         {
@@ -518,7 +551,8 @@
           "metric": "peak_reported_held.telemetry-logger",
           "op": ">=",
           "value": 104857600,
-          "why": "the uncapped logger actually grew past 100 MiB"
+          "why": "the uncapped logger actually grew past 100 MiB",
+          "scale": true
         },
         {
           "metric": "caps_by_process.telemetry-logger",
@@ -545,6 +579,7 @@
       "title": "Known gap: a leak through shared memory",
       "description": "ipc-broker leaks 20 MiB/s of shared-memory objects. Per-process accounting (PRIVATE_MEM) does not see shared mappings and RLIMIT_DATA does not cap them, so memgov's leak rule and caps are blind; this run records what still protects the critical process (free-RAM levels, tiers, the last-resort kill).",
       "seconds": 45,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "workloads": [
         {
@@ -573,7 +608,8 @@
           "metric": "peak_reported_held.ipc-broker",
           "op": ">=",
           "value": 268435456,
-          "why": "the broker held at least 256 MiB in shared objects"
+          "why": "the broker held at least 256 MiB in shared objects",
+          "scale": true
         },
         {
           "metric": "failed_allocations.ipc-broker",
@@ -591,13 +627,15 @@
           "metric": "min_free_bytes",
           "op": ">=",
           "value": 33554432,
-          "why": "the shared-memory leak is stopped before RAM runs out"
+          "why": "the shared-memory leak is stopped before RAM runs out",
+          "scale": true
         },
         {
           "metric": "peak_private.ipc-broker",
           "op": "<=",
           "value": 16777216,
-          "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory"
+          "why": "the gap is reproduced: hundreds of MiB of shared memory show as almost no private memory",
+          "scale": true
         }
       ]
     },
@@ -606,6 +644,7 @@
       "title": "Fallback ladder drill",
       "description": "The cockpit workload while each controller in turn fails: the AI advisor hangs (10 s), then the solver hangs (20 s); faults clear (28 s) and the ladder climbs back on its own probes; the whole studio hangs for 8 s (55 s), so memgov's lease expires; finally memgov itself hangs (72 s) and memgov-guard restarts it. Control must step down one level each time and the cluster must keep every frame.",
       "seconds": 90,
+      "scale_with_ram": true,
       "config": "memgov-battery.conf",
       "advisor": true,
       "workloads": [
@@ -619,6 +658,10 @@
         {
           "name": "nav-cache",
           "args": [
+            "--spike-mib",
+            "160",
+            "--degraded-mib",
+            "16",
             "--seconds",
             "{seconds}"
           ]

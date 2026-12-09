@@ -20,7 +20,7 @@
 #include "../libmemgov/libmemgov.h"
 
 #define CHUNK (8u * 1024u * 1024u)
-#define MAX_CHUNKS 256
+#define MIN_CHUNKS 256   /* 2 GiB; more when --spike-mib needs it (sizes scale with the target's RAM) */
 
 static volatile sig_atomic_t running = 1;
 static void on_stop(int sig) { (void)sig; running = 0; }
@@ -31,7 +31,8 @@ static uint64_t now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void *cache[MAX_CHUNKS];
+static void **cache;
+static int cache_slots;
 static int held;
 
 static uint64_t drop_cache(void) {
@@ -54,7 +55,11 @@ int main(int argc, char **argv) {
         else if (strcmp(k, "--seconds") == 0) seconds = (unsigned)atoi(v);
         else { fprintf(stderr, "usage: nav-cache [--period-s N] [--spike-mib N] [--hold-s N] [--degraded-mib N] [--cooperative 0|1] [--seconds N]\n"); return 2; }
     }
-    if (!period_s || hold_s + 1 >= period_s || spike_mib / 8 > MAX_CHUNKS) { fprintf(stderr, "nav-cache: invalid timing or size\n"); return 2; }
+    if (!period_s || hold_s + 1 >= period_s || spike_mib / 8 > (1u << 20) || degraded_mib / 8 > (1u << 20)) { fprintf(stderr, "nav-cache: invalid timing or size\n"); return 2; }
+    unsigned slots = (spike_mib > degraded_mib ? spike_mib : degraded_mib) / 8 + 1;
+    cache_slots = slots > MIN_CHUNKS ? (int)slots : MIN_CHUNKS;
+    cache = calloc((size_t)cache_slots, sizeof *cache);
+    if (!cache) { fprintf(stderr, "nav-cache: no memory for the chunk table\n"); return 1; }
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
     memgov_client_t mg;
@@ -73,6 +78,7 @@ int main(int argc, char **argv) {
         if (t >= (uint64_t)period_s * 1000000000ull) { cycle_start = now; t = 0; spikes++; }
         int degraded = cooperative && level >= MEMGOV_LEVEL_LOW;
         int target = (int)((degraded ? degraded_mib : spike_mib) / 8);
+        if (target > cache_slots) target = cache_slots;
         if (t < 1000000000ull) {
             /* filling: spread the chunks over the first second */
             int want = (int)((uint64_t)target * (t / 1000000ull + 100) / 1000);
