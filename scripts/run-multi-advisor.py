@@ -20,6 +20,7 @@ import advisor_contract as contract
 import policy_benchmark as analysis
 import qnx_shadow_compare as compare
 from live_advisor import command_for, stream_sequence
+from recording_io import error_details
 from multi_advisor import APPS, MultiController, members, publish
 
 spec = importlib.util.spec_from_file_location('live_lab', ROOT/'scripts/run-live-advisor.py')
@@ -154,19 +155,26 @@ def run(args):
     lab.build_guest(out, 0, commands=commands(cfg, pressure, compact_logs), extra_files=aliases)
     link = lab.SerialGuest(args.qemu, out, compare.without_key())
     incoming, overflow = queue.Queue(4096), threading.Event()
+    reader_errors = []
     def read():
-        with (out/'guest.log').open('wb') as log:
-            while True:
-                line = link.readline(1024*1024+1)
-                if not line:
-                    break
-                log.write(line); log.flush()
-                if len(line)>1024*1024:
-                    overflow.set(); break
-                try:
-                    incoming.put_nowait(line.decode('utf-8', errors='replace').strip())
-                except queue.Full:
-                    overflow.set(); break
+        operation = 'open_guest_log'
+        try:
+            with (out/'guest.log').open('wb') as log:
+                while True:
+                    operation = 'read_serial'
+                    line = link.readline(1024*1024+1)
+                    if not line:
+                        break
+                    operation = 'write_guest_log'
+                    log.write(line); log.flush()
+                    if len(line)>1024*1024:
+                        overflow.set(); break
+                    try:
+                        incoming.put_nowait(line.decode('utf-8', errors='replace').strip())
+                    except queue.Full:
+                        overflow.set(); break
+        except OSError as error:
+            reader_errors.append((operation, error))
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     c = MultiController(link.send, out, key=key, model=args.model, max_requests=1 if key else 0)
@@ -187,9 +195,22 @@ def run(args):
     began, ready_at, stop_at, last_seq = time.monotonic(), None, None, None
     finished = False
     progress_at = began+30
+    operation = 'open_stream'
+    def record_error(error, stage):
+        details = error_details(error, stage)
+        report.setdefault('error_type', type(error).__name__)
+        errors = report.setdefault('host_errors', [])
+        if details not in errors:
+            errors.append(details)
+            print(json.dumps({'host_error':details}), file=sys.stderr, flush=True)
+        checks['runner_completed_without_exception'] = False
     try:
         with (out/'stream.ndjson').open('w', encoding='utf-8') as stream:
             while time.monotonic()-began < timeout and link.proc.poll() is None:
+                if reader_errors:
+                    operation, error = reader_errors[0]
+                    raise error
+                operation = 'process_telemetry'
                 analysis.require(not overflow.is_set(), 'Telemetry queue/line overflow')
                 try:
                     line = incoming.get(timeout=.025)
@@ -237,24 +258,31 @@ def run(args):
                             last_seq = seq
                         checks['uninterrupted_telemetry'] &= record.get('type')!='overflow'
                         records.append(record)
+                        operation = 'write_stream'
                         stream.write(json.dumps(record)+'\n'); stream.flush()
+                        operation = 'ingest_controller'
                         if record.get('type') != 'end' or not exits:
                             c.ingest(record)
                         if record.get('type')=='sample':
                             checks['critical_never_capped'] &= all(p['class']=='critical' and p['cap']==0 for p in record['procs'] if p['name']=='safety-ui')
                 if ready_at is None and c.healthy():
+                    operation = 'record_app_readiness'
                     ready_at = time.monotonic()
                     c.log('all_applications_ready', applications=list(APPS))
                 if drill and not c.closed:
+                    operation = 'fault_drill'
                     drill.tick(c, record)
                 if not c.closed and ((ready_at and time.monotonic()-ready_at >= control_seconds)
                                      or (drill and drill.stage==4) or exits):
                     stop_at = c.sample['t_ns'] if c.sample else None
+                    operation = 'close_controller'
                     c.close()
                 if c.closed and members(c.sample) and restored(c.sample) and c.sample['t_ns'] > (stop_at or 0):
                     checks['shutdown_restored_while_apps_alive'] = True
+                operation = 'controller_tick'
                 c.tick()
                 if time.monotonic() >= progress_at:
+                    operation = 'print_progress'
                     print(f'  progress {int(time.monotonic()-began)}s; phase={c.phase}; '
                           f'app requests='+','.join(str(c.health.get(p['pid'],{}).get('requests',0))
                           for p in (members(c.sample) or {}).values()), flush=True)
@@ -263,13 +291,21 @@ def run(args):
         report['interrupted'] = True
         checks['runner_completed_without_interruption'] = False
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        # Never include transport exception text, which may contain credentials.
-        report['error_type'] = type(e).__name__
-        checks['runner_completed_without_exception'] = False
+        record_error(e, operation)
     finally:
-        c.close()
-        link.close()
+        # A status/evidence failure in close must still release the guest and
+        # preserve its original failure instead of replacing it with cleanup.
+        try:
+            c.close()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            record_error(error, 'close_controller')
+        try:
+            link.close()
+        except (OSError, subprocess.SubprocessError) as error:
+            record_error(error, 'close_guest')
         reader.join(timeout=2)
+        for stage, error in reader_errors:
+            record_error(error, stage)
         if c.advisor.thread is not None:
             c.advisor.thread.join(timeout=15)
         for name in APPS:
@@ -301,6 +337,7 @@ def run(args):
             checks['api_usage_available'] = report['api']['usage_unknown_requests'] == 0
         events = [contract.parse_json(line) for line in (out/'events.ndjson').read_text(encoding='utf-8').splitlines()]
         report.update(stats={**c.stats, 'ai_trials_completed':sum(e['event']=='trial_completed' for e in events)},
+                      status_publication=copy.deepcopy(c.status_publication),
                       applications_metrics=metrics, api_requests=c.requests,
                       controller_events=events, elapsed_host_s=time.monotonic()-began,
                       ai_rejection_reasons=[e['reason'] for e in events if e['event']=='ai_rejected'],
@@ -325,5 +362,5 @@ if __name__ == '__main__':
     try:
         raise SystemExit(run(parser.parse_args()))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'Multi-app lab failed: {type(error).__name__}; inspect the output directory.', file=sys.stderr)
+        print(json.dumps({'host_error':error_details(error, 'run_or_finalize')}), file=sys.stderr)
         raise SystemExit(2)

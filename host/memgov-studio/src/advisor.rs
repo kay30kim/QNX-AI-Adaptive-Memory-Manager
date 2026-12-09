@@ -7,7 +7,7 @@
 //! overrules it when the solver's is clearly cheaper. A late, missing or invalid answer is a
 //! failure: the advisor process is killed and the ladder falls back to the solver.
 //!
-//! The AI advisor itself is not implemented yet. `memgov-studio advisor-mock` is a stand-in that
+//! `memgov-studio advisor-mock` is a stand-in, not a real model. It
 //! answers with the grid-search heuristic and can be told to hang, so the fallback path can be
 //! shown and tested end to end.
 
@@ -30,6 +30,9 @@ pub struct Advisor {
 }
 
 impl Advisor {
+    pub fn from_command(command: Vec<String>) -> Advisor {
+        Advisor { command, label: "external AI advisor (manual requests)".into(), child: None, stdin: None, rx: None, hang: false }
+    }
     /// `spec` is "mock" (the built-in stand-in) or a command line.
     pub fn new(spec: &str) -> Advisor {
         let (command, label) = if spec == "mock" {
@@ -105,9 +108,27 @@ impl Advisor {
             mpsc::RecvTimeoutError::Disconnected => "advisor exited".to_string(),
         })?;
         let v: Value = serde_json::from_str(&line).map_err(|e| format!("advisor answer is not JSON: {e}"))?;
+        parse_answer(&v)
+    }
+}
+
+fn parse_answer(v: &Value) -> Result<(Plan, String), String> {
+        if v["type"] == "error" {
+            let reason = v["reason"].as_str().unwrap_or("advisor_failed");
+            let safe = !reason.is_empty() && reason.len() <= 80 && reason.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            return Err(if safe { reason.into() } else { "advisor_failed".into() });
+        }
+        let p = &v["plan"];
+        if v["type"] != "plan" || !["tier_normal", "tier_background"].iter().all(|k| p[*k].as_u64().map(|n| n <= 1000).unwrap_or(false)) {
+            return Err("invalid_advisor_plan".into());
+        }
+        let caps = p["caps"].as_array().ok_or("invalid_advisor_caps")?;
+        let mut ids = std::collections::HashSet::new();
+        if caps.len() > 4 || caps.iter().any(|c| !c["pid"].as_i64().map(|pid| pid > 0 && ids.insert(pid)).unwrap_or(false) || c["cap"].as_u64().is_none()) {
+            return Err("invalid_advisor_caps".into());
+        }
         let plan = v.get("plan").and_then(Plan::from_json).ok_or("advisor answer has no valid plan")?;
         Ok((plan, v.get("explanation").and_then(Value::as_str).unwrap_or("").to_string()))
-    }
 }
 
 impl Drop for Advisor {
@@ -197,6 +218,14 @@ pub fn run_mock() {
 mod tests {
     use super::*;
     use crate::optimizer::tests::{flat, obs, proc_};
+
+    #[test]
+    fn adapter_errors_are_safe_and_malformed_plans_cannot_be_truncated() {
+        assert_eq!(parse_answer(&json!({"type":"error","reason":"api_timeout"})).unwrap_err(), "api_timeout");
+        assert_eq!(parse_answer(&json!({"type":"error","reason":"secret value"})).unwrap_err(), "advisor_failed");
+        assert!(parse_answer(&json!({"type":"plan","plan":{"tier_normal":4294968196u64,"tier_background":750,"caps":[]}})).is_err());
+        assert!(parse_answer(&json!({"type":"plan","plan":{"tier_normal":900,"tier_background":750,"caps":[{"pid":7,"cap":"bad"}]}})).is_err());
+    }
 
     #[test]
     fn validation_refuses_what_planners_may_not_touch() {

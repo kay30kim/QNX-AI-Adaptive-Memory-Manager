@@ -136,14 +136,19 @@ tr.chosen td { background: var(--wash); }
       <div class="chart lanes" id="chart-lanes"><canvas></canvas><div class="tip"></div></div>
       <div class="controls">
         <span class="sub">Inject a fault:</span>
-        <button class="fault" data-fault="advisor-hang" title="the advisor process stops answering">Hang AI advisor</button>
+        <button class="fault" data-fault="advisor-hang" title="the demo advisor process stops answering">Hang mock</button>
         <button class="fault" data-fault="solver-hang" title="the solver thread never returns">Hang solver</button>
         <button class="fault" data-fault="studio-hang 10" title="the studio's controller and lease heartbeat stop for 10 s">Hang studio 10 s</button>
         <button class="fault" data-fault="memgov-hang" title="SIGSTOP memgov on the target; memgov-guard must recover">Hang memgov</button>
         <button class="fault" data-fault="memgov-kill" title="SIGKILL memgov on the target">Kill memgov</button>
         <button class="fault" data-fault="clear">Clear faults</button>
-        <button id="adv-btn" class="fault" title="the AI advisor slot; until the AI is built a mock (grid heuristic) stands in">AI advisor slot</button>
+        <button id="adv-btn" class="fault" title="Local grid heuristic for demonstrations; no AI API calls">Mock (demo): off</button>
         <span id="fault-msg" class="sub"></span>
+      </div>
+      <div class="controls">
+        <button id="ai-once-btn" title="Send one paid AI request; no automatic repeat or retry">Ask AI once</button>
+        <button id="ai-cancel-btn" title="Discard a pending answer; an already sent API request may still incur a charge">Cancel AI</button>
+        <span id="ai-status" class="sub">External AI paused</span>
       </div>
       <div class="scroll short" style="margin-top:8px"><table><thead><tr><th>Time</th><th>Event</th><th>Detail</th></tr></thead><tbody id="events"></tbody></table></div>
     </div>
@@ -212,7 +217,7 @@ const secs = (t) => state.t0 == null ? 0 : (t - state.t0) / 1e9;
 const fmtT = (t) => { if (!t) return "-"; const s = secs(t); return (s < 0 ? "-" : "") + Math.floor(Math.abs(s) / 60) + ":" + String(Math.floor(Math.abs(s) % 60)).padStart(2, "0"); };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const LEVELS = [
-  { key: "advisor", label: "AI advisor", color: "--series-1" },
+  { key: "advisor", label: "Mock (demo)", color: "--series-1" },
   { key: "solver", label: "Solver (MILP)", color: "--series-3" },
   { key: "rules", label: "memgov rules", color: "--warning" },
   { key: "plain", label: "plain QNX", color: "--critical" },
@@ -601,8 +606,13 @@ function tiles() {
   const live = st.mode === "live";
   document.querySelectorAll("button.fault[data-fault]").forEach((b) => { b.disabled = !live || (b.dataset.fault === "advisor-hang" && !ctl.advisor); });
   $("adv-btn").disabled = !live;
-  $("adv-btn").textContent = "AI advisor slot: " + (ctl.advisor ? "mock on" : "off");
+  $("adv-btn").textContent = "Mock (demo): " + (ctl.advisor ? "on" : "off");
   $("adv-btn").classList.toggle("on", !!ctl.advisor);
+  const ai = ctl.external_advisor || {};
+  $("ai-once-btn").disabled = !live || !st.optimizer || !ai.configured || !!ctl.scenario_running || !!ai.pending || !!ai.busy || !!ai.guarding_applied_plan || ["received", "validated", "sent"].includes(ai.status);
+  $("ai-once-btn").title = ctl.scenario_running ? "Finish the scenario before asking AI for manually started apps" : !st.optimizer ? "Turn Planning on before asking AI" : !ai.configured ? "Launch with an external AI adapter to enable requests" : ai.guarding_applied_plan ? "Cancel the active AI trial before asking again; its policy will be released" : "Send one paid AI request; no automatic repeat or retry";
+  $("ai-cancel-btn").disabled = !live || !ai.configured || (!ai.pending && !ai.busy && !ai.guarding_applied_plan && !["received", "validated", "sent"].includes(ai.status));
+  $("ai-status").textContent = state.aiError || (ai.configured ? `External AI: ${ai.status || "paused"} · ${ai.requests || 0} requests${ai.detail ? " · " + ai.detail : ""}` : "External AI not configured");
   $("sc-run").disabled = !live || !!ctl.scenario_running;
   const last = ctl.last || {};
   $("t-milp").textContent = last.solve_ms != null ? last.solve_ms.toFixed(1) + " ms" : "-";
@@ -651,9 +661,11 @@ function ladderPanel() {
   const row = (L, icon, stateText, detail) => `<tr><td><span class="lvl"><i class="dot" style="background:var(${L.color})"></i>${esc(L.label)}</span></td><td><span class="status">${icon}${esc(stateText)}</span></td><td class="why">${detail}</td></tr>`;
   const live = st.mode === "live";
   const rows = [];
-  // AI advisor
-  if (!ctl.advisor) rows.push(row(LEVELS[0], ICON.idle, "off", "AI model pending; turn on the mock to rehearse the slot"));
-  else rows.push(row(LEVELS[0], eff === "advisor" ? ICON.ok : ctl.advisor_hang ? ICON.bad : ICON.warn, eff === "advisor" ? "in control" : ctl.advisor_hang ? "hung (fault)" : "standby",
+  // External AI is an explicit request, separate from the automatic mock ladder.
+  const ai = ctl.external_advisor || {};
+  rows.push(row({ ...LEVELS[0], label: "External AI" }, ai.status === "confirmed" ? ICON.ok : ai.busy ? ICON.warn : ICON.idle, ai.configured ? ai.status || "paused" : "not configured",
+    ai.configured ? esc(ai.detail || "Ask AI once sends one request; solver remains active") : "External AI requires an adapter; no API requests are sent"));
+  if (ctl.advisor) rows.push(row({ ...LEVELS[0], label: "Mock (demo)" }, eff === "advisor" ? ICON.ok : ctl.advisor_hang ? ICON.bad : ICON.warn, eff === "advisor" ? "in control" : ctl.advisor_hang ? "hung (fault)" : "standby",
     esc(ctl.advisor) + (last?.stats?.explanation ? `<br>${esc(last.stats.explanation)}` : "") + (last?.stats?.solver_check?.overruled === false ? " <span class='tag'>checked by the solver</span>" : "")));
   // Solver
   const solverState = eff === "solver" ? "in control" : eff === "advisor" ? "checking the advisor" : faults.solver_hang ? "hung (fault)" : faults.solver_error ? "failing (fault)" : ladder.active === "rules" ? "failed, probing" : "standby";
@@ -718,9 +730,10 @@ function optimizerPanel() {
     { name: "Current policy", plan: o.current, res: p.current, chosen: false },
   ];
   if (grid) rows.push({ name: "Grid search (heuristic)", plan: grid.best, res: grid.predicted, chosen: false, time: grid.elapsed_us + " us" });
-  if (chosen.startsWith("milp")) rows.push({ name: "MILP solver (HiGHS)", plan: o.best, res: p.best, chosen: true, time: milp?.solve_ms + " ms" });
-  if (chosen === "advisor") rows.push({ name: "AI advisor slot (mock)", plan: o.best, res: p.best, chosen: true, time: st.advisor_ms + " ms" });
-  if (chosen.startsWith("milp") && st.advisor) rows.push({ name: "AI advisor slot (overruled)", plan: st.advisor.plan, res: { cost: st.advisor.check.advisor_cost }, chosen: false });
+  if (chosen.startsWith("milp")) rows.push({ name: "MILP solver", plan: o.best, res: p.best, chosen: true, time: milp?.solve_ms + " ms" });
+  if (chosen === "advisor") rows.push({ name: "Mock (demo grid)", plan: o.best, res: p.best, chosen: true, time: st.advisor_ms + " ms" });
+  if (chosen === "advisor-external") rows.push({ name: "External AI proposal (forecast)", plan: o.best, res: p.best, chosen: true, time: st.advisor_ms.toFixed(1) + " ms" });
+  if (chosen.startsWith("milp") && st.advisor) rows.push({ name: "Mock (overruled)", plan: st.advisor.plan, res: { cost: st.advisor.check.advisor_cost }, chosen: false });
   const tbl = rows.map((r) => `<tr class="${r.chosen ? "chosen" : ""}"><td>${r.chosen ? "<b>" + esc(r.name) + "</b>" : esc(r.name)}${r.chosen ? ' <span class="tag">chosen</span>' : ""}</td>` +
     `<td class="num">${r.plan ? r.plan.tier_normal + "/" + r.plan.tier_background : "-"}</td><td>${planText(r.plan, o.models)}</td>` +
     `<td class="num">${r.res?.min_free != null ? fmtMiB(r.res.min_free) : "-"}</td><td class="num">${r.res?.cost ?? "-"}</td><td class="num">${r.time || ""}</td></tr>`).join("");
@@ -762,7 +775,8 @@ function render() {
 }
 
 async function post(path, body) {
-  const r = await fetch(path, { method: "POST", body });
+  const options = path === "/api/advisor" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: body }) } : { body };
+  const r = await fetch(path, { method: "POST", ...options });
   return r.json().catch(() => ({ ok: r.ok }));
 }
 async function command(line) {
@@ -785,6 +799,13 @@ document.querySelectorAll("button.fault[data-fault]").forEach((b) => b.addEventL
   $("fault-msg").textContent = j.ok ? j.message : "not done: " + j.error;
 }));
 $("adv-btn").addEventListener("click", () => post("/api/advisor", state.status.control?.advisor ? "off" : "mock"));
+$("ai-once-btn").addEventListener("click", async () => {
+  state.aiError = "";
+  const result = await post("/api/advisor", "once");
+  if (!result.ok) state.aiError = result.error || "AI request rejected";
+  tiles();
+});
+$("ai-cancel-btn").addEventListener("click", () => post("/api/advisor", "off"));
 $("opt-btn").addEventListener("click", () => post("/api/optimizer", state.status.optimizer ? "off" : "on"));
 $("sc-select").addEventListener("change", showScenarioDesc);
 $("sc-run").addEventListener("click", async () => {

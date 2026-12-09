@@ -34,7 +34,7 @@ def check_power(require_ac=False, status=None):
 
 
 @contextmanager
-def keep_awake(set_state=None):
+def keep_awake(set_state=None, *, keep_display=False):
     if set_state is None:
         if os.name != 'nt':
             yield False
@@ -43,9 +43,14 @@ def keep_awake(set_state=None):
         set_state = ctypes.WinDLL('kernel32', use_last_error=True).SetThreadExecutionState
         set_state.argtypes = (ctypes.c_uint,)
         set_state.restype = ctypes.c_uint
-    # No display, away-mode or permanent power-plan changes. Explicit user
-    # sleep and critical-battery actions still take precedence.
-    previous = set_state(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    # Screen-off can enter Modern Standby even with a system-only request.
+    # Timing-sensitive experiments may also hold the display idle timer. This
+    # request is scoped to this thread; no power plan or away mode is changed.
+    # Explicit user sleep/lid actions still take precedence.
+    flags = 0x80000001  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    if keep_display:
+        flags |= 0x00000002  # ES_DISPLAY_REQUIRED
+    previous = set_state(flags)
     if not previous:
         raise OSError('Windows rejected the experiment wake request')
     try:

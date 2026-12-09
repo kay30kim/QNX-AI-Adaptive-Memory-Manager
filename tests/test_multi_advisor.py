@@ -4,11 +4,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'host'))
 import advisor_contract as contract
 from multi_advisor import APPS, MultiController, members
+import recording_io
 from test_live_advisor import sample
 
 
@@ -170,6 +172,82 @@ class MultiTests(unittest.TestCase):
         self.assertFalse(self.c.apply(self.plan,self.snapshot,'solver'))
         self.c.view()
         self.assertFalse(self.sent)
+
+    def test_locked_status_keeps_control_and_evidence_then_recovers(self):
+        self.confirmed()
+        self.c.view()
+        old = (self.out/'status.json').read_bytes()
+        replace = recording_io.atomic_replace
+        failure = OSError(13, 'sensitive transport data must never be logged')
+        failure.winerror = 32
+        def locked(source, target):
+            if target.name == 'status.json':
+                raise failure
+            return replace(source, target)
+        self.now += .6
+        with patch.object(recording_io, 'atomic_replace', side_effect=locked), patch('time.sleep') as sleep:
+            self.c.tick()
+            sleep.assert_not_called()
+        self.assertTrue(self.c.lease_wanted)
+        self.assertFalse(self.c.closed)
+        self.assertEqual(self.c.stats['rollbacks'], 0)
+        self.assertEqual((self.out/'status.json').read_bytes(), old)
+        state = self.c.status_publication['status.json']
+        self.assertTrue(state['pending'])
+        self.assertEqual(state['last_error']['winerror'], 32)
+        evidence = (self.out/'events.ndjson').read_text()
+        self.assertIn('status_publish_deferred', evidence)
+        self.assertNotIn('sensitive transport data', evidence)
+        self.now += .6
+        self.c.tick()
+        self.assertFalse(state['pending'])
+        self.assertIn('status_publish_recovered', (self.out/'events.ndjson').read_text())
+        self.assertTrue(json.loads((self.out/'status.json').read_text())['sample'])
+
+    def test_non_lock_status_error_and_evidence_error_are_not_hidden(self):
+        for code in (112, 1176, 1177):
+            failure = OSError(28, 'sensitive')
+            failure.winerror = code
+            with patch.object(recording_io, 'atomic_replace', side_effect=failure):
+                with self.assertRaises(OSError):
+                    self.c.view()
+        failure = OSError(13, 'sensitive')
+        failure.winerror = 32
+        with patch.object(recording_io, 'atomic_replace', side_effect=failure):
+            with self.assertRaises(OSError):
+                recording_io.publish(self.out/'report.json', {'passed':True})
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows share-mode regression')
+    def test_actual_windows_reader_lock_does_not_terminate_controller(self):
+        self.confirmed()
+        self.c.view()
+        path = self.out/'status.json'
+        old = path.read_bytes()
+        handle = recording_io._create_file(str(path), 0x80000000, 0x1 | 0x2, None, 3, 0x80, None)
+        self.assertNotEqual(handle, recording_io.wintypes.HANDLE(-1).value)
+        try:
+            self.c.view()
+            self.assertTrue(self.c.status_publication['status.json']['pending'])
+            self.assertEqual(path.read_bytes(), old)
+            self.assertTrue(self.c.lease_wanted)
+        finally:
+            recording_io._close_handle(handle)
+        self.c.view()
+        self.assertFalse(self.c.status_publication['status.json']['pending'])
+
+    def test_host_error_diagnostics_retain_codes_without_secret_text_or_paths(self):
+        secret = 'sentinel-secret-value'
+        try:
+            error = OSError(28, secret, '/private/' + secret)
+            error.winerror = 112
+            raise error
+        except OSError as error:
+            details = recording_io.error_details(error, 'write_stream')
+        self.assertEqual(details['operation'], 'write_stream')
+        self.assertEqual(details['errno'], 28)
+        self.assertEqual(details['winerror'], 112)
+        self.assertTrue(details['trace'])
+        self.assertNotIn(secret, json.dumps(details))
 
 
 if __name__=='__main__':

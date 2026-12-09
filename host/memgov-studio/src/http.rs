@@ -6,7 +6,7 @@
 //!   POST /api/optimizer          body: "on" or "off" (planning on the host)
 //!   POST /api/fault              body: advisor-hang | solver-hang | solver-error | studio-hang <s> |
 //!                                      memgov-hang | memgov-kill | clear
-//!   POST /api/advisor            body: "mock" or "off" (the AI advisor slot)
+//!   POST /api/advisor            body: "once" (external AI), "mock" (demo), or "off"
 //!   GET  /api/scenarios          the preloaded scenario battery
 //!   POST /api/scenario           body: "<name> [managed|baseline]" runs it on the VM (live mode)
 //!   GET  /api/bench              the planners on the preloaded synthetic cases
@@ -67,6 +67,32 @@ fn json_escape(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+fn same_origin(head: &str) -> bool {
+    let headers = || head.lines().skip(1).filter_map(|l| l.split_once(':'));
+    let host = headers().find(|(k, _)| k.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim());
+    let origin = headers().find(|(k, _)| k.eq_ignore_ascii_case("origin")).map(|(_, v)| v.trim());
+    let local = host.map(|h| {
+        let name = h.rsplit_once(':').map(|(name,_)| name).unwrap_or(h);
+        matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+    }).unwrap_or(false);
+    if !local { return false; } // reject DNS rebinding to the local listener
+    match (host, origin) {
+        (Some(host), Some(origin)) => origin.eq_ignore_ascii_case(&format!("http://{host}")),
+        (Some(_), None) => true, // local CLI clients do not send Origin
+        _ => false,
+    }
+}
+
+fn advisor_action(head: &str, body: &str) -> Result<String, &'static str> {
+    let content_type = head.lines().skip(1).filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.trim().split(';').next().unwrap_or(""));
+    if !content_type.map(|v| v.eq_ignore_ascii_case("application/json")).unwrap_or(false) {
+        return Err("expected application/json");
+    }
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| "expected JSON action")?;
+    value["action"].as_str().map(str::to_string).ok_or("expected JSON action")
+}
+
 fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
@@ -105,6 +131,9 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
         body.extend_from_slice(&chunk[..n]);
     }
     let body = String::from_utf8_lossy(&body[..body.len().min(length)]).trim().to_string();
+    if method == "POST" && !same_origin(&head) {
+        return respond(&mut s, "403 Forbidden", "application/json", br#"{"ok":false,"error":"cross-origin requests are forbidden"}"#);
+    }
 
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", INDEX.as_bytes()),
@@ -149,8 +178,16 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
             }
         }
         ("POST", "/api/optimizer") => {
+            if body != "on" && body != "off" {
+                return respond(&mut s, "400 Bad Request", "application/json", br#"{"ok":false,"error":"expected on or off"}"#);
+            }
             let on = body == "on";
+            let _action = shared.planning_action.lock().unwrap();
             shared.optimizer_on.store(on, std::sync::atomic::Ordering::Relaxed);
+            if !on {
+                crate::manual_advisor::cancel(shared);
+                let _ = shared.send_line(&format!("lease 0 holder={} mode=solver", crate::lease_holder(&shared.args)), true);
+            }
             respond(&mut s, "200 OK", "application/json", format!("{{\"ok\":true,\"optimizer\":{on}}}").as_bytes())
         }
         ("POST", "/api/fault") => match crate::apply_fault(shared, &body) {
@@ -158,12 +195,27 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
             Err(e) => respond(&mut s, "409 Conflict", "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_escape(&e)).as_bytes()),
         },
         ("POST", "/api/advisor") => {
-            if body == "off" {
+            let body = match advisor_action(&head, &body) {
+                Ok(v) => v,
+                Err(e) => return respond(&mut s, "415 Unsupported Media Type", "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_escape(e)).as_bytes()),
+            };
+            if body == "once" {
+                return match crate::manual_advisor::request(shared) {
+                    Ok(()) => respond(&mut s, "200 OK", "application/json", br#"{"ok":true,"requests":1,"automatic":false}"#),
+                    Err(e) => respond(&mut s, "409 Conflict", "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_escape(&e)).as_bytes()),
+                };
+            } else if body == "off" {
+                let _action = shared.planning_action.lock().unwrap();
+                crate::manual_advisor::withdraw(shared);
                 let mut c = shared.ctl.lock().unwrap();
                 c.advisor = None;
                 c.ladder = crate::control::Ladder::new(crate::control::Level::Solver, shared.args.retry_s);
-            } else {
+            } else if body == "mock" {
+                let _action = shared.planning_action.lock().unwrap();
+                crate::manual_advisor::withdraw(shared);
                 crate::set_advisor(shared, Some("mock"), true);
+            } else {
+                return respond(&mut s, "400 Bad Request", "application/json", br#"{"ok":false,"error":"expected once, mock, or off"}"#);
             }
             respond(&mut s, "200 OK", "application/json", br#"{"ok":true}"#)
         }
@@ -189,5 +241,19 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
             respond(&mut s, "200 OK", "application/json", br#"{"ok":true}"#)
         }
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paid_actions_require_same_origin_and_json() {
+        assert!(same_origin("POST / HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: http://127.0.0.1:8765\r\n"));
+        assert!(!same_origin("POST / HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: https://attacker.example\r\n"));
+        assert!(!same_origin("POST / HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: null\r\n"));
+        assert!(!same_origin("POST / HTTP/1.1\r\nHost: rebound.example:8765\r\nOrigin: http://rebound.example:8765\r\n"));
+        assert!(advisor_action("POST / HTTP/1.1\r\nContent-Type: text/plain\r\n", "once").is_err());
+        assert_eq!(advisor_action("POST / HTTP/1.1\r\nContent-Type: application/json\r\n", r#"{"action":"once"}"#).unwrap(), "once");
     }
 }

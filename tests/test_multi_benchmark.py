@@ -104,6 +104,16 @@ class CampaignTests(unittest.TestCase):
             if kind=='pairs':e['jobs']=[j for j in e['jobs'] if j['pair']<3]
             self.assertFalse(a.aggregate(e)['descriptive_screen_passed'])
 
+    def test_recovered_allocation_preserves_work_but_not_strict_ai_screen(self):
+        for mode in a.MODES:
+            e = self.improved()
+            app = next(j for j in e['jobs'] if j['mode'] == mode)['metrics']['apps']['media-cache']
+            app.update(allocation_failures=1, recovered_allocations=1, request_failures=0)
+            r = a.aggregate(e)
+            self.assertEqual(r['included_pairs'], 3)
+            self.assertFalse(r['descriptive_screen_passed'])
+            self.assertEqual(r['verdict'], 'no_consistent_ai_benefit')
+
     def test_html_shows_failed_jobs_and_never_invents_empty_values(self):
         e=experiment();e['jobs'][0]['status']='failed';e['jobs'][0]['failure']='<script>bad</script>'
         page=a.render(a.aggregate(e),e)

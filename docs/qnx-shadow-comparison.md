@@ -214,13 +214,15 @@ replace the remaining steps with a different sequence.
 | 12 | Define AI input/output and reject invalid proposals | Complete: offline contract and validation |
 | 13 | Connect the real API; record AI proposals and compare with the solver without application | Complete for captured/recorded QNX input and shared-simulator scoring; the verified run was a tie |
 | 14 | Control with the solver first, then asynchronously apply validated AI candidates and recover on degradation | Implemented in the [dedicated live QNX lab](live-advisor.md): solver-first control, fresh evaluation, guarded trials and rollback; real API retained the solver, synthetic fault trials exercise application/recovery |
-| 15 | Repeatedly measure memory, service time and API cost to verify effects | Single-app comparison passed 9/9 runs. The new [multi-app comparison and soak runner](multi-app-benchmark.md) is implemented; its latest 30-run plan has 18 passed, two failed during Modern Standby, one interrupted on low battery and nine unstarted. Four full three-mode groups are valid; zero AI policies applied. AC-powered completion, 10-minute runs and the separate 500 µs target remain open |
+| 15 | Repeatedly measure memory, service time and API cost to verify effects | Single-app comparison passed 9/9 runs. The [latest full multi-app campaign](multi-app-benchmark.md#recorded-results-2026-12-08) attempted all 30 jobs: 29 passed, 9/10 groups valid. All short runs and rules/solver soaks passed; hybrid completed work but failed connection/control checks after two RPC timeouts without recorded standby. An earlier focused pressure/soak campaign passed 12/12. Full stability acceptance, the separate 500 µs mean-service target and AI benefit remain open; zero AI policies were applied |
 | 16 | Extend AI control across multiple applications | Implemented and verified in the [three-application QNX lab](multi-app-advisor.md): shared observations/plans, critical-app protection, per-app health, coordinated cap application/readback and whole-policy recovery; 16/16 fault-drill and 12/12 real-API checks passed; the real proposal tied the solver, so AI savings remain unproven |
 
-**Step 15's comparison tooling, pressure admission correction and host power
-preflight are implemented. The broader campaign was stopped on low battery;
-AI effectiveness, three 10-minute runs and the 500 µs target remain unverified.
-Step 16's three-app implementation is now connected; extending its measured-effect evidence remains Step 15 work.** Step 13 completion means
+**Step 15's tooling is implemented and all 30 planned runs were executed; latest
+full validation is 29/30, with an unresolved RPC failure in the hybrid soak. The
+earlier 12/12 focused success does not replace full acceptance. The separate
+500 µs target was not rerun, and AI effectiveness remains unproven. Step 16's
+three-app implementation is connected; its measured-effect evidence remains
+Step 15 work.** Step 13 completion means
 the observation/proposal/comparison path works; it does not mean AI saves memory
 or beats the solver. The dedicated Step 14 runner now connects continuous live
 input, current-state validation before application, asynchronous proposals,

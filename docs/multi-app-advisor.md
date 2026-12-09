@@ -18,6 +18,18 @@ the separate `src/demo/nav_cache.c` navigation application. Each instance serves
 
 ## Run and view
 
+For an interactive QNX shell and the live Studio dashboard, use the separate
+[manual demo](manual-demo.md). It lets the user start applications, toggle the
+host solver and explicitly request one OpenAI proposal at a time. The automated
+launcher below remains the reproducible three-app verification entry point.
+
+This launcher owns VM boot, application startup and shutdown. It does not attach
+the OpenAI controller to a manually booted VM or provide an interactive shell
+for starting and stopping workloads under that controller. The existing
+`menu.ps1` dashboard and `run-memory-workload.cmd` manual shell are separate
+entry points: menu `A` shows saved analysis and `M` toggles memory metrics;
+neither enables this live OpenAI controller.
+
 From the repository folder in PowerShell:
 
 ```powershell
@@ -134,8 +146,9 @@ reported as an AI-versus-solver speedup or memory saving. Applying a synthetic c
 does not establish an OpenAI benefit.
 
 Step 15 now has a [multi-app campaign](multi-app-benchmark.md) covering steady,
-burst and pressure patterns and three planned 10-minute runs. Its latest run is
-incomplete after Modern Standby failures and a low-battery stop; long runs and
+burst and pressure patterns and three planned 10-minute runs. The latest full
+rerun passed 29/30 jobs and 9/10 groups: the hybrid soak still had two RPC-timeout
+disconnections despite no recorded standby events. Long-run stability and
 evidence that a real AI policy improves memory without service regression remain.
 The separate Step 9 service-time target also remains open. Arbitrary third-party
 applications need their own health reporting and cooperative cache/buffer hooks;

@@ -4,6 +4,7 @@
 //!                      [--sessions <dir>] [--no-optimizer] [--dry-run] [--interval <s>]
 //!                      [--reserve-mib <n>] [--advisor mock|<command>] [--http <addr>]
 //!                      [--duration <s>] [--open]
+//!                      [--identity <path>] [--known-hosts <path>] [--advisor-command <JSON argv>]
 //!   memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--battery <file>] ...
 //!                                                    run the preloaded scenarios on the VM
 //!   memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]
@@ -22,6 +23,7 @@
 #![recursion_limit = "256"] // serde_json::json! with large objects (report.rs)
 
 mod advisor;
+mod manual_advisor;
 mod capacity;
 mod elastic;
 mod bench;
@@ -82,6 +84,9 @@ pub struct Shared {
     pub args: Arc<Args>,
     pub host: Option<String>,
     pub battery: Value,
+    pub manual_advisor: Mutex<manual_advisor::ManualAdvisor>,
+    pub planning_action: Mutex<()>,
+    pub latest_sample_at: Mutex<Option<Instant>>,
     link_pid: AtomicI64,
     link_seq: AtomicU64,
 }
@@ -93,6 +98,8 @@ impl Shared {
         if !v.is_object() {
             return;
         }
+        if v["type"] == "sample" { *self.latest_sample_at.lock().unwrap() = Some(Instant::now()); }
+        manual_advisor::observe(self, &v);
         self.store.lock().unwrap().push(line, &v);
         if let Some(r) = self.recorder.lock().unwrap().as_mut() {
             if let Err(e) = r.write(line, &v) {
@@ -138,6 +145,7 @@ impl Shared {
             "ladder": c.ladder.to_json(now),
             "advisor": c.advisor.as_ref().map(|a| a.label.clone()),
             "advisor_hang": c.advisor.as_ref().map(|a| a.hang).unwrap_or(false),
+            "external_advisor": self.manual_advisor.lock().unwrap().to_json(self.args.advisor_command.is_some()),
             "faults": {"solver_hang": self.faults.solver_hang.load(Ordering::Relaxed), "solver_error": self.faults.solver_error.load(Ordering::Relaxed),
                        "studio_hang_s": hang_left.map(|s| (s * 10.0).round() / 10.0)},
             "planning": self.optimizer_on.load(Ordering::Relaxed),
@@ -157,6 +165,8 @@ pub struct Args {
     pub port: u16,
     /// the target the caller asked for (qemu, bare-metal...); recorded next to what memgov detected
     pub target_profile: Option<String>,
+    pub identity: Option<PathBuf>,
+    pub known_hosts: Option<PathBuf>,
     pub ctl: String,
     pub record: Option<String>,
     pub sessions: PathBuf,
@@ -171,6 +181,7 @@ pub struct Args {
     pub every_s: f64,
     pub session: Option<PathBuf>,
     pub advisor: Option<String>,
+    pub advisor_command: Option<Vec<String>>,
     pub advisor_deadline_ms: u64,
     pub solver_deadline_ms: u64,
     pub retry_s: f64,
@@ -185,6 +196,7 @@ pub struct Args {
 }
 
 fn usage() -> ! {
+    eprintln!("SSH options: --identity <path> --known-hosts <path>\nExternal AI (paused until Ask AI once): --advisor-command <JSON argv array> --advisor-deadline-ms 30000");
     eprintln!(
         "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--target-profile qemu|bare-metal] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio capacity <sweep-dir>... [--scenario ram-contract] [--reference static] [--target adaptive] [--json]\n  memgov-studio advisor-mock"
     );
@@ -193,6 +205,10 @@ fn usage() -> ! {
 
 fn parse_args() -> Args {
     let raw: Vec<String> = std::env::args().collect();
+    parse_args_from(raw)
+}
+
+fn parse_args_from(raw: Vec<String>) -> Args {
     let mut a = Args {
         cmd: raw.get(1).cloned().unwrap_or_default(),
         pos: None,
@@ -200,6 +216,8 @@ fn parse_args() -> Args {
         user: "root".into(),
         port: 22,
         target_profile: std::env::var("MEMGOV_TARGET_PROFILE").ok().filter(|s| !s.is_empty()),
+        identity: None,
+        known_hosts: None,
         ctl: "/data/home/root/memgov/memgovctl".into(),
         record: None,
         sessions: PathBuf::from("sessions"),
@@ -214,6 +232,7 @@ fn parse_args() -> Args {
         every_s: 5.0,
         session: None,
         advisor: None,
+        advisor_command: None,
         advisor_deadline_ms: 2000,
         solver_deadline_ms: 1500,
         retry_s: 10.0,
@@ -241,6 +260,8 @@ fn parse_args() -> Args {
             "--user" => a.user = val(),
             "--port" => a.port = val().parse().unwrap_or_else(|_| usage()),
             "--target-profile" => a.target_profile = Some(val()),
+            "--identity" => a.identity = Some(PathBuf::from(val())),
+            "--known-hosts" => a.known_hosts = Some(PathBuf::from(val())),
             "--ctl" => a.ctl = val(),
             "--record" => a.record = Some(val()),
             "--sessions" => a.sessions = PathBuf::from(val()),
@@ -256,6 +277,11 @@ fn parse_args() -> Args {
             "--every" => a.every_s = val().parse().unwrap_or_else(|_| usage()),
             "--session" => a.session = Some(PathBuf::from(val())),
             "--advisor" => a.advisor = Some(val()).filter(|s| s != "off"),
+            "--advisor-command" => {
+                let command: Vec<String> = serde_json::from_str(&val()).unwrap_or_else(|_| usage());
+                if command.is_empty() || command[0].is_empty() || command.iter().any(|s| s.contains('\0')) { usage(); }
+                a.advisor_command = Some(command);
+            }
             "--advisor-deadline-ms" => a.advisor_deadline_ms = val().parse().unwrap_or_else(|_| usage()),
             "--solver-deadline-ms" => a.solver_deadline_ms = val().parse().unwrap_or_else(|_| usage()),
             "--retry-s" => a.retry_s = val().parse().unwrap_or_else(|_| usage()),
@@ -273,6 +299,15 @@ fn parse_args() -> Args {
     if a.cmd == "replay" {
         a.optimizer = explicit_optimizer;
     }
+    // External programs are always user-triggered. Legacy command strings are
+    // accepted for compatibility; JSON argv preserves spaces without a shell.
+    if let Some(spec) = a.advisor.as_ref().filter(|s| s.as_str() != "mock") {
+        if a.advisor_command.is_none() { a.advisor_command = Some(spec.split_whitespace().map(str::to_string).collect()); }
+        a.advisor = None;
+    }
+    if a.advisor_command.is_some() && !raw.iter().any(|s| s == "--advisor-deadline-ms") {
+        a.advisor_deadline_ms = 30000;
+    }
     a
 }
 
@@ -287,6 +322,7 @@ pub fn git_commit() -> Option<String> {
 /// config's Port applies.
 pub fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
     let mut c = Command::new("ssh");
+    c.env_remove("OPENAI_API_KEY");
     if let Some(cfg) = std::env::var_os("MEMGOV_SSH_CONFIG").filter(|v| !v.is_empty()) {
         c.arg("-F").arg(cfg);
     }
@@ -294,6 +330,10 @@ pub fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
         "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
         "-o", "MACs=hmac-sha2-512", "-o", "LogLevel=ERROR",
     ]);
+    if let Some(path) = &a.identity { c.arg("-i").arg(path).args(["-o", "IdentitiesOnly=yes"]); }
+    if let Some(path) = &a.known_hosts {
+        c.arg("-o").arg(format!("UserKnownHostsFile=\"{}\"", path.to_string_lossy().replace('\\', "/"))).args(["-o", "StrictHostKeyChecking=yes"]);
+    }
     if a.port != 22 {
         c.arg("-p").arg(a.port.to_string());
     }
@@ -544,10 +584,13 @@ fn cycle(shared: &Arc<Shared>, guards: &mut Guards, started: Instant) -> Option<
                 control_event(shared, "fallback", from, to, &e);
                 if to == Level::Rules && live && !dry {
                     // step back explicitly: memgov undoes our tiers and caps at once
-                    let _ = shared.send_line(&format!("lease 0 holder=studio mode={}", from.name()), false);
+                    let _ = shared.send_line(&format!("lease 0 holder={} mode={}", lease_holder(&shared.args), from.name()), false);
                 }
             }
         }
+    }
+    if let Some(ref mut baseline) = outcome {
+        manual_advisor::cycle(shared, &obs, samples.last().unwrap(), baseline);
     }
     let level = shared.ctl.lock().unwrap().ladder.active;
     let elapsed_us = t0.elapsed().as_micros() as u64;
@@ -561,9 +604,17 @@ fn cycle(shared: &Arc<Shared>, guards: &mut Guards, started: Instant) -> Option<
         shared.host_record(json!({"type": "control", "t_ns": obs.t_ns, "event": "status", "level": level.name(), "label": level.label()}));
         return None;
     };
-    let props = optimizer::proposals(&obs, &out);
+    let external = out.planner == "advisor-external";
+    // Serialize sends with Planning off, so its lease release follows all earlier
+    // planner commands and no in-flight solve can install a new cap afterward.
+    let _action = shared.planning_action.lock().unwrap();
+    if live && !shared.optimizer_on.load(Ordering::Relaxed) { return None; }
+    let props = if external { vec![] } else { optimizer::proposals(&obs, &out) };
     let verdicts = guards.check(&obs, &props, now_s);
     let mut listed = Vec::new();
+    if external {
+        listed.push(json!({"target": "atomic live-plan", "command": "live-plan", "reason": "current identity and solver check", "verdict": manual_advisor::apply(shared, &obs, &out, dry)}));
+    }
     for (p, v) in props.iter().zip(verdicts.iter()) {
         let verdict = match v {
             Verdict::Send if dry => "dry-run: not sent".to_string(),
@@ -618,6 +669,9 @@ fn new_shared(status: Status, a: Arc<Args>, battery: Value) -> Arc<Shared> {
         host: a.host.clone(),
         args: a,
         battery,
+        manual_advisor: Mutex::new(manual_advisor::ManualAdvisor::default()),
+        planning_action: Mutex::new(()),
+        latest_sample_at: Mutex::new(None),
         link_pid: AtomicI64::new(0),
         link_seq: AtomicU64::new(0),
     })
@@ -717,6 +771,10 @@ fn start_ui(shared: &Arc<Shared>, addr: &str, open: bool) -> thread::JoinHandle<
 }
 
 /// The planning loop and the lease heartbeat.
+fn lease_holder(a: &Args) -> &'static str {
+    if a.advisor_command.is_some() { "ai-live" } else { "studio" }
+}
+
 fn spawn_controller(shared: &Arc<Shared>) {
     let s = shared.clone();
     thread::spawn(move || {
@@ -739,6 +797,7 @@ fn spawn_controller(shared: &Arc<Shared>) {
     thread::spawn(move || {
         while !s.stop.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_secs(1));
+            manual_advisor::monitor(&s);
             if s.studio_hung() || s.dry_run.load(Ordering::Relaxed) || !s.optimizer_on.load(Ordering::Relaxed) {
                 continue;
             }
@@ -746,8 +805,9 @@ fn spawn_controller(shared: &Arc<Shared>) {
                 let c = s.ctl.lock().unwrap();
                 (c.ladder.holds_lease(), c.ladder.active.name(), c.last_progress.elapsed().as_secs_f64() < s.args.interval_s * 3.0 + 5.0)
             };
-            if holds && fresh {
-                let _ = s.send_line(&format!("lease 3000 holder=studio mode={mode}"), true);
+            let _action = s.planning_action.lock().unwrap();
+            if holds && fresh && s.optimizer_on.load(Ordering::Relaxed) {
+                let _ = s.send_line(&format!("lease 3000 holder={} mode={mode}", lease_holder(&s.args)), true);
             }
         }
     });
@@ -1078,5 +1138,34 @@ fn main() {
             if !ok { std::process::exit(1); }
         }
         _ => usage(),
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    #[test]
+    fn ssh_keeps_port_identity_and_pinned_host_file_as_arguments() {
+        let a=parse_args_from(vec!["studio","live","--port","2232","--identity","C:/manual keys/id_ed25519","--known-hosts","C:/manual keys/known_hosts"]
+            .into_iter().map(str::to_string).collect());
+        let c=ssh_command(&a,"root","127.0.0.1","/tmp/manual/memgovctl stream --commands");
+        let args:Vec<String>=c.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|p| p==["-i","C:/manual keys/id_ed25519"]));
+        assert!(args.windows(2).any(|p| p==["-p","2232"]));
+        assert!(args.contains(&"UserKnownHostsFile=\"C:/manual keys/known_hosts\"".into()));
+        assert!(args.contains(&"StrictHostKeyChecking=yes".into()));
+        assert!(!args.iter().any(|s| s.contains("StrictHostKeyChecking=no")));
+        assert!(c.get_envs().any(|(k,v)| k=="OPENAI_API_KEY" && v.is_none()));
+    }
+    #[test]
+    fn external_command_preserves_spaces_and_stays_off_the_probe_ladder() {
+        let a=parse_args_from(vec!["studio".into(),"live".into(),"--advisor-command".into(),r#"["C:/Program Files/Python/python.exe","C:/my adapter/run.py"]"#.into()]);
+        assert_eq!(a.advisor_command.as_ref().unwrap()[0],"C:/Program Files/Python/python.exe");
+        assert_eq!(a.advisor_deadline_ms,30000);
+        assert_eq!(lease_holder(&a),"ai-live");
+        let s=new_shared(Status::default(),Arc::new(a),json!({}));
+        assert!(s.ctl.lock().unwrap().advisor.is_none());
+        assert_eq!(s.control_json()["external_advisor"]["requests"],0);
+        assert_eq!(s.control_json()["external_advisor"]["status"],"paused");
     }
 }
