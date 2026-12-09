@@ -1,11 +1,13 @@
-# Integration tests for memgov on the QNX VM, over SSH. Each check prints PASS or FAIL.
-#   scripts\test-memgov.ps1 [-HostAddress <ip>] [-NoBuild]
-# Needs root SSH (key) and qnxuser SSH. Uses about 60 MiB of the VM for about 80 s.
+# Integration tests for memgov on a QNX target, over SSH. Each check prints PASS or FAIL.
+#   scripts\test-memgov.ps1 [-HostAddress <host>] [-NoBuild]
+# The target and the ssh options come from vm-common.ps1 ($env:MEMGOV_TARGET, $env:MEMGOV_SSH_CONFIG).
+# Needs root SSH (key) and qnxuser SSH. Uses about 60 MiB of the target for about 80 s.
 param([string]$HostAddress = '', [switch]$NoBuild)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
-$Ssh = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'MACs=hmac-sha2-512', '-o', 'LogLevel=ERROR')
+. (Join-Path $PSScriptRoot 'vm-common.ps1')
+$Ssh = $script:Ssh
 $Dir = '/data/home/root/memgov'
 $script:failed = 0
 $script:passed = 0
@@ -25,10 +27,7 @@ function Reply([string]$text) {
     return $null
 }
 
-if (-not $HostAddress) {
-    $check = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'menu.ps1') -Check 2>$null | Select-Object -First 1
-    if ($check -match 'IP: (\d+\.\d+\.\d+\.\d+)') { $HostAddress = $matches[1] } else { throw 'Pass -HostAddress <ip>.' }
-}
+$HostAddress = Resolve-VmAddress $Root $HostAddress
 if (-not $NoBuild) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw 'QNX test build failed' }
