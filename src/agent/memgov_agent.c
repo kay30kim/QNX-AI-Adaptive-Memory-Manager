@@ -661,6 +661,7 @@ typedef struct {
     int64_t residual_at_open;
     char rules_before[512];
     vmstats_t vm_open;
+    double evidence_ms, investigate_ms;   /* measured cost of the evidence taken at the trigger, and of the investigation */
 } incident_t;
 
 static incident_t inc;
@@ -726,6 +727,7 @@ static void incident_open(int trigger, uint64_t t) {
     }
     mw(&w, "]");
     if (w.overflow) snprintf(inc.rules_before, sizeof inc.rules_before, "[]");
+    inc.evidence_ms = (double)(mgu_now_ns() - c0) / 1e6;
     outcome_incident(t);
     char buf[1024];
     env(&w, buf, sizeof buf, "incident");
@@ -773,7 +775,9 @@ static void incident_close(uint64_t t) {
     in.residual_base = residual_base;
     in.contig_failures = inc.contig;
     mgi_finding f;
+    uint64_t c_inv = mgu_now_ns();
     mgi_investigate(&in, &f);
+    inc.investigate_ms = (double)(mgu_now_ns() - c_inv) / 1e6;
     kb_fp_t *fp = kb_fp_get(f.fingerprint, 1);
     int seen_before = (int)fp->count;
     fp->count++;
@@ -790,11 +794,11 @@ static void incident_close(uint64_t t) {
     mw_init(&w, rec, sizeof rec);
     mw(&w, "{\"id\":%llu,\"wall\":\"%s\",\"trigger\":\"%s\",\"t_open\":%llu,\"t_close\":%llu,\"duration_ms\":%llu,\"peak_level\":\"%s\","
            "\"time_low_ms\":%llu,\"time_critical_ms\":%llu,\"free_before\":%llu,\"free_min\":%llu,\"total\":%llu,"
-           "\"decisions\":%d,\"caps\":%d,\"terminations\":%d,\"grants_denied\":%d,\"rules_before\":%s,",
+           "\"decisions\":%d,\"caps\":%d,\"terminations\":%d,\"grants_denied\":%d,\"evidence_ms\":%.3f,\"investigate_ms\":%.3f,\"rules_before\":%s,",
        (unsigned long long)inc.id, wall, trigger_kind(inc.trigger), (unsigned long long)inc.t_open, (unsigned long long)t,
        (unsigned long long)((t - inc.t_open) / 1000000ull), mg_level_names[inc.peak_level], (unsigned long long)(inc.time_low_ns / 1000000ull),
        (unsigned long long)(inc.time_crit_ns / 1000000ull), (unsigned long long)inc.free_before, (unsigned long long)inc.free_min, (unsigned long long)last_total,
-       inc.decisions, inc.caps, inc.terms, inc.denied, inc.rules_before);
+       inc.decisions, inc.caps, inc.terms, inc.denied, inc.evidence_ms, inc.investigate_ms, inc.rules_before);
     mw(&w, "\"finding\":{\"cause\":\"%s\",\"confidence\":%d,\"fingerprint\":", mgi_cause_names[f.cause], f.confidence);
     mw_str(&w, f.fingerprint);
     mw(&w, ",\"recurrence\":%d,\"novel\":%s,\"summary\":", seen_before + 1, novel ? "true" : "false");

@@ -189,6 +189,10 @@ processes share one RAM pool.
 | [`src/demo/`](src/demo/) | QNX 8.0 | Workloads: `cluster`, `tile-service` (elastic), `nav-cache`, `mem-hog`, `ota-verify`, and `memload` (7 RAM patterns) installed as automotive use cases |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
 | [`scenarios/battery.json`](scenarios/battery.json) | — | 10 preloaded scenarios with workloads, timed faults and expectations |
+| [`src/agent/memgov_agent.c`](src/agent/memgov_agent.c) | QNX 8.0 (root) | memgov-agent: evidence (accounting identity, `/dev/shmem` owners, orphan candidates), incidents, deterministic investigator, knowledge base, rule outcomes, protocol endpoint (`--link`) |
+| [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client (primary/standby/observer), forecaster, planner, rule miner, verification pipeline, AI gate and providers |
+| [`src/memgov/memgov_rules.h`](src/memgov/memgov_rules.h) | QNX and host | Learned-rule language: parser, evaluator, target-side activation guard and demotion |
+| [`src/tools/memgov_learn_report.c`](src/tools/memgov_learn_report.c) | Windows | Exact per-iteration metrics of a learning run |
 
 ### How it uses QNX
 
@@ -269,6 +273,25 @@ Classes come from executable-name rules ([`config/memgov-battery.conf`](config/m
 ![The fallback drill: who was in control, second by second](docs/img/memgov-studio-ladder.png)
 
 Design details: [docs/architecture.md](docs/architecture.md).
+
+### Learning and distributed supervision (target, PC or both)
+
+memgov-agent, on the target, turns memgov's decisions into investigated incidents. Each incident gets
+a fixed cause, its evidence and a stable fingerprint, and goes into a CRC-checked knowledge base.
+memgov-supervisor is one C program that runs on the target or on a PC; `link=` in its configuration is
+the only difference. It mines recurring incidents into rules in a small bounded language, for example
+`when started(map-updater,5000) then reclaim(m*s,768)`. Every rule, whether it comes from an operator,
+the miner or an AI model, goes through the same steps: grammar, static safety, replay on recorded
+incidents, shadow on the target, then promotion on measured hits. memgov activates a rule only after
+it has fired in shadow on that target, demotes it on its own when it misbehaves, and keeps every
+validated rule when the PC goes away. Control from the PC is fenced: a lease with epoch and nonce,
+commands with a basis time and a TTL. AI consultation (OpenAI through the existing integration) is
+optional and stays outside the control loop: it may explain an incident, ask for typed probes and
+propose rules, nothing else.
+
+[docs/platform.md](docs/platform.md) covers design, deployment configurations and the safety
+analysis. [docs/protocol.md](docs/protocol.md) is the communication contract.
+[docs/experiments.md](docs/experiments.md) has the measured results on bare metal.
 
 ## Build and run
 
@@ -410,6 +433,10 @@ Live recordings without a terminal log can still be inspected with `report`.
 | `.build\qnx\memgov_policy_test` on the target | The same tests built with qcc | `MEMGOV_POLICY_TEST_PASS` |
 | `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation, scenario expectations and mode variants, paired scheduling, factors and companion metrics, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, per-lifetime CPU, forecast error, archived-session verification, bench, recorder exactness | 45 passed, 1 diagnostic ignored |
 | `scripts\test-memgov.ps1 -HostAddress <vm-ip>` | On the VM over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed |
+| `scripts\build-host.ps1` | Builds memgov-supervisor, memgov-learn-report and the two tests below with MinGW gcc, then runs the tests | both pass |
+| `memgov_rules_test` (host and target) | Rule language: grammar and its limits, evaluation of every condition, shadow vs active, activation guard, cooldown, flapping and zero-credit demotion, ruleset file CRC | `MEMGOV_RULES_TEST_PASS` |
+| `memgov_agent_test` (host and target) | Strict JSON reader (good and malformed documents), knowledge-base CRC and damage, line splitter, Wilson bound, investigator on every cause and its determinism | `MEMGOV_AGENT_TEST_PASS` |
+| `scripts\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
 | `scripts\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | see "Smallest RAM for the same work" |
 
@@ -441,6 +468,10 @@ src/memgov/        memgov (resource manager), memgov-guard, memgovctl, policy en
 src/libmemgov/     client library (header-only C)
 src/demo/          workloads: cluster, tile-service (elastic), nav-cache, mem-hog, memload, ota-verify (whole / stream / budget-aware)
 src/probes/        qnx_primitives_probe.c: the research probe behind docs/research.md
+src/agent/         memgov-agent (evidence, incidents, knowledge base, protocol endpoint), memgov_invest.h (investigator)
+src/supervisor/    memgov-supervisor (portable C11: QNX and Windows)
+src/common/        mg_json.h (bounded JSON), mg_util.h (atomic CRC files, time, lines)
+src/tools/         memgov-learn-report
 host/memgov-studio Rust host tool (web UI in web/index.html)
 config/            memgov policies (cockpit demo, scenario battery, minimum-RAM static/elastic, test fixtures)
 scenarios/         battery.json: the preloaded scenarios
@@ -460,6 +491,9 @@ docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (pr
 - [docs/cache-memgov.md](docs/cache-memgov.md): opt-in C++ cache budget/reclaim integration and standalone QNX tests.
 - [docs/research.md](docs/research.md): QNX 8.0 memory primitives verified on the target, the policy model, and the solver choice.
 - [docs/architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
+- [docs/platform.md](docs/platform.md): the agent, the supervisor, deployment configurations A–D, evidence, the knowledge base, rule learning and verification, AI consultation, the safety analysis and the status of each part.
+- [docs/protocol.md](docs/protocol.md): the target–supervisor protocol (mgp/1): framing, sequence numbers, idempotency, fenced leases, timeouts, backpressure, reconciliation.
+- [docs/experiments.md](docs/experiments.md): learning experiments on bare metal (modes plain, rules, A–F), exact values.
 - [docs/demo-script.md](docs/demo-script.md): the video script (under 3 minutes).
 - [docs/submission.md](docs/submission.md): Devpost category, judging criteria, requirements checklist and self-assessment.
 - [docs/test-audit.md](docs/test-audit.md): every test and benchmark, what it measures, and the findings that changed a measurement.
