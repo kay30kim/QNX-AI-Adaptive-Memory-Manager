@@ -236,11 +236,15 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
     let config = spec.config.as_str();
     let baseline = spec.base == "baseline";
     let judged = spec.judged;
-    let planning_before = shared.optimizer_on.load(Ordering::Relaxed);
+    let planning_before = {
+        let _action = shared.planning_action.lock().unwrap();
+        shared.scenario_running.store(true, Ordering::Relaxed);
+        crate::manual_advisor::withdraw(shared);
+        shared.optimizer_on.swap(false, Ordering::Relaxed)
+    };
     let names = all_names(battery);
     let to = Duration::from_secs(40);
     let mut owns_recorder = false;
-    shared.scenario_running.store(true, Ordering::Relaxed);
     let result = (|| -> Result<Value, String> {
         note(shared, "preparing", json!({"name": name, "mode": mode, "title": sc["title"], "description": sc["description"], "seconds": seconds, "expect": sc["expect"], "faults": sc["faults"]}));
         crate::apply_fault(shared, "clear")?;

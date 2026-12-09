@@ -21,6 +21,12 @@ strategy needs for the same work: **512 MiB with memgov instead of 768 MiB with 
 
 ![memgov studio during the managed cockpit run](docs/img/memgov-studio.png)
 
+For an interactive VM, manually started applications and this live dashboard,
+follow the [manual demo guide](docs/manual-demo.md). It includes baseline/managed
+scenario runs and an explicit **Ask AI once** button; starting Studio never
+automatically calls a paid API. The Windows launcher uses the pure-Rust microlp
+solver, so it does not require a C++ HiGHS build.
+
 ## Results
 
 All numbers are exact values from sessions recorded on the same QNX 8.0 VM (1 GiB of RAM); the

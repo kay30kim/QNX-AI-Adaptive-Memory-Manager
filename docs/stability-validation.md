@@ -1,5 +1,11 @@
 # Stability follow-up: cache recovery and host publication
 
+Latest status: the subsequent [full 30-job rerun](multi-app-benchmark.md#recorded-results-2026-12-08)
+passed **29/30 jobs, 9/10 groups**. Its hybrid soak had two RPC-timeout
+disconnections despite no recorded sleep/standby events. The earlier focused
+12/12 success below remains valid for that campaign; it did not establish
+complete stability or resolve the underlying RPC cause.
+
 Two focused changes address the failures retained in the
 [first full comparison](multi-app-benchmark.md#recorded-results-2026-12-07).
 All 12 planned executions finished: **10 passed, two failed, 2/4 three-mode
@@ -193,7 +199,32 @@ responses took 4,953–7,578 ms. Passing stability does not demonstrate AI savin
 
 This run removes the observed idle-standby confounder and did not reproduce the
 timeouts. It does not establish standby as the sole historical cause or prove
-indefinite reliability. Normal/burst profiles and the full 30-job campaign were
-not rerun. The [portable archive](evidence/multi-benchmark/README.md#host-idle-standby-follow-up)
+indefinite reliability. This focused campaign did not rerun normal/burst profiles
+or the full 30-job plan. The [portable archive](evidence/multi-benchmark/README.md#host-idle-standby-follow-up)
 replays all 12 jobs, all 12 API summaries and the aggregate, with 132 file hashes
 verified. Earlier failed campaigns remain intact.
+
+## Subsequent full rerun: RPC failure remains open
+
+The [complete rerun on commit `91020b6`](multi-app-benchmark.md#recorded-results-2026-12-08)
+attempted all 30 jobs with the system-and-display wake request. Steady, burst and
+pressure each passed 9/9; rules and solver passed their 600-second runs. The
+hybrid soak failed after safety's `policy` and navigation's `reclaim_info` RPCs
+returned QNX error 260 at the unchanged 100 ms deadline. Both apps completed
+30,000 requests through disconnected fallback, while media stayed connected.
+This leaves 29/30 passed jobs and 9/10 valid groups, not full acceptance.
+
+The audit for `2026-12-08T22:27:17.900864Z` through
+`2026-12-08T23:31:01.451432Z` succeeded with no Kernel-Power sleep/standby events.
+One status-publication conflict recovered in 0.547 s, more than six minutes
+before the controller rollback; no fatal host error was recorded. Thus the
+display hold alone was insufficient to prevent RPC failures. The earlier
+standby overlap is still a relevant observation, not a sufficient explanation
+of all failures. Client/server RPC timing and host scheduling diagnostics are
+still needed without changing deadlines or substituting successful retries.
+
+The [new archive](evidence/multi-benchmark/README.md#full-rerun-on-current-sources)
+preserves the failed run and replays 29 accepted-job metrics, 30 API summaries
+and 304 hashes. This campaign did not run the separate 500 µs service-time
+verification, and none of its ten valid API proposals was applied. Those
+performance/effectiveness requirements remain open.
