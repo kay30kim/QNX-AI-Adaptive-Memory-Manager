@@ -39,7 +39,7 @@
 
 #include "../libmemgov/libmemgov.h"
 
-#define MAX_CHUNKS 4096
+#define MIN_CHUNKS 4096   /* chunk slots at least (8 GiB of 2 MiB chunks); more when the sizes need them */
 
 enum { P_STEADY, P_PERIODIC, P_SAWTOOTH, P_RANDOMWALK, P_STEP, P_LEAK, P_SHM_LEAK };
 static const char *const pattern_names[] = { "steady", "periodic", "sawtooth", "randomwalk", "step", "leak", "shm-leak" };
@@ -53,7 +53,8 @@ static uint64_t now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void *chunks[MAX_CHUNKS];
+static void **chunks;
+static int max_chunks;
 static int held;
 static size_t chunk;
 static int use_shm;
@@ -63,7 +64,7 @@ static uint64_t fails, allocs, frees;
 /* One chunk: heap memory, or an anonymous shared-memory object (unlinked at once, so it is freed
  * when unmapped or when the process exits, even after SIGKILL). */
 static int grow_one(void) {
-    if (held >= MAX_CHUNKS) return 0;
+    if (held >= max_chunks) return 0;
     void *p = NULL;
     if (use_shm) {
         char name[64];
@@ -132,6 +133,13 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
     chunk = (size_t)chunk_mib * 1024 * 1024;
+    /* Room for the largest target the arguments allow (sizes scale with the target's RAM). */
+    uint64_t most_mib = peak_mib > base_mib ? peak_mib : base_mib;
+    if ((pattern == P_LEAK || pattern == P_SHM_LEAK) && seconds) most_mib = base_mib + (uint64_t)rate_mib * seconds;
+    uint64_t slots = most_mib / chunk_mib + 2;
+    max_chunks = slots > MIN_CHUNKS ? (slots > 1u << 24 ? 1 << 24 : (int)slots) : MIN_CHUNKS;
+    chunks = calloc((size_t)max_chunks, sizeof *chunks);
+    if (!chunks) { fprintf(stderr, "%s: no memory for %d chunk slots\n", base_name, max_chunks); return 1; }
     use_shm = pattern == P_SHM_LEAK;
     memgov_client_t mg;
     int connected = memgov_connect(&mg, base_name) == 0;
@@ -184,9 +192,9 @@ int main(int argc, char **argv) {
         }
         if (cooperative && level >= MEMGOV_LEVEL_LOW && target > base_mib && pattern != P_LEAK && pattern != P_SHM_LEAK) target = base_mib;
         int want = (int)(target / chunk_mib);
-        if (want > MAX_CHUNKS) want = MAX_CHUNKS;
+        if (want > max_chunks) want = max_chunks;
         /* a step asks for everything at once; the others are bounded by their own rate */
-        for (int k = 0; held < want && k < MAX_CHUNKS; ++k) if (!grow_one()) break;
+        for (int k = 0; held < want && k < max_chunks; ++k) if (!grow_one()) break;
         while (held > want) shrink_one();
         if (pattern == P_STEADY && now >= churn_at && held) {    /* recycle one frame buffer */
             shrink_one();

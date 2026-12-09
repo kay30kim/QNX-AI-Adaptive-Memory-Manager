@@ -865,7 +865,7 @@ fn battery(a: Arc<Args>) {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("battery.md"), &md)?;
         let slim: Vec<Value> = results.iter().map(|r| json!({"name": r["name"], "mode": r["mode"], "judged": r["judged"], "round":r["round"], "pass": r["pass"], "error": r.get("error"),
-            "total_bytes": r["summary"]["total_bytes"], "results": r["results"], "session": r["session"]})).collect();
+            "total_bytes": r["summary"]["total_bytes"], "ram_scale": r["ram_scale"], "results": r["results"], "session": r["session"]})).collect();
         std::fs::write(dir.join("battery.json"), serde_json::to_vec_pretty(&slim)?)?;
         std::fs::write(dir.join("paired.json"), serde_json::to_vec_pretty(&pairs)?)?;
         println!("memgov-studio: battery results in {}", dir.display());
