@@ -99,6 +99,21 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(self.c.apply(self.plan,self.snap,'advisor'))
         self.assertEqual(self.sent,[])
 
+    def test_insufficient_measured_reserve_defers_without_replacing_lease(self):
+        self.confirm()
+        self.c.sample['free']=self.obs['reserve']-1
+        sent=list(self.sent)
+        self.assertFalse(self.c.apply(self.plan,self.snap,'solver'))
+        self.assertEqual(self.sent,sent)
+        self.assertTrue(self.c.lease_wanted)
+        self.assertEqual(self.c.stats['rollbacks'],0)
+        self.assertEqual(self.c.events[-1]['event'],'policy_deferred')
+
+    def test_critical_level_cannot_start_a_new_policy(self):
+        self.c.sample['level']='critical'
+        self.assertFalse(self.c.apply(self.plan,self.snap,'solver'))
+        self.assertEqual(self.sent,[])
+
     def test_process_reuse_invalidates_health_and_trial(self):
         self.confirm('advisor')
         s = sample(11_000_000_000); s['procs'][0]['start_ns']=55

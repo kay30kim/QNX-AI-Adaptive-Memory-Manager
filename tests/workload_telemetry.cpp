@@ -13,6 +13,13 @@ int main() {
     assert(stats.p50_ns == 50000 && stats.p95_ns == 95000 && stats.p99_ns == 99000);
     assert(stats.max_ns == 100000 && stats.late_p99_ns == 98000);
     assert(stats.throughput == 100 && stats.elapsed_seconds == 1);
+    const auto recent10 = telemetry::recent(samples, 10);
+    assert(recent10.attempted == 10 && recent10.p99_ns == 10000);
+    assert(recent10.elapsed_seconds == 0.00001 && recent10.throughput > 999999 && recent10.throughput < 1000001);
+    const auto recent100 = telemetry::recent(samples, 100);
+    assert(recent100.p99_ns == 99000 && recent100.completed == 100);
+    assert(telemetry::recent(samples, 1000).p99_ns == 99000);
+    assert(telemetry::recent({}, 100).throughput == 0);
     samples.push_back({100001, 9999999, 9999999, false});
     samples.back().memory.allocation_calls = 1;
     samples.back().memory.allocation_failures = 1;
@@ -21,6 +28,8 @@ int main() {
     assert(failed.p99_ns == 0 && failed.throughput == 0);
     const auto mixed = telemetry::summarize(samples, 0, 101, 0, 1000000000);
     assert(mixed.p99_ns == 99000 && mixed.failures == 1);
+    const auto recentFailed = telemetry::recent(samples, 10);
+    assert(recentFailed.failures == 1 && recentFailed.completed == 9 && recentFailed.p99_ns == 9000);
     const auto empty = telemetry::summarize(samples, 0, 0, 0, 0);
     assert(empty.attempted == 0 && empty.throughput == 0);
     std::ostringstream out;

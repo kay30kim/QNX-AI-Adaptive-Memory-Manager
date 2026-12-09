@@ -7,6 +7,9 @@ RAM needed on real hardware.
 ## Run on this Windows development PC
 
 1. Open PowerShell in the repository directory.
+   Connect AC power before fresh measurements. The launcher checks it before
+   building and holds a temporary Windows idle-sleep request only during the
+   experiment. Existing recordings can still be analyzed on battery.
 2. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-memory-control.ps1`.
 3. Wait for the four experiments to finish. No dashboard keys, SSH login, or manual
    VM startup are required. The launcher builds the QNX binaries and boots a fresh
@@ -82,3 +85,8 @@ correctly returns a nonzero exit. This run verifies the basic mechanisms, but
 does not establish the full performance contract. Repeat the controlled
 VirtualBox/hardware benchmark separately before declaring that contract met.
 These are single-run observations, not statistically established improvements.
+
+The 2026-12-03 follow-up did not rerun these four cases: the development PC was
+on battery at 10%, and the user could not connect AC. The updated launcher was
+verified to stop before a build or VM in that state. The earlier 500 µs failure
+remains unresolved; no fresh success is claimed.

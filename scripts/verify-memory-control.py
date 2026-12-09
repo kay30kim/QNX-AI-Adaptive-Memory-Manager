@@ -5,11 +5,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import uuid
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'host'))
+from power_activity import check_power, keep_awake, PowerConditionError
 
 
 def run_case(out, name, scenario, mode, qemu):
@@ -175,16 +178,21 @@ def main():
     args = parser.parse_args()
     if args.analyze:
         return summarize(args.analyze, [json.loads(p.read_text()) for p in sorted(args.analyze.glob('*/result.json'))])
+    check_power(require_ac=True)
     scenarios = {s['name']: s for s in json.loads((ROOT / 'scenarios/battery.json').read_text())['scenarios']}
     out = ROOT / 'measurements/memory-control' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
     out.mkdir(parents=True)
     print(f'Results: {out}', flush=True)
     results = []
-    for scenario, modes in [('ota-budget', ['baseline', 'managed']), ('ram-contract', ['static', 'adaptive'])]:
-        for mode in modes:
-            results.append(run_case(out, f'{scenario}-{mode}', scenarios[scenario], mode, args.qemu))
+    with keep_awake():
+        for scenario, modes in [('ota-budget', ['baseline', 'managed']), ('ram-contract', ['static', 'adaptive'])]:
+            for mode in modes:
+                results.append(run_case(out, f'{scenario}-{mode}', scenarios[scenario], mode, args.qemu))
     return summarize(out, results)
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:raise SystemExit(main())
+    except PowerConditionError as error:
+        print(str(error),file=sys.stderr)
+        raise SystemExit(2)
