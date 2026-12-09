@@ -50,7 +50,7 @@ try {
     $file.Write($block, 0, 37)
 } finally { $file.Dispose() }
 Copy-ToVm $HostAddress 'qnxuser' @((Join-Path $qnx 'cluster'), (Join-Path $qnx 'nav-cache'), (Join-Path $qnx 'mem-hog'), (Join-Path $qnx 'memload'), (Join-Path $qnx 'ota-verify'),
-    (Join-Path $qnx 'tile-service'), $imagePath) 'memgov-demo/'
+    (Join-Path $qnx 'tile-service'), $imagePath, (Join-Path $Root 'scripts\target\burst-scenario.sh')) 'memgov-demo/'
 $install = 'set -e; cd memgov-demo; chmod 755 cluster nav-cache memload mem-hog ota-verify tile-service; chmod 644 ota-fixture.bin; ' +
     'link_as() { if ! test $1 -ef $2; then ln -f $1 $2; fi; }; ' +
     'for n in ota-whole ota-stream ota-adaptive; do link_as ota-verify $n; done; for n in media-indexer ota-update; do link_as mem-hog $n; done; for n in map-tiles media-thumbs; do link_as tile-service $n; done; ' +

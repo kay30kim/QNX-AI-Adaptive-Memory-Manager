@@ -1,0 +1,2 @@
+# Scripts that run on the QNX target must keep LF line endings on every checkout.
+*.sh text eol=lf

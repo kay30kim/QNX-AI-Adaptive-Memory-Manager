@@ -97,6 +97,8 @@ typedef struct {
 static aproc track[MAX_TRACK];
 static int ntrack;
 static uint64_t last_t, last_total, last_free;
+static uint64_t last_priv_total;        /* memgov's private-memory total over every process (0: older memgov) */
+static int last_listed, last_procs_total;
 static int last_level;
 static int have_sample;
 static char memgov_cfg_tiers[64];
@@ -375,9 +377,15 @@ static acct_t take_accounting(void) {
     memset(&a, 0, sizeof a);
     a.t = last_t;
     a.vm = read_vmstats();
-    for (int i = 0; i < ntrack; ++i) a.priv_sum += track[i].priv;
+    /* memgov's own total covers every process, also those its sample left out when it was full */
+    if (last_priv_total) a.priv_sum = last_priv_total;
+    else for (int i = 0; i < ntrack; ++i) a.priv_sum += track[i].priv;
     a.shm_total = list_shm();
-    a.residual = a.vm.ok ? (int64_t)a.vm.allocated - (int64_t)a.priv_sum - (int64_t)a.shm_total : -1;
+    /* allocated RAM at the same memgov tick as the private total: page_count - free(sample) - kernel -
+     * reserved (the identity verified on the target), so a fast burst does not show up as residual */
+    uint64_t alloc = a.vm.allocated;
+    if (a.vm.ok && last_free && a.vm.page_count > last_free + a.vm.kernel + a.vm.reserved) alloc = a.vm.page_count - last_free - a.vm.kernel - a.vm.reserved;
+    a.residual = a.vm.ok ? (int64_t)alloc - (int64_t)a.priv_sum - (int64_t)a.shm_total : -1;
     return a;
 }
 
@@ -644,8 +652,9 @@ typedef struct {
     uint64_t free_before, free_min;
     uint64_t time_low_ns, time_crit_ns, last_sample_t;
     int decisions, caps, terms, denied, contig;
-    int priv_n;
-    struct { int pid; uint64_t priv; } at_min[HIST_PROCS];
+    int priv_n, before_n;
+    aproc at_min[HIST_PROCS];       /* every process as it was at the worst point (it may exit before the close) */
+    struct { int pid; uint64_t priv; } before[HIST_PROCS];   /* 10 s before the incident opened */
     int64_t shm_before, shm_at_open, orphan_bytes;
     int orphan_count, scanned;
     char orphan_name[MGI_NAME];
@@ -660,11 +669,7 @@ static const char *trigger_kind(int t) { return mgi_trigger_names[t]; }
 
 static void incident_snapshot_min(void) {
     inc.priv_n = 0;
-    for (int i = 0; i < ntrack && inc.priv_n < HIST_PROCS; ++i) {
-        inc.at_min[inc.priv_n].pid = track[i].pid;
-        inc.at_min[inc.priv_n].priv = track[i].priv;
-        inc.priv_n++;
-    }
+    for (int i = 0; i < ntrack && inc.priv_n < HIST_PROCS; ++i) inc.at_min[inc.priv_n++] = track[i];
 }
 
 static void incident_open(int trigger, uint64_t t) {
@@ -684,6 +689,8 @@ static void incident_open(int trigger, uint64_t t) {
     inc.free_min = last_free;
     inc.t_free_min = t;
     inc.last_sample_t = t;
+    /* the "before" picture is taken now: the history ring may have moved on by the close */
+    for (int k = 0; h && k < h->n && inc.before_n < HIST_PROCS; ++k) { inc.before[inc.before_n].pid = h->p[k].pid; inc.before[inc.before_n].priv = h->p[k].priv; inc.before_n++; }
     incident_snapshot_min();
     /* Bounded evidence at the trigger: accounting + /dev/shmem + mapping owners (a few ms). */
     uint64_t c0 = mgu_now_ns();
@@ -737,23 +744,24 @@ static void incident_close(uint64_t t) {
     in.free_before = inc.free_before;
     in.free_min = inc.free_min;
     in.window_ms = 10000 + (inc.t_free_min - inc.t_open) / 1000000ull;
-    const hist_t *h = hist_at(inc.t_open > 10000000000ull ? inc.t_open - 10000000000ull : 0);
     for (int k = 0; k < inc.priv_n && in.nprocs < MGI_MAX_PROCS; ++k) {
-        aproc *a = find_track(inc.at_min[k].pid);
+        const aproc *a = &inc.at_min[k];
         mgi_proc *p = &in.p[in.nprocs];
         memset(p, 0, sizeof *p);
-        p->pid = inc.at_min[k].pid;
-        snprintf(p->name, sizeof p->name, "%s", a ? a->name : "?");
-        p->cls = a ? a->cls : MG_UNMANAGED;
-        p->protected_ = a ? a->protected_ : 0;
-        p->priv_now = inc.at_min[k].priv;
-        p->priv_before = hist_priv(h, p->pid, 0);
-        p->age_ms = a && a->named_t && inc.t_free_min >= a->named_t ? (inc.t_free_min - a->named_t) / 1000000ull : UINT64_MAX;
+        p->pid = a->pid;
+        snprintf(p->name, sizeof p->name, "%s", a->name);
+        p->cls = a->cls;
+        p->protected_ = a->protected_;
+        p->priv_now = a->priv;
+        /* not running 10 s before the incident: all of it is growth (no history at all: no growth known) */
+        p->priv_before = inc.before_n ? 0 : a->priv;
+        for (int j = 0; j < inc.before_n; ++j) if (inc.before[j].pid == a->pid) { p->priv_before = inc.before[j].priv; break; }
+        p->age_ms = a->named_t && inc.t_free_min >= a->named_t ? (inc.t_free_min - a->named_t) / 1000000ull : UINT64_MAX;
         p->map_shared = -1;
-        p->heap_free = a ? a->heap_free : -1;
-        p->heap_arena = a ? a->heap_arena : -1;
-        p->reclaimable = a ? a->reclaimable : 0;
-        p->leak_capped = a ? a->leak : 0;
+        p->heap_free = a->heap_free;
+        p->heap_arena = a->heap_arena;
+        p->reclaimable = a->reclaimable;
+        p->leak_capped = a->leak;
         in.nprocs++;
     }
     in.shm_now = inc.shm_at_open;
@@ -849,6 +857,9 @@ static void on_sample(const mj_doc *d) {
     int level = level_of(lv);
     last_total = (uint64_t)mj_u64(d, mj_get(d, 0, "total"), last_total);
     last_free = (uint64_t)mj_u64(d, mj_get(d, 0, "free"), last_free);
+    last_priv_total = (uint64_t)mj_u64(d, mj_get(d, 0, "private_total"), 0);
+    last_procs_total = (int)mj_int(d, mj_get(d, 0, "procs_total"), 0);
+    last_listed = (int)mj_int(d, mj_get(d, 0, "procs_listed"), 0);
     uint64_t dt = have_sample && t > last_t ? t - last_t : 0;
     if (inc.open) {
         if (last_level == MG_LOW) inc.time_low_ns += dt;
@@ -1012,11 +1023,11 @@ static void probe_json(const char *probe, const char *glob, int seconds, int nma
     if (!strcmp(probe, "accounting")) {
         acct_t a = take_accounting();
         mw(w, "\"page_count\":%llu,\"allocated\":%llu,\"free\":%llu,\"kernel\":%llu,\"reserved\":%llu,\"cache_shmem\":%llu,\"private_sum\":%llu,"
-              "\"shm_objects\":%llu,\"residual\":%lld,\"residual_base\":%lld,\"identity_ok\":%s",
+              "\"shm_objects\":%llu,\"residual\":%lld,\"residual_base\":%lld,\"identity_ok\":%s,\"procs_total\":%d,\"procs_listed\":%d",
            (unsigned long long)a.vm.page_count, (unsigned long long)a.vm.allocated, (unsigned long long)a.vm.free_, (unsigned long long)a.vm.kernel,
            (unsigned long long)a.vm.reserved, (unsigned long long)a.vm.cache_shmem, (unsigned long long)a.priv_sum, (unsigned long long)a.shm_total,
            (long long)a.residual, (long long)residual_base,
-           a.vm.allocated + a.vm.free_ + a.vm.kernel + a.vm.reserved == a.vm.page_count ? "true" : "false");
+           a.vm.allocated + a.vm.free_ + a.vm.kernel + a.vm.reserved == a.vm.page_count ? "true" : "false", last_procs_total, last_listed);
     } else if (!strcmp(probe, "shm")) {
         uint64_t c0 = mgu_now_ns();
         uint64_t total = list_shm();
