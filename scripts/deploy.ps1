@@ -32,7 +32,7 @@ if (-not $NoBuild) {
 Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
 $qnx = Join-Path $Root '.build\qnx'
 Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov/kb; chmod 700 /data/home/root/memgov/kb' | Out-Null
-$rootPrograms = @('memgov', 'memgovctl', 'memgov-guard', 'memgov_policy_test', 'memgov-agent', 'memgov-supervisor', 'memgov_rules_test', 'memgov_agent_test') |
+$rootPrograms = @('memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov_policy_test', 'memgov-agent', 'memgov-supervisor', 'memgov_rules_test', 'memgov_agent_test') |
     Where-Object { Test-Path (Join-Path $qnx $_) }
 $rootFiles = @($rootPrograms | ForEach-Object { Join-Path $qnx $_ }) +
     @('memgov-cockpit.conf', 'memgov-battery.conf', 'memgov-static.conf', 'memgov-elastic.conf', 'memgov-learned.conf', 'memgov-supervisor.conf') |

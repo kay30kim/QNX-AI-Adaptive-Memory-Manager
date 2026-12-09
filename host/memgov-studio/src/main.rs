@@ -155,6 +155,8 @@ pub struct Args {
     pub host: Option<String>,
     pub user: String,
     pub port: u16,
+    /// the target the caller asked for (qemu, bare-metal...); recorded next to what memgov detected
+    pub target_profile: Option<String>,
     pub ctl: String,
     pub record: Option<String>,
     pub sessions: PathBuf,
@@ -184,7 +186,7 @@ pub struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio capacity <sweep-dir>... [--scenario ram-contract] [--reference static] [--target adaptive] [--json]\n  memgov-studio advisor-mock"
+        "usage:\n  memgov-studio live --host <ip> [--user root] [--port 22] [--target-profile qemu|bare-metal] [--ctl <path>] [--record <name>] [--sessions <dir>]\n                     [--no-optimizer] [--dry-run] [--interval <s>] [--reserve-mib <n>] [--advisor mock|<cmd>]\n                     [--advisor-deadline-ms <n>] [--solver-deadline-ms <n>] [--retry-s <s>] [--http <addr>] [--duration <s>] [--open]\n  memgov-studio battery --host <ip> [--only a,b] [--modes managed,baseline] [--repeat 1..100] [--seconds <s>] [--battery <file>] [--open]\n  memgov-studio replay <session> [--speed <x>] [--optimizer] [--http <addr>] [--open]\n  memgov-studio optimize <session> [--every <s>]\n  memgov-studio bench [--json]\n  memgov-studio plms <memgov.conf> [--session <dir>]\n  memgov-studio report <session>... [--json]\n  memgov-studio verify <scenario-session>... [--json]\n  memgov-studio capacity <sweep-dir>... [--scenario ram-contract] [--reference static] [--target adaptive] [--json]\n  memgov-studio advisor-mock"
     );
     std::process::exit(2)
 }
@@ -197,6 +199,7 @@ fn parse_args() -> Args {
         host: std::env::var("MEMGOV_HOST").ok(),
         user: "root".into(),
         port: 22,
+        target_profile: std::env::var("MEMGOV_TARGET_PROFILE").ok().filter(|s| !s.is_empty()),
         ctl: "/data/home/root/memgov/memgovctl".into(),
         record: None,
         sessions: PathBuf::from("sessions"),
@@ -237,6 +240,7 @@ fn parse_args() -> Args {
             "--host" => a.host = Some(val()),
             "--user" => a.user = val(),
             "--port" => a.port = val().parse().unwrap_or_else(|_| usage()),
+            "--target-profile" => a.target_profile = Some(val()),
             "--ctl" => a.ctl = val(),
             "--record" => a.record = Some(val()),
             "--sessions" => a.sessions = PathBuf::from(val()),
@@ -277,13 +281,23 @@ pub fn git_commit() -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
+/// The ssh invocation for the target. MEMGOV_SSH_CONFIG names an OpenSSH config file (written by
+/// scripts/qemu-target.ps1 for a QEMU guest: its port, host key and identity); without it ssh uses
+/// the user's own configuration. --port is passed only when it is not the default 22, so that the
+/// config's Port applies.
+pub fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {
     let mut c = Command::new("ssh");
+    if let Some(cfg) = std::env::var_os("MEMGOV_SSH_CONFIG").filter(|v| !v.is_empty()) {
+        c.arg("-F").arg(cfg);
+    }
     c.args([
         "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
-        "-o", "MACs=hmac-sha2-512", "-o", "LogLevel=ERROR", "-p",
+        "-o", "MACs=hmac-sha2-512", "-o", "LogLevel=ERROR",
     ]);
-    c.arg(a.port.to_string()).arg(format!("{user}@{host}")).arg(remote);
+    if a.port != 22 {
+        c.arg("-p").arg(a.port.to_string());
+    }
+    c.arg(format!("{user}@{host}")).arg(remote);
     c
 }
 
@@ -772,6 +786,7 @@ fn start_live(a: Arc<Args>) -> (Arc<Shared>, String) {
         let meta = json!({
             "tool": "memgov-studio", "version": env!("CARGO_PKG_VERSION"), "mode": "live", "target": target, "memgovctl": a.ctl,
             "created_utc": session::utc_stamp(session::now_unix()), "args": a.raw, "git_commit": git_commit(),
+            "target_profile": a.target_profile,
             "planning": {"enabled": a.optimizer, "interval_s": a.interval_s, "horizon_s": 30, "reserve_mib": a.reserve_mib, "dry_run": a.dry_run,
                          "advisor": a.advisor, "solver": solver::ENGINE},
         });

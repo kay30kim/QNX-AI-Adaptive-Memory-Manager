@@ -2,7 +2,8 @@
 #   scripts\build-host.ps1 [-NoTest]
 # memgov-supervisor.exe     the supervisory controller (same source as the QNX build)
 # memgov-learn-report.exe   metrics of a learned-rules experiment run
-# *_test.exe                the portable unit tests (rule language, protocol helpers, investigator)
+# memgov-identify.exe       classifies recorded target evidence (--classify <file>); the live probe runs on QNX
+# *_test.exe                the portable unit tests (rule language, protocol helpers, investigator, target identification)
 param([switch]$NoTest)
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,8 @@ $programs = [ordered]@{
     'memgov-learn-report' = @('src\tools\memgov_learn_report.c')
     'memgov_rules_test'   = @('tests\memgov_rules_test.c')
     'memgov_agent_test'   = @('tests\memgov_agent_test.c', '-lm')
+    'memgov-identify'     = @('src\memgov\memgov_identify.c')
+    'memgov_platform_test' = @('tests\memgov_platform_test.c')
 }
 $failed = $false
 foreach ($name in $programs.Keys) {
@@ -32,10 +35,11 @@ foreach ($name in $programs.Keys) {
 }
 if ($failed) { throw 'host build failed' }
 if (-not $NoTest) {
-    foreach ($t in @('memgov_rules_test', 'memgov_agent_test')) {
+    $fixtures = Join-Path $Root 'tests\fixtures\platform'
+    foreach ($t in @('memgov_rules_test', 'memgov_agent_test', 'memgov_platform_test')) {
         $exe = Join-Path $Out "$t.exe"
         if (-not (Test-Path $exe)) { continue }
-        $result = & $exe 2>&1 | Select-Object -Last 1
+        $result = & $exe $fixtures 2>&1 | Select-Object -Last 1
         Write-Host "$t : $result"
         if ($LASTEXITCODE -ne 0) { throw "$t failed" }
     }

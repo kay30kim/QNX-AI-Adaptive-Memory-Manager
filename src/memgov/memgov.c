@@ -51,6 +51,10 @@ struct mg_ocb;
 #include "memgov_policy.h"
 #include "memgov_proc.h"
 #include "memgov_rules.h"
+#include "../common/mg_platform.h"
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
 
 #define MAX_PROCS   256
 #define MAX_OCBS    64
@@ -118,6 +122,9 @@ static const char *restart_note;
 static uint64_t governor_start_ns;  /* identity cache: memgov's own start time, read once */
 static mgr_set rules;               /* learned rules in force (memgov_rules.h) */
 static const char *ruleset_path;    /* the target's own validated ruleset, loaded at start */
+static char platform_json[6140];        /* where memgov runs (DCMD_MEMGOV_PLATFORM, hello) */
+static char platform_full[6144];        /* the same, for the "platform" event */
+static const char *platform_detected = "unknown";
 static uint64_t nonce_state;        /* lease nonces */
 
 static char ring[RING_N][LINE_CAP];
@@ -1711,6 +1718,15 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
         out = sizeof *res;
         break;
     }
+    case (unsigned)DCMD_MEMGOV_PLATFORM: {
+        memgov_platform_t *p = data;
+        size_t len = strlen(platform_json);
+        memset(p, 0, sizeof *p);
+        memcpy(p->json, platform_json, len < sizeof p->json - 1 ? len : sizeof p->json - 1);
+        p->len = (uint32_t)strlen(p->json);
+        out = sizeof *p;
+        break;
+    }
     case (unsigned)DCMD_MEMGOV_RULES_STATUS: {
         memgov_rules_status_t *r = data;
         memset(r, 0, sizeof *r);
@@ -1878,17 +1894,86 @@ static int start_timer(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority] [-s state_file] [-R restart_note] [-r ruleset]\n"
-                    "  -n dry-run (decide and log, change nothing)   -k keep limits on exit\n");
+    fprintf(stderr, "usage: memgov [-c config] [-i interval_ms] [-n] [-k] [-v] [-p priority] [-s state_file] [-R restart_note] [-r ruleset] [-I identify]\n"
+                    "  -n dry-run (decide and log, change nothing)   -k keep limits on exit\n"
+                    "  -I the memgov-identify program (default: next to memgov; \"\" to skip PCI evidence)\n");
+}
+
+/* ---------- platform: where does this target run? ---------- */
+
+
+/* Runs memgov-identify once, before memgov registers (it needs libpci, which a static memgov
+ * cannot load), and classifies its evidence here with the same code (mg_platform.h). Bounded to
+ * 5 s. Without the helper, memgov still reads CPUID and the system page itself: the result is then
+ * "unknown" with the reason, never a guess. */
+static void probe_platform(const char *helper) {
+    static mgp_evidence e;
+    static char out[16384];
+    char why[96] = "";
+    size_t n = 0;
+    if (!helper || !helper[0]) snprintf(why, sizeof why, "memgov-identify not used (-I \"\")");
+    else if (access(helper, X_OK) != 0) snprintf(why, sizeof why, "memgov-identify not found at %s", helper);
+    else {
+        int fds[2];
+        pid_t child = -1;
+        if (pipe(fds) == 0) {
+            posix_spawn_file_actions_t fa;
+            posix_spawn_file_actions_init(&fa);
+            posix_spawn_file_actions_adddup2(&fa, fds[1], STDOUT_FILENO);
+            posix_spawn_file_actions_addclose(&fa, fds[0]);
+            char *args[] = { (char *)helper, "--json", NULL };
+            extern char **environ;
+            if (posix_spawn(&child, helper, &fa, NULL, args, environ) != 0) child = -1;
+            posix_spawn_file_actions_destroy(&fa);
+            close(fds[1]);
+            uint64_t deadline = now_ns() + 5000 * MG_MS;
+            while (child > 0 && n < sizeof out - 1) {
+                uint64_t t = now_ns();
+                if (t >= deadline) break;
+                struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
+                if (poll(&pfd, 1, (int)((deadline - t) / MG_MS) + 1) <= 0) break;
+                ssize_t k = read(fds[0], out + n, sizeof out - 1 - n);
+                if (k <= 0) break;
+                n += (size_t)k;
+            }
+            close(fds[0]);
+            if (child > 0) {
+                /* end of output normally means it is exiting: reap it, within what is left of the 5 s */
+                int st = 0, done = 0;
+                while (!(done = waitpid(child, &st, WNOHANG) == child) && now_ns() < deadline) usleep(10000);
+                if (!done) { kill(child, SIGKILL); waitpid(child, &st, 0); snprintf(why, sizeof why, "memgov-identify did not finish in 5 s"); n = 0; }
+                else if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) { snprintf(why, sizeof why, "memgov-identify failed (status %d)", st); n = 0; }
+            } else snprintf(why, sizeof why, "cannot start %s", helper);
+        } else snprintf(why, sizeof why, "pipe: %s", strerror(errno));
+    }
+    out[n] = 0;
+    if (n == 0 || mgp_parse(out, n, &e) != 0) {
+        if (!why[0]) snprintf(why, sizeof why, "memgov-identify gave no usable evidence");
+        memset(&e, 0, sizeof e);
+        mgp_collect_cpuid(&e);
+        mgp_collect_syspage(&e);
+        snprintf(e.pci_error, sizeof e.pci_error, "%s", why);
+    }
+    static mgp_result r;
+    mgp_classify(&e, &r);
+    platform_detected = mgp_names[r.detected];
+    mw_buf w;
+    mw_init(&w, platform_json, sizeof platform_json);
+    mgp_json(&w, &e, &r);
+    if (w.overflow) snprintf(platform_json, sizeof platform_json, "{\"probe\":\"%s\",\"detected\":\"%s\",\"reasons\":[\"report too large\"]}", MGP_VERSION, platform_detected);
+    snprintf(platform_full, sizeof platform_full, "%s", platform_json);
 }
 
 int main(int argc, char **argv) {
     const char *config_path = NULL;
     int opt;
     mg_config_default(&cfg);
-    while ((opt = getopt(argc, argv, "c:i:nkvp:s:R:r:h")) != -1) {
+    const char *identify = NULL;
+    char identify_default[PATH_MAX];
+    while ((opt = getopt(argc, argv, "c:i:nkvp:s:R:r:I:h")) != -1) {
         switch (opt) {
         case 'c': config_path = optarg; break;
+        case 'I': identify = optarg; break;
         case 'r': ruleset_path = optarg[0] ? optarg : NULL; break;
         case 'i': interval_ms = (unsigned)atoi(optarg); break;
         case 'n': dry_run = 1; break;
@@ -1910,6 +1995,13 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal);
     signal(SIGHUP, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
+    if (!identify) {
+        /* next to this program: memgov-guard and the scripts start it as ./memgov or by full path */
+        const char *slash = strrchr(argv[0], '/');
+        snprintf(identify_default, sizeof identify_default, "%.*s/memgov-identify", slash ? (int)(slash - argv[0]) : 1, slash ? argv[0] : ".");
+        identify = identify_default;
+    }
+    probe_platform(identify);
     page_size = sysconf(_SC_PAGESIZE);
     struct sched_param sp = { .sched_priority = prio };
     if (pthread_setschedparam(pthread_self(), SCHED_RR, &sp) != 0) fprintf(stderr, "memgov: cannot set priority %d\n", prio);
@@ -1972,10 +2064,18 @@ int main(int argc, char **argv) {
         }
         jb(&j, "]}");
         if (restart_note) { jb(&j, ",\"restart_note\":"); jb_str(&j, restart_note); }
+        jb(&j, ",\"platform\":\"%s\"", platform_detected);
         jb(&j, ",\"state_file\":");
         jb_str(&j, state_path ? state_path : "");
         jb(&j, ",\"ruleset_file\":");
         jb_str(&j, ruleset_path ? ruleset_path : "");
+        record_end(&j, "event");
+    }
+    {
+        static char buf[LINE_CAP];
+        jbuf j;
+        record_begin(&j, buf, sizeof buf, "event", now);
+        jb(&j, ",\"kind\":\"platform\",\"pid\":%d,\"platform\":%s", (int)getpid(), platform_full);
         record_end(&j, "event");
     }
     int stale = recover_stale_limits(now);

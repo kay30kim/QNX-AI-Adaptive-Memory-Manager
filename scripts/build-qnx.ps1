@@ -1,16 +1,24 @@
 # Builds memgov, memgovctl, the demo workloads and the QNX-side tests with the QNX SDP 8.0 toolchain
-# (qcc, gcc_ntox86_64) into .build\qnx. Usage: scripts\build-qnx.ps1 [-Target memgov,cluster,...]
-param([string[]]$Target = @())
+# (qcc, gcc_ntox86_64) into .build\qnx.
+#   scripts\build-qnx.ps1 [-Target memgov,cluster,...] [-SdkEnv <path to qnxsdp-env.bat>]
+# The SDP environment comes from, in order: -SdkEnv; $env:QNX_SDP_ENV; "SdkEnv" in qnx.local.json;
+# a shell where qnxsdp-env.bat already ran (QNX_HOST set and qcc on PATH); the SDP installer's
+# default location, %USERPROFILE%\qnx800\qnxsdp-env.bat.
+param([string[]]$Target = @(), [string]$SdkEnv = '')
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $ConfigPath = Join-Path $Root 'qnx.local.json'
-$SdkEnv = "$env:USERPROFILE\qnx800\qnxsdp-env.bat"
-if (Test-Path $ConfigPath) {
+if (-not $SdkEnv) { $SdkEnv = $env:QNX_SDP_ENV }
+if (-not $SdkEnv -and (Test-Path $ConfigPath)) {
     $saved = Get-Content -Raw $ConfigPath | ConvertFrom-Json
     if ($saved.SdkEnv) { $SdkEnv = $saved.SdkEnv }
 }
-if (-not (Test-Path -LiteralPath $SdkEnv)) { throw "QNX SDP environment script not found: $SdkEnv (set SdkEnv in qnx.local.json)" }
+$sdkReady = (-not $SdkEnv) -and $env:QNX_HOST -and $env:QNX_TARGET -and (Get-Command qcc -ErrorAction SilentlyContinue)
+if (-not $SdkEnv -and -not $sdkReady) { $SdkEnv = Join-Path $env:USERPROFILE 'qnx800\qnxsdp-env.bat' }
+if (-not $sdkReady -and -not (Test-Path -LiteralPath $SdkEnv)) {
+    throw "QNX SDP 8.0 environment not found ($SdkEnv). Install the SDP with QNX Software Center, then pass -SdkEnv <qnxsdp-env.bat>, set QNX_SDP_ENV, or run qnxsdp-env.bat first."
+}
 
 $Out = Join-Path $Root '.build\qnx'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -19,6 +27,7 @@ $Common = '-Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-trun
 $Programs = [ordered]@{
     'memgov'             = 'src\memgov\memgov.c'
     'memgovctl'          = 'src\memgov\memgovctl.c'
+    'memgov-identify'    = 'src\memgov\memgov_identify.c'
     'memgov-guard'       = 'src\memgov\memgov_guard.c'
     'memgov-agent'       = 'src\agent\memgov_agent.c'
     'memgov-supervisor'  = 'src\supervisor\memgov_supervisor.c'
@@ -36,15 +45,19 @@ $Programs = [ordered]@{
 # Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
 # it only as a shared library (every target image has /lib/libsocket.so.4 for sshd), so those
 # programs are linked dynamically; everything else stays static.
-$Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_agent_test' = '-lm' }
-$Dynamic = @('memgov-agent')
+$Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_agent_test' = '-lm'; 'memgov-identify' = '-lpci' }
+# libpci (the QNX PCI server's client library) is also shared-only; memgov itself stays static and
+# runs memgov-identify once at start.
+$Dynamic = @('memgov-agent', 'memgov-identify')
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($selected) {
     $unknown = @($selected | Where-Object { -not $Programs.Contains($_) })
     if ($unknown) { throw "Unknown target(s): $($unknown -join ', '). Known: $($Programs.Keys -join ', ')" }
 }
 
-$lines = @('@echo off', "call `"$SdkEnv`" >nul", '@echo off', 'set FAILED=0')
+$lines = @('@echo off')
+if (-not $sdkReady) { $lines += @("call `"$SdkEnv`" >nul", '@echo off') }
+$lines += 'set FAILED=0'
 foreach ($name in $Programs.Keys) {
     if ($selected -and $name -notin $selected) { continue }
     $source = Join-Path $Root $Programs[$name]

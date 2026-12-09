@@ -363,6 +363,8 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         let meta = json!({
             "tool": "memgov-studio", "version": env!("CARGO_PKG_VERSION"), "mode": "scenario", "scenario": sc, "scenario_mode": mode,
             "target": format!("{}@{}:{}", a.user, host, a.port), "created_utc": session::utc_stamp(session::now_unix()), "git_commit": crate::git_commit(),
+            // what the caller asked for, and what memgov found itself running on (memgov-identify)
+            "target_profile": a.target_profile, "platform": hello.get("platform").cloned().unwrap_or(Value::Null),
             "working_tree_dirty": std::process::Command::new("git").args(["status", "--porcelain"]).output().ok()
                 .filter(|out| out.status.success()).map(|out| !out.stdout.is_empty()),
             "planning": {"engine": crate::solver::ENGINE, "interval_s": a.interval_s, "reserve_mib": a.reserve_mib},

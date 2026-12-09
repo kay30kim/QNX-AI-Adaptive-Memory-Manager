@@ -95,6 +95,7 @@ tr.chosen td { background: var(--wash); }
   <header>
     <h1>memgov studio</h1>
     <span class="pill" id="mode-pill"><span class="dot" id="link-dot"></span><b id="mode">connecting</b><span id="target"></span></span>
+    <span class="pill" id="plat-pill" title="where memgov runs, as memgov-identify classified it from CPUID and the PCI server">target: <b id="plat">not recorded</b></span>
     <span class="pill" id="ctl-pill" title="who decides memgov's policies right now"><span class="dot" id="ctl-dot"></span>control: <b id="ctl-label">-</b></span>
     <span class="pill" id="rec-pill" hidden>&#9679; <b>recording</b> <span id="rec-path" class="mono"></span></span>
     <span class="pill" id="dry-pill" hidden><b>memgov dry-run</b> decisions logged, nothing applied</span>
@@ -246,6 +247,11 @@ function ingest(rec) {
     state.scenario = { ...rec, started: rec.t_ns };
   }
   if (rec.t_ns && state.t0 == null) state.t0 = rec.t_ns;
+  const plat = rec.type === "hello" ? rec.platform : rec.type === "event" && rec.kind === "platform" ? rec.platform : null;
+  if (plat && plat.detected) {
+    $("plat").textContent = plat.detected;
+    $("plat-pill").title = (plat.reasons || []).join("; ") || $("plat-pill").title;
+  }
   switch (rec.type) {
     case "sample": {
       state.samples.push(rec);

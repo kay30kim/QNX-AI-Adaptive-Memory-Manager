@@ -250,8 +250,10 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
     let restarts = recs.iter().filter(|r| r["type"] == "event" && r["kind"] == "start" && r.get("restart_note").is_some()).count();
     let stale_cleared: u64 = recs.iter().filter(|r| r["type"] == "event" && r["kind"] == "stale_limits_cleared").map(|r| u(r, "cleared")).sum();
 
+    let (platform, target_profile) = platform_of(dir, &recs);
     Ok(json!({
         "session": dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        "platform": platform, "target_profile": target_profile,
         "observed_dry_run": observed_mode,
         "ota_ram": crate::footprint::read(dir, &samples)?,
         "ota_adaptive": crate::footprint::read_adaptive(dir, &samples)?,
@@ -315,6 +317,27 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
     })
 }
 
+/// Where the recording was made: memgov's own report (the "platform" event or the hello), and the
+/// target the caller asked for (meta.json). Sessions recorded before memgov reported its platform
+/// carry neither; they read "not recorded", never a guess.
+fn platform_of(dir: &Path, recs: &[Value]) -> (Value, Value) {
+    let meta: Value = if dir.is_dir() { fs::read_to_string(dir.join("meta.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null) } else { Value::Null };
+    let reported = recs.iter().rev().find(|r| r["type"] == "event" && r["kind"] == "platform").map(|r| &r["platform"])
+        .or_else(|| recs.iter().rev().find(|r| r["type"] == "hello" && r["platform"].is_object()).map(|r| &r["platform"]))
+        .or_else(|| Some(&meta["platform"]).filter(|p| p.is_object()));
+    let platform = match reported {
+        Some(p) => json!({
+            "detected": p["detected"].as_str().unwrap_or("unknown"),
+            "reasons": p["reasons"],
+            "indicators": p["indicators"].as_array().map(|a| a.iter().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>()),
+            "cpu": p["evidence"]["cpuid"]["brand"], "cpus": p["evidence"]["syspage"]["cpus"],
+        }),
+        None => json!({"detected": "not recorded"}),
+    };
+    let profile = meta["target_profile"].as_str().map(|s| json!(s)).unwrap_or(json!("not recorded"));
+    (platform, profile)
+}
+
 fn mib(v: &Value) -> String {
     v.as_u64().map(|b| format!("{:.1} MiB ({} B)", b as f64 / 1048576.0, b)).unwrap_or_else(|| "-".into())
 }
@@ -346,6 +369,8 @@ pub fn print_report(dirs: &[String], as_json: bool) -> bool {
         eprintln!("{}: {}", s["session"], s["error"]);
     }
     let rows: Vec<(&str, &str, fn(&Value) -> String)> = vec![
+        ("Target (detected by memgov-identify)", "platform", |v| plain(&v["detected"])),
+        ("Target profile (requested)", "target_profile", plain),
         ("memgov", "memgov_mode", plain),
         ("Duration", "duration_ns", ms),
         ("Cluster frames attempted", "cluster_frames", plain),
@@ -418,6 +443,10 @@ pub fn print_report(dirs: &[String], as_json: bool) -> bool {
         }
         println!();
     }
+    for s in sums.iter().filter(|s| s["platform"]["reasons"].is_array()) {
+        let why: Vec<&str> = s["platform"]["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        println!("\n{} target: {} because {}.", plain(&s["session"]), plain(&s["platform"]["detected"]), why.join("; "));
+    }
     for s in sums.iter().filter(|s| s["ota_adaptive"].is_object()) {
         let a = &s["ota_adaptive"];
         println!("\n{} budget-aware OTA verifier: memgov {}, limit {}, buffer {}, private RAM {} ({} bytes verified, CRC {}).",
@@ -442,6 +471,30 @@ mod tests {
         assert_eq!(pct(&v, 0.5), Some(50));
         assert_eq!(pct(&v, 0.99), Some(100));
         assert_eq!(pct(&[], 0.5), None);
+    }
+
+    #[test]
+    fn platform_comes_from_memgov_and_legacy_sessions_read_not_recorded() {
+        let dir = std::env::temp_dir().join(format!("memgov-report-platform-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sample = json!({"type":"sample","t_ns":1_000_000_000u64,"total":1000,"free":600,"level":"ok","dry_run":false,"procs":[]});
+        // a session recorded before memgov reported its platform: no platform anywhere, no profile
+        std::fs::write(dir.join("stream.ndjson"), format!("{}\n{}\n", json!({"type":"hello","interval_ms":500}), sample)).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"tool":"memgov-studio","target":"root@192.168.56.101:22"}"#).unwrap();
+        let s = summarize(&dir).unwrap();
+        assert_eq!(s["platform"]["detected"], "not recorded");
+        assert_eq!(s["target_profile"], "not recorded");
+        // a current session: the live QEMU capture as memgov publishes it, and the requested profile
+        let probe: Value = serde_json::from_str(include_str!("../../../tests/fixtures/platform/live-qemu-tcg-epyc-2026-12-09.json")).unwrap();
+        let hello = json!({"type":"hello","interval_ms":500,"platform":probe});
+        std::fs::write(dir.join("stream.ndjson"), format!("{hello}\n{sample}\n")).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"tool":"memgov-studio","target_profile":"qemu"}"#).unwrap();
+        let s = summarize(&dir).unwrap();
+        assert_eq!(s["platform"]["detected"], "qemu");
+        assert_eq!(s["platform"]["cpu"], "AMD EPYC Processor");
+        assert_eq!(s["target_profile"], "qemu");
+        assert!(s["platform"]["reasons"][0].as_str().unwrap().contains("two independent sources"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
