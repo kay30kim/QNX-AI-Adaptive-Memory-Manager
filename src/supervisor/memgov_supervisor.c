@@ -1047,7 +1047,30 @@ static void deploy_step(void) {
 
 /* ================= the deterministic miner ================= */
 
-typedef struct { char name[48]; uint32_t incidents; uint64_t growth_min; char donors[4][48]; uint64_t donor_bytes[4]; int ndonors; } burst_t;
+typedef struct {
+    char name[48];
+    uint32_t incidents;
+    uint64_t growth_min;
+    uint64_t last_open, gap_min;    /* target-clock ns: the shortest time between two supporting incidents */
+    char donors[4][48];
+    uint64_t donor_bytes[4];
+    int ndonors;
+} burst_t;
+
+/* The cooldown of a mined rule: long enough that one start fires it once (the condition holds for
+ * the window), shorter than half the shortest observed time between the bursts it is meant to
+ * anticipate (a 60 s cooldown on a burst that recurs every 50 s would skip every other one), and at
+ * most 60 s. A program that restarts faster than that is caught by memgov's flapping demotion. */
+static unsigned mined_cooldown_s(const burst_t *b) {
+    unsigned lo = (unsigned)(cfg.miner_window_ms / 1000) + 5, c = 60;
+    if (b->gap_min && b->gap_min != UINT64_MAX) {
+        uint64_t half = b->gap_min / 2000000000ull;
+        if (half < c) c = (unsigned)half;
+    }
+    if (c < lo) c = lo;
+    if (c > 60) c = 60;
+    return c;
+}
 
 static void mine(void) {
     if (!cfg.miner) return;
@@ -1077,8 +1100,12 @@ static void mine(void) {
         }
         /* only bursts by a program that had just started: then its start is the early signal */
         if (age < 0 || age > (long long)cfg.miner_window_ms + 60000) continue;
-        if (!b) { if (npat >= 32) continue; b = &pats[npat++]; snprintf(b->name, sizeof b->name, "%s", suspect); b->growth_min = UINT64_MAX; }
+        if (!b) { if (npat >= 32) continue; b = &pats[npat++]; snprintf(b->name, sizeof b->name, "%s", suspect); b->growth_min = UINT64_MAX; b->gap_min = UINT64_MAX; }
         b->incidents++;
+        uint64_t t_open = (uint64_t)mj_u64(&d, mj_get(&d, 0, "t_open"), 0);
+        /* records come in order; a smaller time means the target rebooted in between: no gap */
+        if (t_open && b->last_open && t_open > b->last_open && t_open - b->last_open < b->gap_min) b->gap_min = t_open - b->last_open;
+        if (t_open) b->last_open = t_open;
         if (growth && growth < b->growth_min) b->growth_min = growth;
         for (int i = 0, el = procs >= 0 ? procs + 1 : -1; procs >= 0 && i < d.t[procs].size; ++i, el = mj_skip(&d, el)) {
             char name[48], cls[16];
@@ -1108,7 +1135,7 @@ static void mine(void) {
         if (mib < 1) mib = 1;
         if (mib > 1024) mib = 1024;
         if (b->ndonors == 0) {
-            snprintf(body, sizeof body, "when started(%s,%d) then note cooldown 60", b->name, cfg.miner_window_ms);
+            snprintf(body, sizeof body, "when started(%s,%d) then note cooldown %u", b->name, cfg.miner_window_ms, mined_cooldown_s(b));
         } else {
             /* One donor: its name. Several: the least general glob prefix*suffix that covers them all,
              * if it keeps at least two literal characters and does not cover the bursting program
@@ -1132,7 +1159,8 @@ static void mine(void) {
                 if (pre + suf >= 2 && !mg_glob(g, b->name)) snprintf(donor, sizeof donor, "%s", g);
                 else { int best = 0; for (int j = 1; j < b->ndonors; ++j) if (b->donor_bytes[j] > b->donor_bytes[best]) best = j; snprintf(donor, sizeof donor, "%s", b->donors[best]); }
             }
-            snprintf(body, sizeof body, "when started(%s,%d) then reclaim(%s,%llu) cooldown 60", b->name, cfg.miner_window_ms, donor, (unsigned long long)mib);
+            snprintf(body, sizeof body, "when started(%s,%d) then reclaim(%s,%llu) cooldown %u", b->name, cfg.miner_window_ms, donor, (unsigned long long)mib,
+                     mined_cooldown_s(b));
         }
         cand_add(id, MGR_O_MINER, body, b->incidents);
     }

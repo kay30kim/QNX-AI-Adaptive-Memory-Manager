@@ -550,6 +550,14 @@ static void emit_sample(uint64_t now) {
        mg_level_names[st.level], dry_run ? "true" : "false");
     jb(&j, ",\"tiers\":{\"normal\":%u,\"background\":%u}", cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND]);
     jb(&j, ",\"governor_start_ns\":%llu", (unsigned long long)governor_start_ns);
+    {
+        /* totals over every process, so that a reader can account for memory even when the list
+         * below is cut short (procs_listed < procs_total) */
+        uint64_t priv_total = 0;
+        int alive = 0;
+        for (int i = 0; i < nprocs; ++i) if (!procs[i].terminated) { priv_total += procs[i].priv; alive++; }
+        jb(&j, ",\"private_total\":%llu,\"procs_total\":%d", (unsigned long long)priv_total, alive);
+    }
     jb(&j, ",\"memgov\":{\"pid\":%d,\"cpu_ns\":%llu,\"private\":%llu}", (int)getpid(), (unsigned long long)cpu_ns(),
        (unsigned long long)(self >= 0 ? procs[self].priv : 0));
     jb(&j, ",\"control\":{\"lease\":%s,\"holder\":", lease.active ? "true" : "false");
@@ -565,7 +573,7 @@ static void emit_sample(uint64_t now) {
         jb(&j, ",\"rules\":{\"version\":%u,\"active\":%d,\"shadow\":%d}", rules.version, act, sh);
     }
     jb(&j, ",\"procs\":[");
-    int first = 1;
+    int first = 1, listed = 0;
     /* Managed processes first, so that if the record is full only unmanaged ones are left out. */
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < nprocs; ++i) {
@@ -581,11 +589,12 @@ static void emit_sample(uint64_t now) {
                p->tier_set ? p->tier_applied : 0, p->leak, p->protected_);
             if (qs[i].granted || qs[i].reclaimable) jb(&j, ",\"granted\":%llu,\"reclaimable\":%llu", (unsigned long long)qs[i].granted, (unsigned long long)qs[i].reclaimable);
             jb(&j, "}");
-            if (j.overflow || j.len > j.cap - 64) { j.len = mark; j.overflow = 0; buf[j.len] = 0; pass = 2; break; }
+            if (j.overflow || j.len > j.cap - 96) { j.len = mark; j.overflow = 0; buf[j.len] = 0; pass = 2; break; }
             first = 0;
+            listed++;
         }
     }
-    jb(&j, "]");
+    jb(&j, "],\"procs_listed\":%d", listed);
     record_end(&j, "sample");
 }
 

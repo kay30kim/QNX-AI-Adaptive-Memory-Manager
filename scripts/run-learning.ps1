@@ -186,6 +186,7 @@ test -n "`$pid" || { echo nolink; exit 1; }
 if ($hostSup) { Stop-HostSupervisor $hostSup }
 $stop = @"
 cd $Dir
+for p in memgov memgov-agent memgov-supervisor memgovctl; do pidin -P `$p times 2>/dev/null | tail -n +2; done > $tDir/cpu.txt
 touch $tDir/stop
 sleep 3
 for p in memgov-supervisor memgov-agent; do slay -s TERM `$p >/dev/null 2>&1; done
