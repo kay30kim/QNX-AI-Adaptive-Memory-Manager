@@ -1,5 +1,9 @@
 # Multi-application benchmark evidence
 
+The [latest full rerun](#full-rerun-on-current-sources), on commit `91020b6`,
+passed 29/30 jobs with 9/10 valid groups. Earlier campaigns below remain
+independent historical evidence; none is patched with selected successful runs.
+
 [`20261207-221800-3a3433.zip`](20261207-221800-3a3433.zip) contains the finalized
 30-job campaign from source commit `26dd9f0`. **28 jobs passed, two failed; 8/10
 three-mode groups are valid.** No AI policy was applied. See
@@ -106,3 +110,37 @@ hashes but does not requery Windows logs or infer timeout causality. One raw
 allocation denial was recovered without failed work; zero AI policies were
 applied. This focused stability result does not replace the full campaign or
 establish an AI benefit.
+
+## Full rerun on current sources
+
+[`20261208-152717-5c8305.zip`](20261208-152717-5c8305.zip) retains the complete
+steady/burst/pressure/soak plan on commit `91020b6`: **29/30 jobs passed, 9/10
+groups valid**. All 27 short runs and two soaks passed. The hybrid soak completed
+its work but safety and navigation disconnected after QNX RPC timeouts, causing
+a rollback. It remains excluded. See the
+[full results and diagnostic limits](../../multi-app-benchmark.md#recorded-results-2026-12-08).
+
+The 3,005,514-byte archive contains 304 manifested files. `provenance.json`
+records commit `91020b6b5061ea2ec5fd4b088b50040166d744af` and no tracked source/test
+changes; no source patch is needed. Raw evidence includes all jobs and failed
+checks, plus `power-events.json` and its exporter. The successful audit found
+zero sleep/standby events in the campaign's exact UTC interval. It does not
+identify the RPC timeout cause. This archive covers the stated commit, not
+subsequent implementation changes.
+
+Archive SHA-256:
+
+```text
+ca71568fd17ee5bb3039998a2e5fb195f92b85a118435df8b792c7f86237653b
+```
+
+```powershell
+python docs/evidence/multi-benchmark/verify.py docs/evidence/multi-benchmark/20261208-152717-5c8305.zip
+```
+
+Expected: 29 completed jobs replayed, 30 API summaries checked, 304 hashes
+verified, `incomplete` / `incomplete_evidence`, 9/10 valid groups. All app logs
+record complete work totaling 480,600 requests, but the failed soak's
+disconnections prevent a passing comparison. All ten API calls validated;
+9,939 tokens were recorded, with zero AI policies applied. Replay consistency
+does not establish 30/30 stability, AI savings, or the separate 500 µs target.
