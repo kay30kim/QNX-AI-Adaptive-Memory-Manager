@@ -13,7 +13,7 @@
 #include <sys/siginfo.h>
 
 #define MEMGOV_PATH        "/dev/memgov"
-#define MEMGOV_API_VERSION 4
+#define MEMGOV_API_VERSION 5
 
 /* Pressure levels, in order of severity. */
 enum memgov_level { MEMGOV_LEVEL_OK = 0, MEMGOV_LEVEL_LOW = 1, MEMGOV_LEVEL_CRITICAL = 2 };
@@ -194,5 +194,84 @@ typedef struct {
 } memgov_live_plan_t;
 typedef union { memgov_live_plan_t in; memgov_result_t out; } memgov_live_plan_msg_t;
 #define DCMD_MEMGOV_LIVE_PLAN __DIOTF(_DCMD_MISC, 0x4b, memgov_live_plan_msg_t)
+
+/* ---------- v5: fenced supervisory control (memgov-agent, memgov-supervisor) ----------
+ *
+ * DCMD_MEMGOV_LEASE2: a fenced lease. Acquire with token (0, 0); memgov answers with a token (epoch,
+ * nonce) that every later control request must carry. A holder with a higher priority preempts a
+ * lower one (memgov first undoes the old holder's changes, as in a fallback); equal or lower gets
+ * EBUSY. A renewal or release with a token that is no longer current gets ESTALE, so a controller
+ * that lost the lease (expired, preempted, memgov restarted) can never have a request accepted again.
+ * While a fenced lease is held, the legacy SET_PROC, SET_TIER, LEASE and LIVE_PLAN requests are
+ * refused with EBUSY: there is exactly one accepted source of control decisions. */
+typedef struct {
+    uint32_t ms;            /* lease length 200..60000; 0 releases it (token required) */
+    uint32_t priority;      /* 1..9; e.g. 1 = standby controller on the target, 2 = primary */
+    uint64_t epoch, nonce;  /* 0, 0 to acquire; the current token to renew or release */
+    char holder[16];
+    char mode[16];
+} memgov_lease2_t;
+typedef struct {
+    int32_t result;         /* 0, EBUSY, ESTALE, EINVAL or EPERM */
+    uint32_t outcome;       /* 0 granted, 1 renewed, 2 released, 3 preempted, 4 busy, 5 stale */
+    uint64_t epoch, nonce;  /* the caller's token after this request (0 when it holds nothing) */
+    uint32_t holder_priority;
+    uint32_t ms_left;
+    char holder[16];
+    char message[96];
+} memgov_lease2_reply_t;
+typedef union { memgov_lease2_t in; memgov_lease2_reply_t out; } memgov_lease2_msg_t;
+#define DCMD_MEMGOV_LEASE2    __DIOTF(_DCMD_MISC, 0x4c, memgov_lease2_msg_t)
+
+/* DCMD_MEMGOV_COMMAND: one control decision from the lease holder. basis_t_ns is the memgov time
+ * (a sample's t_ns) the decision was based on: older than ttl_ms when it arrives -> ESTALE, so a
+ * decision delayed by the network is never applied to a state it was not made for. */
+enum { MEMGOV_OP_PING = 0, MEMGOV_OP_SET_TIER = 1, MEMGOV_OP_RECLAIM = 2 };
+typedef struct {
+    uint64_t epoch, nonce;
+    uint64_t basis_t_ns;
+    uint32_t ttl_ms;        /* 100..10000 */
+    uint32_t op;
+    int32_t cls;            /* SET_TIER: normal or background */
+    uint32_t tier;          /* SET_TIER: clamped to the configured bounds */
+    uint64_t bytes;         /* RECLAIM: how much to ask donors for */
+    char glob[48];          /* RECLAIM: which cooperative processes may be asked */
+    char source[16];
+    char reason[96];
+} memgov_command_t;
+typedef union { memgov_command_t in; memgov_result_t out; } memgov_command_msg_t;
+#define DCMD_MEMGOV_COMMAND   __DIOTF(_DCMD_MISC, 0x4d, memgov_command_msg_t)
+
+/* DCMD_MEMGOV_RULES: replace the learned ruleset (text, memgov_rules.h syntax; atomic at the next
+ * tick). While a fenced lease is held only its holder may do it (token); with no controller the
+ * target's own agent may (root). A rule can only become active after it ran in shadow on this target
+ * and fired there (or when memgov loaded it from its own ruleset file at start). */
+#define MEMGOV_RULES_TEXT 10240
+typedef struct {
+    uint64_t epoch, nonce;
+    uint32_t len;           /* bytes of text used */
+    uint32_t flags;         /* reserved, 0 */
+    char text[MEMGOV_RULES_TEXT];
+} memgov_rules_load_t;
+typedef struct {
+    int32_t result;
+    uint32_t set_version, nrules;
+    char message[148];
+} memgov_rules_reply_t;
+typedef union { memgov_rules_load_t in; memgov_rules_reply_t out; } memgov_rules_msg_t;
+#define DCMD_MEMGOV_RULES     __DIOTF(_DCMD_MISC, 0x4e, memgov_rules_msg_t)
+
+/* DCMD_MEMGOV_RULES_STATUS: the ruleset in force and each rule's counters. */
+typedef struct {
+    char id[24];
+    uint32_t version, mode, origin, hash;   /* mode: 0 shadow, 1 active, 2 disabled */
+    uint32_t evals, fires, shadow_fires, demotions;
+    uint32_t last_fire_ms_ago;              /* 0xffffffff: never fired */
+} memgov_rule_stat_t;
+typedef struct {
+    uint32_t set_version, nrules;
+    memgov_rule_stat_t r[32];
+} memgov_rules_status_t;
+#define DCMD_MEMGOV_RULES_STATUS __DIOF(_DCMD_MISC, 0x4f, memgov_rules_status_t)
 
 #endif
