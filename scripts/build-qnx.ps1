@@ -20,6 +20,10 @@ $Programs = [ordered]@{
     'memgov'             = 'src\memgov\memgov.c'
     'memgovctl'          = 'src\memgov\memgovctl.c'
     'memgov-guard'       = 'src\memgov\memgov_guard.c'
+    'memgov-agent'       = 'src\agent\memgov_agent.c'
+    'memgov-supervisor'  = 'src\supervisor\memgov_supervisor.c'
+    'memgov_rules_test'  = 'tests\memgov_rules_test.c'
+    'memgov_agent_test'  = 'tests\memgov_agent_test.c'
     'memload'            = 'src\demo\memload.c'
     'ota-verify'         = 'src\demo\ota_verify.c'
     'cluster'            = 'src\demo\cluster.c'
@@ -29,6 +33,11 @@ $Programs = [ordered]@{
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
     'memory_workload'    = 'src\workloads\memory_workload.cpp'
 }
+# Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
+# it only as a shared library (every target image has /lib/libsocket.so.4 for sshd), so those
+# programs are linked dynamically; everything else stays static.
+$Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_agent_test' = '-lm' }
+$Dynamic = @('memgov-agent')
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($selected) {
     $unknown = @($selected | Where-Object { -not $Programs.Contains($_) })
@@ -43,9 +52,11 @@ foreach ($name in $Programs.Keys) {
     $exe = Join-Path $Out $name
     $compiler = 'qcc'
     $flags = $Common
+    if ($name -in $Dynamic) { $flags = $Common.Replace(' -static', '') }
     if ($source.EndsWith('.cpp')) { $compiler = 'q++'; $flags = $Common.Replace('-std=gnu11', '-std=c++14') }
-    $lines += "echo + $compiler $flags $($Programs[$name]) -o .build\qnx\$name"
-    $lines += "$compiler $flags `"$source`" -o `"$exe`" || set FAILED=1"
+    $extraLibs = if ($Libs.ContainsKey($name)) { " " + $Libs[$name] } else { "" }
+    $lines += "echo + $compiler $flags $($Programs[$name]) -o .build\qnx\$name$extraLibs"
+    $lines += "$compiler $flags `"$source`" -o `"$exe`"$extraLibs || set FAILED=1"
 }
 $lines += 'exit /b %FAILED%'
 $batch = Join-Path $Out 'build.cmd'
