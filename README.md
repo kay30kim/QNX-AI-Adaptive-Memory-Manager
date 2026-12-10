@@ -3,7 +3,9 @@
 **memgov keeps the processes that must not fail running when other processes leak or spike memory,
 and keeps doing it when its own controllers fail.**
 
-It is a resource manager on QNX 8.0 (`/dev/memgov`) that:
+On QNX 8.0 every allocation takes physical RAM at once and there is no OOM killer: when one process
+leaks, the next allocation anywhere fails, even in the instrument cluster. memgov is a resource
+manager (`/dev/memgov`) that:
 
 - gives every process a memory class;
 - enforces it with QNX's own primitives (`RLIMIT_FREEMEM` tiers, `RLIMIT_DATA` caps and budgets, procmgr memory triggers);
@@ -11,28 +13,43 @@ It is a resource manager on QNX 8.0 (`/dev/memgov`) that:
   others to make room, crediting only what their private memory really dropped (**verified reclaim**);
 - streams every decision, with its reason and latency, to **memgov studio**.
 
-memgov studio is a Windows tool that shows the system live, records and replays sessions, and plans
-policies on a **fallback ladder**: an AI advisor slot, then a **MILP solver (HiGHS)** that gives every
-process a RAM budget for the next 30 s, then memgov's own rules, then plain QNX. If a level hangs or
-fails, control steps down within seconds; **memgov-guard** restarts memgov itself and puts back the
-original limit of every process it touched. A preloaded **scenario battery** of ten automotive scenarios
-runs on the target and checks itself, and a **capacity sweep** measures the smallest guest RAM each
-strategy needs for the same work: **512 MiB with memgov instead of 768 MiB with fixed budgets (33% less)**. Nothing in the kernel is changed, and no DDK is used.
+memgov studio, on the host, shows the system live, records and replays sessions, and plans policies on
+a **fallback ladder**: an AI advisor (OpenAI), then a **MILP solver (HiGHS)** that gives every process a
+RAM budget for the next 30 s, then memgov's own rules, then plain QNX. If a level hangs or fails,
+control steps down within seconds, and **memgov-guard** restarts memgov itself and puts back the
+original limit of every process it touched. Nothing in the kernel is changed, and no DDK is used.
+
+| Result | Without memgov | With memgov |
+|---|---|---|
+| Digital cockpit: cluster frames lost to failed allocations | 1,774 of 3,570 | **0** of 3,574 |
+| Smallest guest RAM that runs the same work (capacity sweep) | 768 MiB (fixed budgets) | **512 MiB (33% less)** |
+| Same OTA image verified by a budget-aware process | 8,949,760 B private RAM | **1,282,048 B (6.98x less)** |
+
+The same binaries pass the same checks on a VirtualBox VM, in QEMU and on a physical laptop.
 
 ![memgov studio during the managed cockpit run](docs/img/memgov-studio.png)
 
-For an interactive VM, manually started applications and this live dashboard,
-follow the [manual demo guide](docs/manual-demo.md). It includes baseline/managed
-scenario runs and an explicit **Ask AI once** button; starting Studio never
-automatically calls a paid API. The Windows launcher uses the pure-Rust microlp
-solver, so it does not require a C++ HiGHS build.
+## Quick start
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+```
+
+One command builds everything, boots a private QEMU guest from the QNX image, deploys memgov, checks
+that memgov identifies the guest as QEMU, runs the unit and integration tests, the cockpit A/B and the
+controller-failure drill, restarts the guest, and writes `sessions\demo-<stamp>\demo-report.md`. It
+needs Windows, the QNX SDP 8.0, QEMU, Rust and the QNX image (see [Build and run](#build-and-run)); no
+administrator rights, VirtualBox, hardware or AI credentials.
+
+To drive it by hand, with applications started from the QNX shell and an **Ask AI once** button, follow
+the [manual demo](docs/manual-demo.md). Starting Studio never calls a paid API.
 
 ## Results
 
-All numbers are exact values from sessions recorded on the same QNX 8.0 VM (1 GiB of RAM); the
-sessions, reports and battery output are in [docs/sessions/](docs/sessions/).
+All numbers are exact values from recorded sessions; the sessions, reports and battery output are in
+[docs/sessions/](docs/sessions/).
 
-### Digital cockpit, A/B
+### Digital cockpit, A/B (1 GiB VM)
 
 `cluster` (critical, 60 fps) needs a 4 MiB frame buffer every frame; `nav-cache` spikes to 160 MiB every
 8 s; `media-indexer` leaks 20 MiB/s; at 25 s `ota-update` asks for 600 MiB at once.
@@ -49,19 +66,22 @@ sessions, reports and battery output are in [docs/sessions/](docs/sessions/).
 | All decisions incl. tier assignments that wait for the 500 ms tick, p50 / p99 | 39 / 4511 µs | 202 / 4708 µs |
 | Late frames (timing, see below) | 54 | 124 |
 
-Full report: [docs/sessions/report.md](docs/sessions/report.md).
+Full report: [docs/sessions/report.md](docs/sessions/report.md). Two more counterbalanced pairs
+(baseline first, then managed first) raised the share of attempted frames delivered on time from
+48.32% to 97.73% and from 49.30% to 97.86%: a median gain of **48.99 percentage points**
+([recordings](docs/sessions/cockpit-paired-2026-11-29.zip)).
 
 Late frames (a frame ending after its 16.7 ms deadline) are timing, not memory: the cluster alone on
 the VM already shows about one per second. They rise in the managed run once the OTA buffer holds RAM
-at 75% use (51 before 25 s, 83 after, in an earlier identical run): allocating and touching 4 MiB per frame gets slower
-when free RAM is low. In the baseline half of the frames fail at once, so they cannot be late. A
-production cluster would preallocate its frame buffers.
+at 75% use, because allocating and touching 4 MiB per frame gets slower when free RAM is low. In the
+baseline half of the frames fail at once, so they cannot be late. A production cluster would
+preallocate its frame buffers.
 
 ### Scenario battery
 
-`scripts\run-battery.ps1` ([scenarios/battery.json](scenarios/battery.json)). Each scenario restarts
-memgov under memgov-guard, records a session, injects its faults and checks its expectations against the
-recorded numbers.
+`scripts\run-battery.ps1` runs [scenarios/battery.json](scenarios/battery.json). Each scenario restarts
+memgov under memgov-guard, records a session, injects its faults and checks its expectations against
+the recorded numbers.
 
 | Scenario | What it checks | Result | Recorded numbers |
 |---|---|---|---|
@@ -70,27 +90,26 @@ recorded numbers.
 | `bursty-apps` | nothing leaks; nav-cache, voice assistant and browser spike | **PASS** | 0 caps, voice assistant 0 failed allocations, min free 339.2 MiB |
 | `ota-under-load` | 300 MiB map update + 450 MiB OTA while camera and browser hold memory | **PASS** | 0 s at CRITICAL, camera 0 failed allocations, min free 257.4 MiB |
 | `slow-growth` | a logger growing 3 MiB/s legitimately | **PASS** | never capped, 0 failed allocations |
-| `shm-gap` | a 20 MiB/s leak through shared memory | **PASS** | invisible to accounting (0.6 MiB private while holding 564 MiB of shared memory); not stopped by `RLIMIT_DATA`; stopped by the background `RLIMIT_FREEMEM` tier at 75% use; min free 251.9 MiB |
+| `shm-gap` | a 20 MiB/s leak through shared memory | **PASS** | invisible to accounting (0.6 MiB private while holding 564 MiB shared); not stopped by `RLIMIT_DATA`; stopped by the background `RLIMIT_FREEMEM` tier at 75% use; min free 251.9 MiB |
 | `fallback-drill` | advisor, solver, studio and memgov fail in turn | **PASS** | 2 ladder fallbacks and 2 recoveries; 2 memgov lease fallbacks (released, expired); hung memgov restarted by memgov-guard, 5 limits cleared in 5.3 ms; 0 frames lost |
 | `ota-footprint`, `ota-budget` | the same OTA image verified with a smaller buffer (program design; memgov budget) | **PASS** | same bytes and CRC; 6.98x less private RAM under the 2 MiB budget |
-| `ram-contract` (plain, static, adaptive) | one service contract for three memory strategies | **PASS** at 1 GiB in all three | see "Smallest RAM for the same work" for 768 → 512 MiB |
+| `ram-contract` (plain, static, adaptive) | one service contract for three memory strategies | **PASS** at 1 GiB in all three | see the capacity sweep below |
 
-Each row of the first seven links to a recorded session in [docs/sessions/battery/](docs/sessions/battery/)
-(`stream.ndjson`, exact CSVs, `scenario.json` with the checks, workload logs). **Final validation with
-the submission binaries (2026-11-30): 10/10 scenarios PASS, 12 judged runs**
-([summary](docs/sessions/battery-validation/battery.md), raw sessions in
-`docs/sessions/battery-validation/validation-sessions.zip`).
+Each of the first seven rows links to a session in [docs/sessions/battery/](docs/sessions/battery/)
+(`stream.ndjson`, exact CSVs, `scenario.json` with the checks, workload logs). Final validation with the
+submission binaries (2026-11-30): **10/10 scenarios PASS, 12 judged runs**
+([summary](docs/sessions/battery-validation/battery.md)).
 
-### Bare metal (Huawei laptop, 7122 MiB)
+### Bare metal and QEMU
 
-The same binaries and scripts on a physical Ryzen 5 3500U laptop booted from USB: **48/48 integration
-checks and 10/10 battery scenarios PASS** (12 judged runs). The pressure scenarios scale their sizes with RAM
-(x6.95; see *Bare metal and other RAM sizes*). In the cockpit A/B the cluster lost **1,733 of 3,600** frames
-to memory without enforcement and **0** with memgov. Time at CRITICAL fell from 33.0 s to 0, and no frame
-was late in either run. Evidence and the differences from the VM are in
-[docs/sessions/baremetal-huawei/](docs/sessions/baremetal-huawei/). The same USB image in QEMU (2 GiB,
-x1.99) also passed 48/48. Its cockpit A/B lost 1,576 frames without memgov and 0 with it
-([docs/sessions/qemu-usb-image/](docs/sessions/qemu-usb-image/)).
+On a physical Ryzen 5 3500U laptop booted from a QNX 8.0 USB image (QNX sees 7122 MiB), the same
+binaries and scripts passed **48/48 integration checks and 10/10 battery scenarios** (12 judged runs).
+The pressure scenarios scale their sizes with RAM (x6.95). In the cockpit A/B the cluster lost **1,733
+of 3,600** frames to memory without enforcement and **0** with memgov, time at CRITICAL fell from 33.0 s
+to 0, and no frame was late in either run ([evidence](docs/sessions/baremetal-huawei/)). The same image
+in QEMU (2 GiB, x1.99) also passed 48/48, and its cockpit A/B lost 1,576 frames without memgov and 0 with
+it ([evidence](docs/sessions/qemu-usb-image/)). memgov records where it runs in every session
+(`memgov-identify`: CPUID hypervisor bit and signature, PCI IDs, RAM).
 
 ### Smallest RAM for the same work: 768 → 512 MiB
 
@@ -110,46 +129,32 @@ credited beyond what was released. For each size the VM was reconfigured and reb
 | 512 MiB (511.6) | not run | FAIL 0/2: 40 s at CRITICAL, 14–24 ms CPU per answer | **PASS 2/2** |
 | 448 MiB (447.6) | not run | FAIL 0/2 | FAIL 1/2 (1.1–1.3 ms CPU per answer; never CRITICAL) |
 
-**Smallest RAM that met the contract in every run: 768 MiB with fixed budgets, 512 MiB with memgov,
-33.3% less guest RAM for the same work.**
+Per memgov run at 512 MiB: peak RAM in use 435 MiB (the fixed budgets needed 585 MiB at 768 MiB);
+10 grants, 8 of them after the idle service released memory; 1,128–1,168 MiB of reclaim credited per
+run, exactly what was acknowledged and observed (over-credit 0); a reclaim answered in 127–148 ms
+(p50), a grant waiting at most 166 ms, no timeouts or refusals; memgov at 0.30% of one core.
 
-Per memgov run at 512 MiB:
-- **RAM:** peak RAM in use was 435 MiB; the fixed budgets needed 585 MiB at 768 MiB.
-- **Grants:** 10, of which 8 came after the idle service released memory.
-- **Reclaim credit:** 1,128–1,168 MiB credited per run, exactly what was acknowledged and observed; over-credit 0.
-- **Timing:** a reclaim was answered in 127–148 ms (p50); a grant waited at most 166 ms. There were no timeouts and no refusals.
-- **Cost:** memgov used 0.30% of one core, and no frame was lost to memory.
+What this is not: real hardware (one VirtualBox VM); simultaneous peaks (memgov exploits that the peaks
+do not overlap, and two busy services would not fit either way); non-cooperative processes (both
+services cooperate). Evidence: [capacity.md](docs/sessions/ram-sweep/capacity.md), per size `vm.json`
+and the battery results, and all 26 raw sessions in `ram-sweep-sessions.zip`. `memgov-studio verify`
+re-judges the raw sessions to the same verdicts.
 
-What this is not:
-- **Real hardware.** It is one VirtualBox VM.
-- **Simultaneous peaks.** The demand alternates by design: memgov exploits that the peaks do not
-  overlap, and two services busy at the same time would not fit either way.
-- **Non-cooperative processes.** Both services cooperate.
-
-The evidence is in [docs/sessions/ram-sweep/](docs/sessions/ram-sweep/):
-- [capacity.md](docs/sessions/ram-sweep/capacity.md);
-- per size, `vm.json` and the battery results;
-- all 26 raw sessions in `ram-sweep-sessions.zip`.
-
-`memgov-studio verify` re-judges the raw sessions to the same verdicts.
-
-### Less RAM for the same work: x → x/y
+### Less RAM for the same work
 
 Three different things can make a system use less RAM. The battery measures each one separately, with
-the work done checked (same bytes and CRC, same frames), so a saving is never reported without what it
-cost:
+the work done checked, so a saving is never reported without what it cost:
 
 | Benchmark | What causes the saving | Same work? | Result (QNX private RAM, exact bytes) |
 |---|---|---|---|
-| `ram-contract`, capacity sweep (above) | **memgov.** Grants move an idle service's verified-released cache to the busy one | yes: 750 requests, same checksums in all 26 runs | smallest guest RAM 768 → 512 MiB (**33.3% less**); peak RAM in use 585 → 435 MiB |
-| `ota-budget`, 4 paired rounds | **memgov.** The same budget-aware verifier asks memgov for its policy (`DCMD_MEMGOV_POLICY`); without enforcement it gets no budget and buffers the whole 8 MiB image, with memgov its rule gives it 2 MiB and it sizes its buffer to fit | yes: 8,388,645 bytes, CRC 3953109707, every round | 8,949,760 → 1,282,048 B, **6.98x less**, identical in 4/4 rounds; service time 20.3 → 16.0 ms (median, VM noise) |
+| `ram-contract`, capacity sweep | **memgov.** Grants move an idle service's verified-released cache to the busy one | yes: 750 requests, same checksums in all 26 runs | smallest guest RAM 768 → 512 MiB (**33.3% less**); peak RAM in use 585 → 435 MiB |
+| `ota-budget`, 4 paired rounds | **memgov.** The same budget-aware verifier asks memgov for its policy (`DCMD_MEMGOV_POLICY`): without enforcement it buffers the whole 8 MiB image, with memgov its rule gives it 2 MiB and it sizes its buffer to fit | yes: 8,388,645 bytes, CRC 3953109707, every round | 8,949,760 → 1,282,048 B, **6.98x less**, identical in 4/4 rounds; service time 20.3 → 16.0 ms (median, VM noise) |
 | `cockpit`, A/B | **memgov.** The leak is frozen and the OTA burst held at LOW | more: on-time frames 48.8% → 96.5% | peak RAM of normal + background processes 821 → 583 MiB (**1.41x**), peak RAM in use 1,023 → 787 MiB |
 | `ota-footprint`, 4 rounds | **the program's design** (whole buffer vs 256 KiB stream); memgov only measures it | yes: same bytes and CRC | 8,949,760 → 823,296 B (10.87x), identical in 4/4 rounds |
 
 `ota-footprint` is kept as an instrument check: two processes with known buffers are measured to the
-byte. The memgov results are `ota-budget` and the cockpit. To keep working on RAM reduction, add a
-scenario with a `paired` block (metric, `better: lower`, `min_factor`, companion metrics in `also`) and
-run it with `--repeat`; see [docs/test-audit.md](docs/test-audit.md).
+byte. To add a RAM-reduction benchmark, give a scenario a `paired` block (metric, `better: lower`,
+`min_factor`, companion metrics in `also`) and run it with `--repeat`; see [docs/test-audit.md](docs/test-audit.md).
 
 ### Planner bench
 
@@ -164,6 +169,24 @@ search, so it is never worse; it wins when a budget beats a freeze or when sever
 | 12 processes, some growing | 59,541.0 (reserve broken) | 30,641.8 | **8,339.8** | 411 ms, 0.5% gap |
 | 41 processes, many growing | 261,478.5 | 260,083.8 | **220,913.3** | 0.83 s, time limit |
 | Nothing grows | 7.5 | 4.0 | 4.0 | 1.9 ms, optimal |
+
+### AI advisor (OpenAI)
+
+The top rung of the ladder is an OpenAI model behind a strict contract
+([advisor-contract.md](docs/advisor-contract.md)). It receives a measured QNX observation and the
+solver's plan, and proposes a plan; the proposal is validated, re-scored by the same simulation on
+fresh measurements, and applied only if it beats the solver and passes every guard. A degradation rolls
+the whole policy back. In Studio, **Ask AI once** sends exactly one request; the key never leaves the
+host.
+
+In the latest recorded campaign (2026-12-08: three QNX applications, rules vs solver vs solver + OpenAI
+on identical work, 30 jobs) 29/30 jobs and 9/10 three-mode groups passed, with 480,600 requests served,
+zero allocation denials and zero failed requests. **All 10 OpenAI proposals were valid and all were
+rejected as no meaningful improvement over the solver; no AI policy was applied** (9,939 tokens,
+2.5–3.9 s per answer). That is the ladder working as designed: the AI can only add a better plan, never
+a worse one. One hybrid soak failed on two application RPC timeouts, which are still under
+investigation. Details: [multi-app-benchmark.md](docs/multi-app-benchmark.md),
+[stability-validation.md](docs/stability-validation.md).
 
 ## The problem
 
@@ -186,19 +209,19 @@ processes share one RAM pool.
 
 | Part | Runs on | What it does |
 |---|---|---|
-| [`src/memgov/memgov.c`](src/memgov/memgov.c) | QNX 8.0 (root) | Resource manager at `/dev/memgov`: observes, decides, enforces, streams NDJSON; admission and verified reclaim; control lease; exact limit ownership |
+| [`src/memgov/memgov.c`](src/memgov/memgov.c) | QNX 8.0 (root) | Resource manager at `/dev/memgov`: observes, decides, enforces, streams NDJSON; admission and verified reclaim; control lease; exact limit ownership; learned rules |
 | [`src/memgov/memgov_guard.c`](src/memgov/memgov_guard.c) | QNX 8.0 (root) | Supervisor: detects a dead, hung or stalled memgov, restores the original limits it left behind, restarts it |
-| [`src/memgov/memgov_policy.h`](src/memgov/memgov_policy.h) | QNX and host | Portable policy engine: classes, leak detector, pressure levels, budgets and grants, guards, lease and fallback |
+| [`src/memgov/memgov_policy.h`](src/memgov/memgov_policy.h), [`memgov_rules.h`](src/memgov/memgov_rules.h) | QNX and host | Portable policy engine (classes, leak detector, pressure levels, budgets and grants, guards, lease and fallback) and learned-rule language (parser, evaluator, activation guard, demotion) |
 | [`src/memgov/memgov_state.h`](src/memgov/memgov_state.h), [`memgov_proc.h`](src/memgov/memgov_proc.h) | QNX and host / QNX | Journal of limits in force (CRC, two slots, original values) and process identity (PID, program, start time) |
-| [`src/memgov/memgovctl.c`](src/memgov/memgovctl.c) | QNX 8.0 | CLI: `status`, `top`, `limits`, `stream` (host link), `set-proc`, `set-tier`, `lease`, `fault` |
+| [`src/memgov/memgovctl.c`](src/memgov/memgovctl.c) | QNX 8.0 | CLI: `status`, `platform`, `top`, `limits`, `stream` (host link), `set-proc`, `set-tier`, `lease`, `fault` |
+| [`src/memgov/memgov_identify.c`](src/memgov/memgov_identify.c) | QNX 8.0 and host | Where the target runs (QEMU, bare metal or unknown) and why, from CPUID, the PCI server and the RAM |
 | [`src/libmemgov/libmemgov.h`](src/libmemgov/libmemgov.h) | QNX 8.0 | Client library: pressure warnings, own policy, admission requests, reclaim requests and acknowledgements |
-| [`src/demo/`](src/demo/) | QNX 8.0 | Workloads: `cluster`, `tile-service` (elastic), `nav-cache`, `mem-hog`, `ota-verify`, and `memload` (7 RAM patterns) installed as automotive use cases |
+| [`src/agent/memgov_agent.c`](src/agent/memgov_agent.c) | QNX 8.0 (root) | memgov-agent: evidence, incidents, deterministic investigator, knowledge base, rule outcomes, protocol endpoint (`--link`) |
+| [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client, forecaster, planner, rule miner, verification pipeline, AI gate |
+| [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C++ cache service `memory_workload` used by the AI-advisor experiments |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
+| [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks |
 | [`scenarios/battery.json`](scenarios/battery.json) | — | 10 preloaded scenarios with workloads, timed faults and expectations |
-| [`src/agent/memgov_agent.c`](src/agent/memgov_agent.c) | QNX 8.0 (root) | memgov-agent: evidence (accounting identity, `/dev/shmem` owners, orphan candidates), incidents, deterministic investigator, knowledge base, rule outcomes, protocol endpoint (`--link`) |
-| [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client (primary/standby/observer), forecaster, planner, rule miner, verification pipeline, AI gate and providers |
-| [`src/memgov/memgov_rules.h`](src/memgov/memgov_rules.h) | QNX and host | Learned-rule language: parser, evaluator, target-side activation guard and demotion |
-| [`src/tools/memgov_learn_report.c`](src/tools/memgov_learn_report.c) | Windows | Exact per-iteration metrics of a learning run |
 
 ### How it uses QNX
 
@@ -229,6 +252,9 @@ Every item below is in the code; the file and function are given so reviewers ca
   are journaled in `/dev/shmem/memgov.state` (CRC32, two alternating slots, written before a limit is
   applied). A recovery restores an entry only on the same process: PID, program and start time from
   `DCMD_PROC_INFO` on `/proc/<pid>/ctl` (`memgov_state.h`, `memgov_proc.h`).
+- **System page and PCI server.** `memgov-identify` reads CPUID and the system page and asks the PCI
+  server (`pci_device_find()`) to tell QEMU from bare metal; memgov publishes the result
+  (`DCMD_MEMGOV_PLATFORM`).
 - **Priorities.** memgov and the cluster run with `SCHED_RR`/`SCHED_FIFO` priorities (`pthread_setschedparam`).
 - **Build.** qcc / `gcc_ntox86_64` from SDP 8.0 ([`scripts/build-qnx.ps1`](scripts/build-qnx.ps1)).
 - **Launch-time policies.** `memgov-studio plms` exports the tuned classes as PLMS `rlimits` lines
@@ -258,7 +284,7 @@ Classes come from executable-name rules ([`config/memgov-battery.conf`](config/m
 
 | Level | Who decides | Steps down when | What happens then |
 |---|---|---|---|
-| 1. AI advisor | an external program speaking NDJSON; **the AI model is not built yet**, `memgov-studio advisor-mock` stands in | no answer in 2 s, invalid plan | the solver plans alone |
+| 1. AI advisor | an external program speaking NDJSON: the OpenAI advisor, or `memgov-studio advisor-mock` | no answer in time, invalid plan, or a plan the solver beats | the solver plans alone |
 | 2. Solver | MILP (HiGHS), 1.5 s deadline | hang, error, panic | the studio releases its lease; memgov undoes the host's tiers and caps |
 | 3. memgov rules | memgov on the target | memgov hangs or dies | memgov-guard clears every limit and restarts memgov |
 | 4. plain QNX | procnto only | — | — |
@@ -268,9 +294,10 @@ Classes come from executable-name rules ([`config/memgov-battery.conf`](config/m
 - **The solver.** Every 5 s it chooses a RAM budget for every normal and background process and both
   class tiers in one MILP over the next 30 s: memory held per class, memory refused at a tier, reserve
   shortfall and the budgets' own cost are all linear. Cost: memory the critical class could not get
-  (×1000), MiB·s below the reserve (×50; 128 MiB, raised to memgov's CRITICAL exit + 16 MiB), normal deficit (×10), background deficit (×1), memory a
-  budget holds back (a quarter of its class weight), 2 per change. Warm-started with the grid search;
-  0.8 s time limit. Why HiGHS: [research (e)](docs/research.md#e-planner-which-solver-and-why).
+  (×1000), MiB·s below the reserve (×50; 128 MiB, raised to memgov's CRITICAL exit + 16 MiB), normal
+  deficit (×10), background deficit (×1), memory a budget holds back (a quarter of its class weight), 2
+  per change. Warm-started with the grid search; 0.8 s time limit. Why HiGHS:
+  [research (e)](docs/research.md#e-planner-which-solver-and-why).
 - **One judge.** Every plan, from the advisor, the solver or the grid, is scored by the same simulation;
   the solver overrules the advisor when its own plan is clearly cheaper; host guards, then memgov's guards.
 - **Fault injection** (UI buttons and scenario `faults`): `advisor-hang`, `solver-hang`, `solver-error`,
@@ -291,13 +318,12 @@ the miner or an AI model, goes through the same steps: grammar, static safety, r
 incidents, shadow on the target, then promotion on measured hits. memgov activates a rule only after
 it has fired in shadow on that target, demotes it on its own when it misbehaves, and keeps every
 validated rule when the PC goes away. Control from the PC is fenced: a lease with epoch and nonce,
-commands with a basis time and a TTL. AI consultation (OpenAI through the existing integration) is
-optional and stays outside the control loop: it may explain an incident, ask for typed probes and
-propose rules, nothing else.
+commands with a basis time and a TTL. AI consultation is optional and stays outside the control loop:
+it may explain an incident, ask for typed probes and propose rules, nothing else.
 
-[docs/platform.md](docs/platform.md) covers design, deployment configurations and the safety
-analysis. [docs/protocol.md](docs/protocol.md) is the communication contract.
-[docs/experiments.md](docs/experiments.md) has the measured results on bare metal.
+[docs/platform.md](docs/platform.md) covers the design, deployment configurations and safety analysis,
+[docs/protocol.md](docs/protocol.md) the communication contract, and
+[docs/experiments.md](docs/experiments.md) the measured results on bare metal.
 
 ## Build and run
 
@@ -306,34 +332,38 @@ analysis. [docs/protocol.md](docs/protocol.md) is the communication contract.
 | | |
 |---|---|
 | QNX | QNX OS 8.0.0 (build 2026/10/30), x86_64 |
-| Target | VirtualBox VM, 2 vCPUs, 1 GiB RAM, host-only network. Also bare metal: Huawei laptop, Ryzen 5 3500U, 8 GB (QNX sees 7122 MiB), booted from USB, and the same image in QEMU (see *Bare metal and other RAM sizes*). |
-| Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2), static binaries |
-| Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and a C++ compiler (MSVC) for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests) |
+| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 USB image built in `..\qnx_amd_image` in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB) |
+| Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2); static binaries except `memgov-agent` (libsocket) and `memgov-identify` (libpci) |
+| Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and MSVC for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests), QEMU, Python 3 (AI advisor) |
 
-Without CMake: `cargo build --release --no-default-features --features microlp` builds the studio with
-a pure-Rust MILP solver instead of HiGHS (slower, same model).
+Without CMake, `cargo build --release --no-default-features --features microlp` builds the studio with
+a pure-Rust MILP solver instead of HiGHS (slower, same model); the manual-demo launcher does this.
 
-**Target access.** memgov must run as root (`prlimit()` on other processes and per-process `/proc` need it).
-The scripts use key-based SSH as `root` and as `qnxuser`. To install your key for root once:
+**Target access.** memgov must run as root (`prlimit()` on other processes and per-process `/proc`
+need it). The scripts use key-based SSH as `root` and as `qnxuser`. The QEMU and USB image already has
+both keys. For another target, install your key for root once:
 
 ```powershell
-scp ~/.ssh/id_ed25519.pub qnxuser@<vm-ip>:/tmp/root-key.pub
-ssh -t qnxuser@<vm-ip> "su root -c 'mkdir -p /data/home/root/.ssh && cat /tmp/root-key.pub >> /data/home/root/.ssh/authorized_keys && chmod 700 /data/home/root/.ssh && chmod 600 /data/home/root/.ssh/authorized_keys'"
+scp ~/.ssh/id_ed25519.pub qnxuser@<target>:/tmp/root-key.pub
+ssh -t qnxuser@<target> "su root -c 'mkdir -p /data/home/root/.ssh && cat /tmp/root-key.pub >> /data/home/root/.ssh/authorized_keys && chmod 700 /data/home/root/.ssh && chmod 600 /data/home/root/.ssh/authorized_keys'"
 ```
 
 **One command each**
 
 ```powershell
-scripts\deploy.ps1 -HostAddress <vm-ip>                 # build (qcc + cargo) and install on the VM
-scripts\demo.ps1 -Scenario both -HostAddress <vm-ip> -Open    # cockpit A/B, recorded, with the comparison report
-scripts\run-battery.ps1 -HostAddress <vm-ip> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
-scripts\test-memgov.ps1 -HostAddress <vm-ip>            # 48 integration checks over SSH
-scripts\ram-sweep.ps1 -Capacities 1024,768,640,512      # minimum guest RAM per strategy (reboots the VM per size)
+scripts\demo.ps1                                         # everything, on a private QEMU guest (see Quick start)
+scripts\qemu-target.ps1 start                            # just a QEMU guest; prints how to reach it
+scripts\deploy.ps1 -HostAddress <target>                 # build (qcc + cargo) and install on the target
+scripts\test-memgov.ps1 -HostAddress <target>            # 48 integration checks over SSH
+scripts\run-battery.ps1 -HostAddress <target> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
+scripts\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
+scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
 ```
 
-**Bare metal and other RAM sizes.** The same scripts run on a physical x86_64 PC booted from the QNX
-8.0 USB image built in `..\qnx_amd_image` (`.\flash.ps1` there). That image already has root and qnxuser
-key login, `/data/home/root` and `awk`, and announces itself as `qnx-amd.local`. Nothing limits the RAM.
+The target comes from `-HostAddress`, `$env:MEMGOV_TARGET` or `Host` in `qnx.local.json`. A QEMU guest
+started by `qemu-target.ps1` gets its own ssh config (port, pinned host key, identity), which the
+scripts pick up through `$env:MEMGOV_SSH_CONFIG`. A physical target booted from the USB image announces
+itself as `qnx-amd.local`:
 
 ```powershell
 ssh-keygen -R qnx-amd.local      # once after each reflash (new host key), then accept the new key:
@@ -343,32 +373,27 @@ scripts\test-memgov.ps1 -HostAddress qnx-amd.local -NoBuild
 scripts\run-battery.ps1 -HostAddress qnx-amd.local -NoBuild -NoDeploy
 ```
 
-The same image also runs in QEMU (`..\qnx_amd_image\qemu.ps1`, TCG, SSH forwarded to 127.0.0.1:22433). With an
-`~/.ssh/config` entry `Host qnx-qemu` (HostName 127.0.0.1, Port 22433), use `-HostAddress qnx-qemu`. Pass
-`-Port 22433` to run-battery.ps1, because memgov-studio sets the SSH port itself.
-
 Battery sizes are written for 1 GiB (`ram_scaling` in [scenarios/battery.json](scenarios/battery.json)).
-On a target with more RAM, every scenario marked `scale_with_ram` multiplies its size arguments, memgov's
-`leak.growth_mib` and its byte expectations by RAM / 1 GiB, so each load is the same share of RAM
-(x6.95 on a laptop where QNX sees 7122 MiB). The factor is saved in each session's `meta.json` (`ram`)
-and shown in the battery table. On the 1 GiB VM, and at the smaller sizes of the RAM sweep, the factor is
-1 and nothing changes. The OTA scenarios and `ram-contract` keep fixed sizes. On a large machine
-`ram-contract` passes trivially, so the 768 → 512 MiB capacity result needs the VM sweep.
-`test-memgov.ps1` sizes its grant reserve from the free RAM it measures, so the reclaim check works at any size.
+On a target with more RAM, every scenario marked `scale_with_ram` multiplies its size arguments,
+memgov's `leak.growth_mib` and its byte expectations by RAM / 1 GiB, so each load is the same share of
+RAM; the factor is saved in each session's `meta.json` (`ram`). The OTA scenarios and `ram-contract`
+keep fixed sizes, so on a large machine `ram-contract` passes trivially and the 768 → 512 MiB result
+needs the VM sweep.
 
 **Step by step**
 
 ```powershell
 scripts\build-qnx.ps1                                     # memgov, memgov-guard, memgovctl, workloads, target tests -> .build\qnx
 cd host\memgov-studio; $env:LIBCLANG_PATH='C:\Program Files\LLVM\bin'; cargo build --release; cd ..\..
-scripts\deploy.ps1 -HostAddress <vm-ip> -NoBuild
-ssh root@<vm-ip> "cd /data/home/root/memgov; (nohup ./memgov-guard -- ./memgov -c memgov-battery.conf > /tmp/memgov-guard.log 2>&1 < /dev/null &)"
-host\memgov-studio\target\release\memgov-studio.exe live --host <vm-ip> --advisor mock --record my-run --open
+scripts\deploy.ps1 -HostAddress <target> -NoBuild
+ssh root@<target> "cd /data/home/root/memgov; (nohup ./memgov-guard -- ./memgov -c memgov-battery.conf > /tmp/memgov-guard.log 2>&1 < /dev/null &)"
+host\memgov-studio\target\release\memgov-studio.exe live --host <target> --advisor mock --record my-run --open
 ```
 
 In the UI: inject faults from the fallback-ladder panel, run any scenario from the battery panel, and
 run the planner bench. On the target, `cat /dev/memgov` prints the status table, `memgovctl top`
-refreshes it, `memgovctl lease 3000 mode=test` holds the lease by hand, and `memgov -n` runs in dry-run.
+refreshes it, `memgovctl platform` says where it runs, `memgovctl lease 3000 mode=test` holds the lease
+by hand, and `memgov -n` runs in dry-run.
 
 **Record and replay.** `live --record <name>` (and every scenario) writes `sessions/<UTC>-<name>/`:
 `meta.json`; `stream.ndjson`, every record exactly as received; `system.csv` and `processes.csv` with
@@ -377,135 +402,120 @@ exact bytes and ns; `summary.json`; for scenarios also `scenario.json` and the w
 ```powershell
 memgov-studio replay docs\sessions\battery\cockpit-managed --speed 2 --open
 memgov-studio report docs\sessions\battery\cockpit-baseline docs\sessions\battery\cockpit-managed
+memgov-studio verify (Get-ChildItem docs\sessions\battery -Directory).FullName   # re-judge the archived runs from raw evidence
 memgov-studio optimize docs\sessions\battery\cockpit-managed           # what the planners would do, offline
 memgov-studio bench                                                    # planners on the preloaded synthetic cases
 memgov-studio plms config\memgov-battery.conf --session docs\sessions\battery\cockpit-managed
 ```
 
-## Repeatable cockpit benchmark
+`verify` reads each saved scenario definition, raw stream and final cluster log, checks the recorded
+enforcement mode, workload presence and run duration, then applies the scenario's expectations. A
+missing failure counter cannot satisfy a zero-failures expectation, and a sampling gap longer than three
+intervals makes a pressure duration unverifiable.
 
-On November 29 we ran two complete pairs on the 1 GiB QNX 8.0 x86_64 VM. Reversing the order
-gave a second measurement of the same workload. Each managed run spent 0 s at CRITICAL.
+**Repeatable A/B.** `scripts\run-battery.ps1 -Only cockpit -Repeat 4` rotates the mode order each round
+and writes `paired.json` with per-round percentages and the median, minimum and maximum within-round
+difference. The primary cockpit metric is the share of attempted frames delivered on time,
+`100 × (attempts − allocation failures − late frames) / attempts`.
 
-| Round and execution order | Baseline on time | Managed on time | Paired gain |
-|---|---:|---:|---:|
-| 1 · baseline then managed | 1,714 / 3,547 (48.32%) | 3,487 / 3,568 (97.73%) | +49.41 pp |
-| 2 · managed then baseline | 1,749 / 3,548 (49.30%) | 3,476 / 3,552 (97.86%) | +48.56 pp |
-
-Median gain on these two pairs was **48.99 percentage points**. The [four recordings and pair manifest](docs/sessions/cockpit-paired-2026-11-29.zip)
-contain the raw evidence needed by `verify`. After extraction, pass its four `sessions/` directories
-to Studio. The recordings were made with the benchmark changes in the working tree on top of
-`5a874cf`. The sample covers this VM and workload.
-
-Run the same 60-second workload twice per round on the project VM. The battery rotates the
-mode order each round. For two modes this gives baseline/managed, then managed/baseline.
-Each pair has its own two recordings. Allow roughly 2.5 minutes per cockpit pair.
-
-```powershell
-.\scripts\run-battery.ps1 -Only cockpit -Repeat 4 -HostAddress <vm-ip>
-```
-
-The primary metric is the percentage of **attempted frames delivered on time**:
-`100 × (attempts − allocation failures − late frames) / attempts`. The renderer counts these
-failure modes separately. Slots skipped when the renderer resynchronizes are outside this denominator.
-`paired.json` in the printed battery output directory contains the per-round percentages,
-session paths, and median/minimum/maximum **within-round** differences in percentage points.
-It also counts attempted and complete pairs. Failed policy checks remain visible even when
-their measurements are usable. An infrastructure or policy failure returns a nonzero exit status.
-Use `-Only slow-leak` to compare rules alone against the planner with the same procedure.
-
-Recheck the shipped QNX recordings offline after building Studio:
-
-```powershell
-$studio = '.\host\memgov-studio\target\release\memgov-studio.exe'
-$runs = (Get-ChildItem .\docs\sessions\battery -Directory).FullName
-& $studio verify @runs
-& $studio report .\docs\sessions\battery\fallback-drill-managed
-```
-
-`verify` reads each saved scenario definition, raw stream and final cluster log. It checks
-the recorded enforcement mode, workload presence and run duration before applying the managed
-scenario's expectations. Missing failure counters cannot satisfy a zero-failures expectation.
-For pressure-duration checks, a sampling gap longer than three advertised intervals makes the
-duration unverifiable. `report` shows both the workload's terminal frame count and the last
-count received by Studio, so a controller restart cannot silently shorten the reported result.
-Live recordings without a terminal log can still be inspected with `report`.
+**AI advisor experiments** (Python 3, optional `OPENAI_API_KEY`): `scripts\start-manual-qnx.ps1` and
+`scripts\start-manual-studio.ps1` ([manual demo](docs/manual-demo.md)), `scripts\run-multi-advisor.ps1`
+(three applications under one solver/OpenAI policy) and `scripts\benchmark-multi-advisor.ps1` (rules vs
+solver vs solver + OpenAI). Each one boots its own QEMU guest.
 
 ## Tests
 
 | Command | What it checks | Last result |
 |---|---|---|
-| `gcc -std=gnu11 tests\memgov_policy_test.c -o t.exe; .\t.exe` | Policy engine on the host: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback, budgets and grants, verified credit and headroom, the journal (torn slots, old format, restore rule) | `MEMGOV_POLICY_TEST_PASS` |
-| `.build\qnx\memgov_policy_test` on the target | The same tests built with qcc | `MEMGOV_POLICY_TEST_PASS` |
-| `cd host\memgov-studio; cargo test --release` | Simulation and grid, sustained growth and censored demand, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation, scenario expectations and mode variants, paired scheduling, factors and companion metrics, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, per-lifetime CPU, forecast error, archived-session verification, bench, recorder exactness | 45 passed, 1 diagnostic ignored |
-| `scripts\test-memgov.ps1 -HostAddress <vm-ip>` | On the VM over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed |
-| `scripts\build-host.ps1` | Builds memgov-supervisor, memgov-learn-report and the two tests below with MinGW gcc, then runs the tests | both pass |
-| `memgov_rules_test` (host and target) | Rule language: grammar and its limits, evaluation of every condition, shadow vs active, activation guard, cooldown, flapping and zero-credit demotion, ruleset file CRC | `MEMGOV_RULES_TEST_PASS` |
-| `memgov_agent_test` (host and target) | Strict JSON reader (good and malformed documents), knowledge-base CRC and damage, line splitter, Wilson bound, investigator on every cause and its determinism | `MEMGOV_AGENT_TEST_PASS` |
-| `scripts\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
+| `gcc -std=gnu11 tests\memgov_policy_test.c -o t.exe; .\t.exe` (and `.build\qnx\memgov_policy_test` on the target) | Policy engine: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback, budgets and grants, verified credit and headroom, the journal (torn slots, old format, restore rule) | `MEMGOV_POLICY_TEST_PASS` |
+| `scripts\build-host.ps1` (and the same tests on the target) | Rule language (grammar, evaluation, shadow vs active, activation guard, demotion, ruleset CRC); agent (strict JSON, knowledge-base CRC, investigator); target identification on probes recorded on the laptop and in QEMU | `MEMGOV_RULES_TEST_PASS`, `MEMGOV_AGENT_TEST_PASS`, `MEMGOV_PLATFORM_TEST_PASS` |
+| `cd host\memgov-studio; cargo test --release` | Simulation and grid, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation and the manual advisor, scenario expectations, paired scheduling, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, forecast error, archived-session verification, bench, recorder exactness | 61 passed, 1 diagnostic ignored |
+| `scripts\test-memgov.ps1 -HostAddress <target>` | On QNX over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed (VM, QEMU, laptop) |
+| `python tests\test_<name>.py` (13 files) | AI advisor: request/candidate contract, OpenAI shadow comparison, guarded live trials and rollback, multi-app coordination, benchmark grouping, power audit, manual Studio adapter | 151 passed |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
-| `scripts\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | see "Smallest RAM for the same work" |
+| `scripts\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | capacity table above |
+| `scripts\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
 
 What each one measures, how it could pass wrongly, and the guard against it:
 [docs/test-audit.md](docs/test-audit.md).
 
 ## Limitations
 
-- **The AI advisor is a slot, not an AI yet.** The protocol, deadline, overruling by the solver and the
-  fallback work and are tested with a mock that answers with the grid heuristic.
-- **Platform coverage.** Tested on one x86_64 VirtualBox VM. Not yet on QEMU or real hardware.
+- **The AI has not beaten the solver yet.** Every OpenAI proposal recorded so far was valid but no
+  better than the MILP plan, so none was applied. The ladder guarantees it cannot make things worse; it
+  has not yet shown that it makes them better.
 - **Shared memory is invisible to per-process accounting.** A process that leaks through `shm_open` +
   `MAP_SHARED` shows almost no private memory and `RLIMIT_DATA` does not cap it (verified with an 8 MiB
   cap: the leak kept growing). The class tier (`RLIMIT_FREEMEM`) does stop it, so background
   shared-memory leaks are contained; a critical or unmanaged one would not be (scenario `shm-gap`).
-- **Lowering a limit below usage.** The 8.0 docs say this should fail with `EINVAL`, but our build accepts it for `RLIMIT_DATA` and `RLIMIT_AS`. memgov relies on the observed behaviour (a freeze that blocks growth without reclaiming); on a build that refuses, the fallback is a cap at current usage.
-- **Freezing cannot reclaim memory.** A frozen process keeps what it holds. Only cooperative release (verified reclaim, libmemgov) or termination give memory back. A process that does not cooperate keeps the limits above and nothing more.
-- **What is credited.** Reclaim credit is the drop in a donor's private memory (QNX's `PRIVATE_MEM`), never what it claims; private memory is not total physical RAM, shared memory is not attributed to anyone and is never credited, and the grant is still limited by the free RAM sampled at that moment.
-- **The journal lives in RAM** (`/dev/shmem`): it survives a crash of memgov, not a reboot (after a reboot no limit is left). A process that exec'd after its last journal save is not recognized and keeps memgov's limit (fail closed).
-- **Timing on this VM.** VirtualBox wakes timers 2.5 ms late at p50 and 12–20 ms at p95 with nothing running (measured), so millisecond deadlines measure the VM. The minimum-RAM contract judges CPU per answer; end-to-end latency is reported, not judged. VirtualBox also backs guest RAM lazily, so the sweep touches most of the free RAM once after each boot before measuring.
-- **Simple, explainable models.** Demand is sustained linear growth plus a recurring peak; a random walk or a step is not forecast. The MILP uses 3 s time points and a 0.8 s limit; its plan is always re-scored second by second.
-- **Root.** memgov and memgov-guard need root. Processes memgov did not see start get their class within one 500 ms tick of exec.
-- **PLMS export is untested.** `plms` is not installed on our VM image, so the generated lines were not loaded by PLMS.
+- **Lowering a limit below usage.** The 8.0 docs say this should fail with `EINVAL`, but our build
+  accepts it for `RLIMIT_DATA` and `RLIMIT_AS`. memgov relies on the observed behaviour (a freeze that
+  blocks growth without reclaiming); on a build that refuses, the fallback is a cap at current usage.
+- **Freezing cannot reclaim memory.** A frozen process keeps what it holds. Only cooperative release
+  (verified reclaim, libmemgov) or termination give memory back.
+- **What is credited.** Reclaim credit is the drop in a donor's private memory (QNX's `PRIVATE_MEM`),
+  never what it claims; shared memory is not attributed to anyone and is never credited, and the grant
+  is still limited by the free RAM sampled at that moment.
+- **The journal lives in RAM** (`/dev/shmem`): it survives a crash of memgov, not a reboot (after a
+  reboot no limit is left). A process that exec'd after its last journal save is not recognized and
+  keeps memgov's limit (fail closed).
+- **Timing on VMs.** VirtualBox wakes timers 2.5 ms late at p50 and 12–20 ms at p95 with nothing
+  running, and QEMU TCG is an emulator, so millisecond deadlines there measure the hypervisor. The
+  minimum-RAM contract judges CPU per answer; end-to-end latency is reported, not judged.
+- **Simple, explainable models.** Demand is sustained linear growth plus a recurring peak; a random
+  walk or a step is not forecast. The MILP uses 3 s time points and a 0.8 s limit; its plan is always
+  re-scored second by second.
+- **Root.** memgov and memgov-guard need root. Processes memgov did not see start get their class
+  within one 500 ms tick of exec.
+- **PLMS export is untested.** `plms` is not in our images, so the generated lines were not loaded by PLMS.
 
 ## Repository layout
 
 ```
-src/memgov/        memgov (resource manager), memgov-guard, memgovctl, policy engine, /dev/memgov API
+src/memgov/        memgov (resource manager), memgov-guard, memgovctl, memgov-identify, policy engine, rules, /dev/memgov API
 src/libmemgov/     client library (header-only C)
-src/demo/          workloads: cluster, tile-service (elastic), nav-cache, mem-hog, memload, ota-verify (whole / stream / budget-aware)
-src/probes/        qnx_primitives_probe.c: the research probe behind docs/research.md
-src/agent/         memgov-agent (evidence, incidents, knowledge base, protocol endpoint), memgov_invest.h (investigator)
+src/agent/         memgov-agent (evidence, incidents, knowledge base, protocol endpoint) and its investigator
 src/supervisor/    memgov-supervisor (portable C11: QNX and Windows)
-src/common/        mg_json.h (bounded JSON), mg_util.h (atomic CRC files, time, lines)
+src/common/        bounded JSON, atomic CRC files, platform classification
 src/tools/         memgov-learn-report
+src/demo/          scenario workloads: cluster, tile-service, nav-cache, mem-hog, memload, ota-verify
+src/workloads/     C++ cache service (memory_workload) for the AI-advisor experiments
+src/probes/        qnx_primitives_probe.c: the research probe behind docs/research.md
 host/memgov-studio Rust host tool (web UI in web/index.html)
-config/            memgov policies (cockpit demo, scenario battery, minimum-RAM static/elastic, test fixtures)
+host/*.py          OpenAI advisor and its benchmarks
+config/            memgov policies (cockpit, battery, minimum-RAM static/elastic, learning, advisor labs, test fixtures)
 scenarios/         battery.json: the preloaded scenarios
-scripts/           build-qnx, deploy, demo, run-battery, ram-sweep, test-memgov (+ earlier workload scripts)
-tests/             memgov_policy_test.c (+ earlier workload tests)
-docs/              research, architecture, demo script, submission notes, sessions/ (recordings), img/
-docs/workload-lab.md  the earlier workload, cache, pool and AI-pipeline work (previous README)
+scripts/           build, deploy, demo, QEMU target, battery, RAM sweep, tests, learning runs, AI-advisor launchers
+tests/             C unit tests (host and target), C++ workload tests, Python AI-advisor tests, fixtures
+docs/              design, research, results, test audit, demo and submission notes; sessions/ and evidence/ hold the recordings
 ```
 
 ## Documentation
 
-- [docs/multi-app-benchmark.md](docs/multi-app-benchmark.md): Step 15's three-app repeated comparison under steady, burst and memory-pressure loads, plus a 10-minute run per mode. Run `scripts/benchmark-multi-advisor.ps1` to build, boot QEMU automatically and open the comparison charts.
-- [docs/multi-app-advisor.md](docs/multi-app-advisor.md): Step 16 joint solver/OpenAI control across three QNX applications, per-app RAM/cache bars, critical-app protection and whole-policy recovery. Run `scripts/run-multi-advisor.ps1` to build, boot an isolated VM and open the live view.
-- [docs/policy-benchmark.md](docs/policy-benchmark.md): Step 15 matched QNX rules/solver/OpenAI measurements, live browser dashboard, RAM/latency charts, API accounting, and explicit evidence limits.
-- [docs/live-advisor.md](docs/live-advisor.md): Step 14 solver-first live QNX control, asynchronous OpenAI proposals, guarded trials, rollback, and an updating local status page.
-- [docs/qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): Step 13 captured/recorded QNX comparison, shared Rust scoring, and the original 16-step roadmap; no proposed policy is applied by that command.
-- [docs/openai-shadow.md](docs/openai-shadow.md): one-shot OpenAI shadow requests, key setup, offline tests and audit reports; no policy application.
-- [docs/advisor-contract.md](docs/advisor-contract.md): offline AI request/candidate contract, strict validation and synthetic examples (no API calls or policy application).
-- [docs/cache-memgov.md](docs/cache-memgov.md): opt-in C++ cache budget/reclaim integration and standalone QNX tests.
-- [docs/research.md](docs/research.md): QNX 8.0 memory primitives verified on the target, the policy model, and the solver choice.
-- [docs/architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
-- [docs/platform.md](docs/platform.md): the agent, the supervisor, deployment configurations A–D, evidence, the knowledge base, rule learning and verification, AI consultation, the safety analysis and the status of each part.
-- [docs/protocol.md](docs/protocol.md): the target–supervisor protocol (mgp/1): framing, sequence numbers, idempotency, fenced leases, timeouts, backpressure, reconciliation.
-- [docs/experiments.md](docs/experiments.md): learning experiments on bare metal (modes plain, rules, A–F), exact values.
-- [docs/demo-script.md](docs/demo-script.md): the video script (under 3 minutes).
-- [docs/submission.md](docs/submission.md): Devpost category, judging criteria, requirements checklist and self-assessment.
-- [docs/test-audit.md](docs/test-audit.md): every test and benchmark, what it measures, and the findings that changed a measurement.
-- [docs/sessions/](docs/sessions/): recorded sessions of the battery, the capacity sweep, reports, bench, PLMS export.
+**Design and research**
+- [architecture.md](docs/architecture.md): design, fallback ladder, lease, memgov-guard, MILP formulation, advisor protocol, API.
+- [research.md](docs/research.md): QNX 8.0 memory primitives verified on the target, the policy model, the solver choice.
+- [platform.md](docs/platform.md): the agent and the supervisor, deployment configurations, evidence, knowledge base, rule learning and verification, safety analysis.
+- [protocol.md](docs/protocol.md): the target–supervisor protocol (mgp/1): framing, sequence numbers, idempotency, fenced leases, timeouts, backpressure, reconciliation.
+
+**Results and tests**
+- [test-audit.md](docs/test-audit.md): every test and benchmark, what it measures, and the findings that changed a measurement.
+- [experiments.md](docs/experiments.md): learning experiments on bare metal (modes plain, rules, A–F).
+- [sessions/](docs/sessions/): recordings of the battery, the capacity sweep, bare metal and QEMU, reports, bench, PLMS export.
+
+**AI advisor (OpenAI)**
+- [advisor-contract.md](docs/advisor-contract.md): request and candidate contract, strict validation.
+- [openai-shadow.md](docs/openai-shadow.md): one-shot shadow requests, key setup, audit reports.
+- [qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): proposals compared on measured QNX snapshots with the shared Rust scoring.
+- [live-advisor.md](docs/live-advisor.md): solver-first live control with guarded OpenAI trials and rollback.
+- [multi-app-advisor.md](docs/multi-app-advisor.md): one solver/OpenAI policy across three QNX applications.
+- [policy-benchmark.md](docs/policy-benchmark.md), [multi-app-benchmark.md](docs/multi-app-benchmark.md), [stability-validation.md](docs/stability-validation.md): matched rules / solver / OpenAI comparisons, soak runs and their open issues.
+- [memory-control-verification.md](docs/memory-control-verification.md), [cache-memgov.md](docs/cache-memgov.md): budgets and verified reclaim checked from the C++ cache service.
+- [manual-demo.md](docs/manual-demo.md): interactive QNX session with the live Studio view and Ask AI once.
+
+**Demo and submission**
+- [demo-script.md](docs/demo-script.md): the video script (under 3 minutes).
+- [submission.md](docs/submission.md): Devpost category, judging criteria, requirements checklist.
 
 ## License
 
