@@ -57,8 +57,6 @@ validations. Original artifacts and existing VM setup are retained.
 To recheck a completed run without booting a guest, run the same Python interpreter
 with `scripts/verify-memory-control.py --analyze <printed-run-directory>`.
 
-Suggested commit message: `test: add standalone QEMU verification for memory budgets and reclaim`
-
 ## Local observation, 2026-12-01
 
 Run directory: `measurements/step9/20261201-233836-937f8d`. The launcher built all

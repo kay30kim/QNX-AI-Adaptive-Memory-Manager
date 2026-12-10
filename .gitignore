@@ -2,7 +2,5 @@
 qnx.local.json
 __pycache__/
 measurements/
-menus/ratatui/target/
-menus/bin/
 /sessions/
 host/memgov-studio/target/

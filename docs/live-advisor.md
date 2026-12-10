@@ -28,14 +28,11 @@ seconds. Prerequisites are the same local Python, Rust, QNX SDP, QEMU and siblin
 --live-cache` with an 8 MiB cache ceiling and 50 scheduled requests/second.
 
 1. Find the printed **`Live view: ...\status.html`** path and open that file in a
-   browser while the script is running. No menu key is required.
+   browser while the script is running.
 2. The page refreshes every two seconds: actual guest RAM use, current control
    state, confirmed applications, rejected candidates and rollback events.
 3. At the end, inspect `report.json` and `events.ndjson` in the same folder. The
    page stops refreshing and clearly labels the saved result.
-
-The original menu's `L`, `M` and `A` retain their documented meanings. The Step 14
-view is opened through this launcher, not those older dashboard keys.
 
 By default there is **at most one billable API request** in a run, with no retries.
 No key is needed for `-NoApi` or `-FaultDrill`. `-MaxApiRequests 1..6` explicitly

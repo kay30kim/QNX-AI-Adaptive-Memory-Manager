@@ -13,8 +13,6 @@ $Root = Split-Path $PSScriptRoot -Parent
 $HostAddress = Resolve-VmAddress $Root $HostAddress
 $Studio = Join-Path $Root 'host\memgov-studio\target\release\memgov-studio.exe'
 
-$busy = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'qnx-menu-*' }
-if ($busy) { throw "A QNX menu is open ($($busy.ProcessName -join ', ')); close it so the battery has the VM to itself." }
 if (-not $NoDeploy) {
     $deployArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'deploy.ps1'), '-HostAddress', $HostAddress)
     if ($NoBuild) { $deployArgs += '-NoBuild' }

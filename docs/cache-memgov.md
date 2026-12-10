@@ -7,35 +7,7 @@ it does not call an AI API or request extra grants for itself.
 
 ## Verify from Windows
 
-### Watch live bars in the PowerShell dashboard
-
-1. From the repository directory run `powershell -ExecutionPolicy Bypass -File .\menu.ps1`.
-2. Widen the terminal to at least 100 columns (150+ recommended).
-3. Type **L**, then **Enter**. Building and booting takes a moment. This launches
-   an isolated QNX/QEMU test, so the configured SSH VM may remain off.
-4. Watch the middle panel: fixed cache, absent governor, budget reduction,
-   reclaim and disconnect run in sequence. Bars show capacity/configured maximum
-   and owned payload/configured maximum. Progress, hit ratio and released payload
-   update during execution. These are real application counters, not simulated bars.
-5. **M + Enter** returns to host/guest memory; **A + Enter** shows saved offline AI
-   results; **L + Enter** reopens the running demo or starts another after it ends.
-   **K + Enter** stops the task; **Q + Enter** closes the dashboard.
-
-The fixed-run peak is compared with each managed run only after matching completed
-request sequences and result checksums. While running, comparison remains pending.
-Released bytes are cumulative client payload counts, not independently verified
-QNX RAM savings; the final integration report checks verified reclamation.
-No sample for more than two seconds while running is marked `STALE`. Final values
-remain visible with their completion state and test exit code.
-
-This view runs the dedicated five-case lab, not whichever unrelated numbered
-program is selected. AI is not connected. Existing `A` charts are still saved
-results. The native Rust/C++ front ends have not gained a dedicated bar view;
-use the PowerShell dashboard for these instructions.
-
-For live text output without the dashboard, append `-Live` to the command below.
-
-### Run the checks without the dashboard
+### Run the checks
 
 From the repository directory, run:
 
@@ -43,7 +15,7 @@ From the repository directory, run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-cache-memgov.ps1
 ```
 
-No manual VM startup or dashboard key presses are needed. The launcher builds the
+No manual VM startup is needed. The launcher builds the
 programs, starts a diskless QNX/QEMU guest, runs the cases and stops that guest.
 It uses the same Python/SDP/QEMU and sibling boot-template prerequisites as
 [memory-control-verification.md](memory-control-verification.md). Open the printed
@@ -105,8 +77,6 @@ Dynamic mode rejects `--metrics-csv`, whose existing rows assume one fixed cache
 capacity, and `--trace-only`. Ordinary modes and their existing CSV remain intact.
 Live dashboard visualization and a dynamic-capacity CSV schema are separate work.
 
-Suggested commit message: `feat: connect C++ cache to memgov budgets and verified reclaim`
-
 ## Validation evidence
 
 The local integration run `measurements/cache-memgov/20261201-235917-c66f4e`
@@ -117,9 +87,4 @@ result checksums. This verifies correctness and reclamation, not a latency or
 minimum-RAM benchmark. The existing workload suite also passed all 48 QNX cases.
 
 The live run `measurements/cache-memgov/20261202-215109-5beb49` passed 17 checks,
-including periodic live samples and all five completion records. Its 105 progress
-records can be replayed through the dashboard parser with:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tests\test_cache_live.ps1 -LogPath .\measurements\cache-memgov\20261202-215109-5beb49\guest.log
-```
+including periodic live samples and all five completion records.
