@@ -45,7 +45,7 @@ s=s.replace("/home/qnxuser:/bin/sh","/persist/home:/bin/sh")
 # The hackathon repo (memgov) runs as root from /data/home/root/memgov; root's files stay apart from qnxuser's home.
 assert s.count("root:x:0:0:Superuser:/root:/bin/sh")==1
 s=s.replace("root:x:0:0:Superuser:/root:/bin/sh","root:x:0:0:Superuser:/data/home/root:/bin/sh")
-# QEMU q35 exposes its disk through AHCI. The Huawei target has no AHCI controller, and the NVMe driver stays out.
+# QEMU q35 exposes its disk through AHCI. The AMD laptop target has no AHCI controller, and the NVMe driver stays out.
 assert s.count("    devb-umass cam pnp dos exe=all disk name=umass\n")==1
 s=s.replace("    devb-umass cam pnp dos exe=all disk name=umass\n","    devb-umass cam pnp dos exe=all disk name=umass\n    display_msg \"Starting devb-ahci ...\"\n    devb-ahci\n")
 s=s.replace("    dhcpcd -bqq","    ksh /proc/boot/runtime.sh\n    dhcpcd -bqq\n    mdnsd &")

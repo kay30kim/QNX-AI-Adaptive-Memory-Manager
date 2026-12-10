@@ -5,7 +5,7 @@
  *
  * Two kinds of input, never mixed up:
  *   live captures   tests/fixtures/platform/live-*.json: the exact output of memgov-identify on a
- *                   real target (QEMU guest, Huawei laptop), recorded on the date in the name
+ *                   real target (QEMU guest, AMD bare-metal laptop), recorded on the date in the name
  *   synthetic cases built below in code: ambiguous and conflicting evidence that no available
  *                   machine produces (another hypervisor, a hidden hypervisor bit, no PCI server...)
  * Legacy: a memgov hello from before the platform report must still parse, with no platform.
@@ -68,7 +68,7 @@ static void bare_like(mgp_evidence *e) {
 }
 
 static void live_fixtures(const char *dir) {
-    const char *names[] = { "live-qemu-tcg-epyc-2026-12-09.json", "live-huawei-ryzen-2026-12-09.json" };
+    const char *names[] = { "live-qemu-tcg-epyc-2026-12-09.json", "live-amd-ryzen-2026-12-09.json" };
     const int want[] = { MGP_QEMU, MGP_BAREMETAL };
     for (int i = 0; i < 2; ++i) {
         char path[512];

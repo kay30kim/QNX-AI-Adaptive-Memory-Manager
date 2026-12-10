@@ -1,6 +1,6 @@
-# Bare metal: Huawei laptop, 2026-12-09
+# Bare metal: AMD laptop, 2026-12-09
 
-**Target.** Huawei laptop: AMD Ryzen 5 3500U (4 cores / 8 threads), 8 GB. QNX sees 7122 MiB
+**Target.** A laptop with an AMD Ryzen 5 3500U (4 cores / 8 threads), 8 GB. QNX sees 7122 MiB
 (7,468,675,072 B). QNX OS 8.0.0 boots from a USB stick built in `..\qnx_amd_image` (image SHA-256
 193b4512...35c3) and runs from RAM. Networking is USB Ethernet (ASIX AX88772C), and the target is reached as
 `qnx-amd.local`. No RAM limit is set.

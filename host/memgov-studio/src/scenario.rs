@@ -513,7 +513,7 @@ mod tests {
         for name in ["ota-footprint", "ota-budget", "ram-contract"] {
             assert_eq!(ram_scale(&b, find(&b, name).unwrap(), 7122 * mib), 1.0, "{name}");
         }
-        // the Huawei: 7122 MiB
+        // the bare-metal AMD laptop: 7122 MiB
         let k = ram_scale(&b, cockpit, 7122 * mib);
         assert_eq!(k, 6.95);
         let s = scale_scenario(&b, cockpit, k);

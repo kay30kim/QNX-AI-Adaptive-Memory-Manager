@@ -15,7 +15,7 @@ Every number in this document is an exact value computed from memgov's own telem
 
 | | |
 |---|---|
-| Target | bare metal: Huawei laptop, Ryzen 5 3500U, QNX OS 8.0.0 booted from USB, 7122 MiB visible to QNX (`qnx-amd.local`) |
+| Target | bare metal: AMD Ryzen 5 3500U laptop, QNX OS 8.0.0 booted from USB, 7122 MiB visible to QNX (`qnx-amd.local`) |
 | PC | Windows 11, same LAN; the supervisor is built with MinGW gcc 16.1 |
 | memgov policy | [`config/memgov-learned.conf`](../config/memgov-learned.conf): LOW below 25 % free (exit 30 %), CRITICAL below 12 % (exit 15 %); the tile services have a 16 MiB budget and run on grants |
 | Workload | [`scripts/target/burst-scenario.sh`](../scripts/target/burst-scenario.sh), described below |

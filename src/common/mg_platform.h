@@ -14,7 +14,7 @@
  *            server from its own table. The probe never reads PCI configuration space, because
  *            libpci does those reads in the calling process through the hardware module, and a
  *            reader that dies there can leave every later configuration read on the machine
- *            spinning (observed on the Huawei target on 2026-12-09 with an earlier version of
+ *            spinning (observed on the AMD bare-metal target on 2026-12-09 with an earlier version of
  *            this probe).
  *   syspage  the CPU name and count the startup program recorded in the system page
  *

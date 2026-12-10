@@ -58,7 +58,7 @@ after re-checking its serial number and size, and accepts the write only if the 
 
 ## Results
 
-The recorded image (465 MiB, SHA-256 `193b45128ac4…`) booted on a Huawei laptop (Ryzen 5 3500U, 7122 MiB
+The recorded image (465 MiB, SHA-256 `193b45128ac4…`) booted on a bare-metal AMD laptop (Ryzen 5 3500U, 7122 MiB
 visible to QNX) and in QEMU. On both, memgov passed 48/48 integration checks and the cockpit A/B; on
 the laptop all 10 battery scenarios also passed (see the [README](../README.md#bare-metal-and-qemu)).
 

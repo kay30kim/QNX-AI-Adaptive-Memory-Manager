@@ -67,9 +67,9 @@ The development host's Wi-Fi profile was not embedded. The QNX 8.0 package catal
 
 The ELF audit inspected 188 packed objects with all DT_NEEDED names present. QEMU runs with the e1000e and vmxnet3 NIC models obtained DHCP leases. A real SSH login as qnxuser with the development host's id_ed25519 succeeded through a host port forward. SCP uploaded artifacts/minimal, and the remote run returned 0. See logs/qemu-ssh-e1000e.txt, logs/qemu-ssh-vmxnet3.txt and their -client.txt transcripts. QEMU's legacy e1000 model never obtained a lease, which explains the earlier off-host failure. In logs/qemu-mdns-e1000e.txt, mdnsd restarts automatically after the lease. An mDNS answer could not be observed through QEMU user networking, which carries no multicast, so qnx-amd.local resolution still needs a physical LAN check.
 
-## First physical boot (Huawei, 2026-12-09)
+## First physical boot (AMD laptop, 2026-12-09)
 
-The Huawei firmware reported "boot fail" until Secure Boot was disabled. QNX then booted to a black panel. It obtained an address by DHCP through an ASIX AX88772C adapter (devs-axe). It accepted the operator's SSH key as qnxuser. The verified inventory is in docs/hardware_compatibility.md and logs/huawei-hwinfo-20261209.txt.
+The laptop firmware reported "boot fail" until Secure Boot was disabled. QNX then booted to a black panel. It obtained an address by DHCP through an ASIX AX88772C adapter (devs-axe). It accepted the operator's SSH key as qnxuser. The verified inventory is in [hardware-compatibility.md](hardware-compatibility.md) and in a hardware log (logs/, not committed).
 
 Two defects surfaced, and both are fixed in the image built afterwards:
 
@@ -89,15 +89,15 @@ The image runs the memgov repository without changes to that repository's script
 - sshd allows root with the operator key only (PermitRootLogin prohibit-password, AllowUsers qnxuser root). Passwords stay refused.
 - root's home is /data/home/root, an IFS link to /persist/root (mode 700). /data/home/qnxuser links to qnxuser's home /persist/home.
 - /usr/bin/awk is packaged (test-memgov.ps1 parses pidin -F output with it). Every other command the repo runs on the target (nohup, sleep, slay, pidin, grep, ln, chmod, tail, /tmp) was already present.
-- devb-ahci starts after devb-umass, and the storage script mounts the first of /dev/umass0t179 or /dev/hd0t179. In QEMU the image attached as a SATA disk therefore gets its persistent /persist. The Huawei has no SATA controller (PCI class 01/06 is absent from logs/huawei-hwinfo-20261209.txt), and NVMe stays without a driver.
-- No memory limit is set: QNX uses all RAM the firmware reports (7122 MB on the Huawei).
+- devb-ahci starts after devb-umass, and the storage script mounts the first of /dev/umass0t179 or /dev/hd0t179. In QEMU the image attached as a SATA disk therefore gets its persistent /persist. The AMD laptop has no SATA controller (PCI class 01/06 is absent from its hardware log), and NVMe stays without a driver.
+- No memory limit is set: QNX uses all RAM the firmware reports (7122 MB on the AMD laptop).
 
 The ELF audit inspected 192 packed objects with all DT_NEEDED names present. scripts/virtual_ssh_test.py e1000e 22431 ahci booted the image in QEMU from the SATA disk. Key logins as qnxuser and root with the repo's ssh options (MACs=hmac-sha2-512) succeeded. /persist was mounted from /dev/hd0t179, mkdir -p /data/home/root/memgov succeeded, awk ran, and pidin -F '%a %N' | awk found sshd.
 
 ## memgov on the target (2026-12-09)
 
 The memgov repository ran unchanged against this image. The changes for larger RAM are in the memgov sources.
-- On the Huawei, scripts\deploy.ps1 and scripts\test-memgov.ps1 passed 48 of 48 checks. scripts\run-battery.ps1 passed all 10 scenarios (12 judged runs) with sizes scaled x6.95. In the cockpit A/B, the cluster lost 1,733 of 3,600 frames to memory without enforcement and none with memgov.
+- On the AMD laptop, scripts\deploy.ps1 and scripts\test-memgov.ps1 passed 48 of 48 checks. scripts\run-battery.ps1 passed all 10 scenarios (12 judged runs) with sizes scaled x6.95. In the cockpit A/B, the cluster lost 1,733 of 3,600 frames to memory without enforcement and none with memgov.
 - qemu.ps1 booted the same image in QEMU (TCG, 2048 MiB, /persist on /dev/hd0t179). There, 48 of 48 checks passed, and the cockpit A/B went from 1,576 frames lost to none.
 - Windows Hypervisor Platform (WHPX) did not boot the image on the development host. With the default CPU, QNX printed nothing after the UEFI loader started. With -cpu max, OVMF faulted in PlatformPei. QEMU therefore runs with TCG.
 
@@ -105,7 +105,7 @@ flash.ps1 writes the image in one step. It selects the only USB disk that is nei
 
 ## Final medium
 
-The final image is artifacts/disk.img, 487587840 bytes (465 MiB). SHA-256 is 193b45128ac4614f23b040f938b51300de0d240b4e62efa52864dac2b2d835c3. The FAT32 ESP occupies 64 MiB from offset 1 MiB. The QNX6 data volume occupies 400 MiB from offset 65 MiB. The EFI executable is 16590336 bytes. flash.ps1 wrote it to the Kingston stick, and the full raw-device readback matched; see logs/flash-20261209-031228.txt. Earlier images: logs/flash-20261209-024401.txt (a85d02045fcb..., first verified SSH and mDNS on the Huawei), logs/flash-20261209-011433.txt (4824215048be..., first physical boot) and logs/flash-20261209-004444.txt (c19125073bf2...). No Windows boot configuration or firmware entries were changed.
+The final image is artifacts/disk.img, 487587840 bytes (465 MiB). SHA-256 is 193b45128ac4614f23b040f938b51300de0d240b4e62efa52864dac2b2d835c3. The FAT32 ESP occupies 64 MiB from offset 1 MiB. The QNX6 data volume occupies 400 MiB from offset 65 MiB. The EFI executable is 16590336 bytes. flash.ps1 wrote it to the Kingston stick, and the full raw-device readback matched; see logs/flash-20261209-031228.txt. Earlier images: logs/flash-20261209-024401.txt (a85d02045fcb..., first verified SSH and mDNS on the AMD laptop), logs/flash-20261209-011433.txt (4824215048be..., first physical boot) and logs/flash-20261209-004444.txt (c19125073bf2...). No Windows boot configuration or firmware entries were changed.
 
 QEMU limits: attached as usb-storage, the image boots, but QNX's devb-umass never sees QEMU's USB disk, so /persist is missing and sshd uses a temporary host key; attach it as a SATA disk (the ahci mode of virtual_ssh_test.py) for a persistent /persist. User-mode networking carries no multicast, so qnx-amd.local resolves only on a physical LAN; in QEMU use the forwarded port.
 

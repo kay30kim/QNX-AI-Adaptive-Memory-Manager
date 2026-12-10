@@ -115,7 +115,7 @@ On a physical Ryzen 5 3500U laptop booted from a QNX 8.0 USB image (QNX sees 712
 binaries and scripts passed **48/48 integration checks and 10/10 battery scenarios** (12 judged runs).
 The pressure scenarios scale their sizes with RAM (x6.95). In the cockpit A/B the cluster lost **1,733
 of 3,600** frames to memory without enforcement and **0** with memgov, time at CRITICAL fell from 33.0 s
-to 0, and no frame was late in either run ([evidence](docs/sessions/baremetal-huawei/)). The same image
+to 0, and no frame was late in either run ([evidence](docs/sessions/baremetal-amd/)). The same image
 in QEMU (2 GiB, x1.99) also passed 48/48, and its cockpit A/B lost 1,576 frames without memgov and 0 with
 it ([evidence](docs/sessions/qemu-usb-image/)). memgov records where it runs in every session
 (`memgov-identify`: CPUID hypervisor bit and signature, PCI IDs, RAM).
@@ -371,7 +371,7 @@ it may explain an incident, ask for typed probes and propose rules, nothing else
 | | |
 |---|---|
 | QNX | QNX OS 8.0.0 (build 2026/10/30), x86_64 |
-| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 image built from [image/](image/) in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB); QNX 8.0 `aarch64le` in QEMU (`virt`, two emulated Cortex-A57, 2 GiB) from [image/qemu-aarch64/](image/qemu-aarch64/) |
+| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 image built from [image/](image/) in QEMU (TCG, 2 GiB) and on a bare-metal AMD laptop (Ryzen 5 3500U, QNX sees 7122 MiB); QNX 8.0 `aarch64le` in QEMU (`virt`, two emulated Cortex-A57, 2 GiB) from [image/qemu-aarch64/](image/qemu-aarch64/) |
 | Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2), also `-Vgcc_ntoaarch64le` for Arm; static binaries except `memgov-agent` (libsocket) and `memgov-identify` (libpci) |
 | Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and MSVC for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests), QEMU, Python 3 (AI advisor) |
 
