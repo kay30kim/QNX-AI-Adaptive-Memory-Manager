@@ -16,53 +16,8 @@ sys.path.insert(0, str(ROOT/'host'))
 import advisor_contract as contract
 import qnx_shadow_compare as compare
 from live_advisor import Controller, command_for
-from qemu_serial import SerialGuest
+from advisor_guest import SerialGuest, build_guest
 
-# Dedicated QEMU UART, not an interactive terminal. QNX's 8250 driver leaves
-# the hardware FIFOs disabled unless -t/-T are supplied. Enable receive FIFO
-# at the first byte and batch transmit interrupts, instead of overflowing a
-# one-byte receiver / interrupting the guest for every telemetry byte.
-# See QNX SDP 8.0 Utilities Reference: devc-ser8250 and devc-* options.
-# COM1 belongs to the boot/kernel debug callout. Use COM2 exclusively for
-# control; its first driver instance is still named /dev/ser1.
-# Allow a bounded burst of control frames while command replies wait for output.
-# The default 2 KiB driver input queue can truncate such a burst mid-command.
-SERIAL_DRIVER = 'devc-ser8250 -E -S -F -b 115200 -I 8192 -t 1 -T 14 -u 1 2f8,3'
-
-
-def build_guest(out, seconds, commands=None, extra_files=None):
-    vm = ROOT.parent/'qnx-hello-vm'
-    sdk = Path(json.loads((ROOT/'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
-    commands = commands if commands is not None else ['#!/bin/sh', SERIAL_DRIVER, 'waitfor /dev/ser1 10',
-                '/proc/boot/memgov_policy_test > /dev/shmem/policy-test.log 2>&1',
-                'echo POLICY_EXIT=$? > /dev/shmem/policy-exit.log',
-                '/proc/boot/memgov -c /proc/boot/memgov-live.conf -s /dev/shmem/state > /dev/shmem/memgov.log 2>&1 &',
-                'sleep 2',
-                '/proc/boot/memgovctl stream 1000 --commands --serial-raw < /dev/ser1 > /dev/ser1 2>&1 &',
-                'sleep 1',
-                f'/proc/boot/memory_workload --mode cache --memgov --live-cache --bytes 65536 --pool-blocks 128 --cache-bytes 8388608 --keys 128 --requests {seconds*50+1500} --interval-ms 20 > /dev/shmem/workload.log 2>&1',
-                'echo WORKLOAD_EXIT=$? >> /dev/shmem/workload.log', 'sleep 20']
-    (out/'live.sh').write_text('\n'.join(commands)+'\n',encoding='ascii',newline='\n')
-    base = (vm/'output/build/ifs.build').read_text()
-    if base.count('/proc/boot/hello\n') != 1:
-        raise ValueError('Unsupported boot template')
-    base = base.replace('/proc/boot/hello\n','/proc/boot/sh /proc/boot/live.sh\n',1)
-    # Do not launch the interactive startup script after the dedicated experiment.
-    base = base.replace('    /proc/boot/startup.sh','    waitfor /dev/shmem/never-start-another-service 3600')
-    files = {name:ROOT/'.build/qnx'/name for name in ('memgov','memgovctl','memory_workload','memgov_policy_test')}
-    files.update({'live.sh':out/'live.sh','memgov-live.conf':ROOT/'config/memgov-live.conf'})
-    files.update(extra_files or {})
-    for name, path in files.items():
-        if not path.is_file():
-            raise ValueError(f'Missing binary: {name}')
-        base += f'\n[uid=0 gid=0 perms=0755] /proc/boot/{name}={path.as_posix()}\n'
-    (out/'live.build').write_text(base,encoding='ascii')
-    target = sdk.parent/'target/qnx'
-    batch = (f'@echo off\ncall "{sdk}" >nul\n@echo off\nif errorlevel 1 exit /b 1\ncd /d "{vm}"\n'
-             f'set "MKFS_PATH={target}/x86_64;{target}/x86_64/boot/sys;{target};."\nset "PROCESSOR=x86_64"\n'
-             f'mkifs -o "{out}" "{out / "live.build"}" "{out / "live.bin"}"\nexit /b %errorlevel%\n')
-    (out/'build.cmd').write_text(batch,encoding='ascii')
-    subprocess.run(['cmd','/d','/c',str(out/'build.cmd')],env=compare.without_key(),check=True)
 
 
 def run(args):

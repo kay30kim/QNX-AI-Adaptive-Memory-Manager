@@ -8,7 +8,7 @@ Every claim below has one or more of these sources:
 
 - **Doc:** the official QNX SDP 8.0 documentation (linked inline and in [Sources](#sources)).
 - **Header:** the SDP 8.0 headers installed with the SDK (`target/qnx/usr/include`).
-- **Verified:** measured on our target with [`src/probes/qnx_primitives_probe.c`](../src/probes/qnx_primitives_probe.c).
+- **Verified:** measured on our target with [`tools/research/qnx_primitives_probe.c`](../tools/research/qnx_primitives_probe.c).
   - Target: QNX 8.0.0 (build 2026/10/30), x86_64, VirtualBox VM with 1 GiB of RAM.
   - User: `qnxuser` (uid 1000, not root).
   - Raw output: [evidence/qnx-primitives-probe-2026-11-29.log](evidence/qnx-primitives-probe-2026-11-29.log).

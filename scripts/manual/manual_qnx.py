@@ -17,6 +17,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'host'))
 from recording_io import publish
+import qnx_ifs
 
 BASE = ROOT / '.build/manual-qnx'
 SESSION = BASE / 'session.json'
@@ -185,12 +186,8 @@ on -d -t /dev/ser1 ksh -l
 
 
 def build_image(out, identity, host_key):
-    vm = ROOT.parent / 'qnx-hello-vm'
-    config = json.loads((ROOT / 'qnx.local.json').read_text(encoding='utf-8-sig'))
-    sdk = Path(config['SdkEnv'])
-    require(sdk.is_file(), 'QNX SDP environment script is missing')
-    base = (vm / 'output/build/ifs.build').read_text(encoding='utf-8')
-    require(base.count('/proc/boot/hello\n') == 1, 'Unsupported IFS template')
+    vm = qnx_ifs.VM
+    base = qnx_ifs.template()
     require(base.count('startup.sh=output/build/startup.sh') == 1, 'Unsupported startup mapping')
     # These are copied generated files. Neither the sibling image nor disk is edited.
     startup = transform_startup((vm / 'output/build/startup.sh').read_text(encoding='utf-8'))
@@ -284,17 +281,7 @@ echo "Manual applications stopped. Start fresh commands for the next comparison.
     base = base.replace('/proc/boot/hello\n', '# Applications are started manually.\n', 1)
     base = base.replace('startup.sh=output/build/startup.sh', 'startup.sh=' + (out / 'startup.sh').as_posix())
     base = base.replace('[image=20m]', '[image=96m]')
-    for name, (path, permissions) in files.items():
-        require(path.is_file(), 'Missing manual guest input: ' + name)
-        base += f'\n[uid=0 gid=0 perms={permissions}] /proc/boot/{name}={path.as_posix()}\n'
-    (out / 'manual.build').write_text(base, encoding='ascii', newline='\n')
-    target = sdk.parent / 'target/qnx'
-    batch = (f'@echo off\ncall "{sdk}" >nul\n@echo off\nif errorlevel 1 exit /b 1\n'
-             f'cd /d "{vm}"\nset "MKFS_PATH={target}/x86_64;{target}/x86_64/boot/sys;{target};."\n'
-             f'set "PROCESSOR=x86_64"\nmkifs -o "{out}" "{out / "manual.build"}" "{out / "manual.bin"}"\nexit /b %errorlevel%\n')
-    (out / 'build.cmd').write_text(batch, encoding='ascii')
-    subprocess.run(['cmd', '/d', '/c', str(out / 'build.cmd')], check=True,
-                   env={k:v for k,v in os.environ.items() if k != 'OPENAI_API_KEY'})
+    qnx_ifs.build(out, 'manual', files, base=base, interactive=True)
     return vm / 'output/disk-qemu.vmdk'
 
 

@@ -137,7 +137,7 @@ binaries and the same open-loop work: 750 requests, and the same answers in all 
 per service). One contract judges them all: every request answered, mean CPU per answer at most 0.5 ms
 (a cache miss costs about 4 ms), no frame lost to memory, never CRITICAL, nothing killed, no reclaim
 credited beyond what was released. For each size the VM was reconfigured and rebooted
-(`scripts\ram-sweep.ps1`), with two counterbalanced rounds.
+(`tools\experiments\ram-sweep.ps1`), with two counterbalanced rounds.
 
 | Guest RAM (QNX reports) | plain QNX (memgov observes) | fixed budgets for each peak | memgov grants + verified reclaim |
 |---|---|---|---|
@@ -391,11 +391,11 @@ ssh -t qnxuser@<target> "su root -c 'mkdir -p /data/home/root/.ssh && cat /tmp/r
 
 ```powershell
 scripts\demo.ps1                                         # everything, on a private QEMU guest (see Quick start)
-scripts\qemu-target.ps1 start                            # just a QEMU guest; prints how to reach it
+scripts\target.ps1 start                            # just a QEMU guest; prints how to reach it
 scripts\deploy.ps1 -HostAddress <target>                 # build (qcc + cargo) and install on the target
 scripts\test-memgov.ps1 -HostAddress <target>            # 48 integration checks over SSH
 scripts\run-battery.ps1 -HostAddress <target> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
-scripts\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
+tools\experiments\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
 scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
 scripts\build-qnx.ps1 -Arch aarch64le                    # the target programs for 64-bit Arm -> .build\qnx-aarch64le
 image\build-image.ps1 -Build -Validate                   # the QNX boot image from the BSP (image/README.md)
@@ -405,7 +405,7 @@ image\qemu-aarch64\build.ps1; image\qemu-aarch64\run.ps1 start; image\qemu-aarch
 `deploy.ps1` and `test-memgov.ps1` take `-Arch aarch64le` for an Arm target.
 
 The target comes from `-HostAddress`, `$env:MEMGOV_TARGET` or `Host` in `qnx.local.json`. A QEMU guest
-started by `qemu-target.ps1` gets its own ssh config (port, pinned host key, identity), which the
+started by `target.ps1` gets its own ssh config (port, pinned host key, identity), which the
 scripts pick up through `$env:MEMGOV_SSH_CONFIG`. A physical target booted from the USB image announces
 itself as `qnx-amd.local`:
 
@@ -476,8 +476,8 @@ shows and how to run it is in [docs/advisor/](docs/advisor/).
 | `scripts\test-memgov.ps1 -HostAddress <target>` | On QNX over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed (VM, QEMU, laptop) |
 | `python tests\test_<name>.py` (13 files) | AI advisor: request/candidate contract, OpenAI shadow comparison, guarded live trials and rollback, multi-app coordination, benchmark grouping, power audit, manual Studio adapter | 151 passed |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
-| `scripts\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | capacity table above |
-| `scripts\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
+| `tools\experiments\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | capacity table above |
+| `tools\experiments\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
 
 What each one measures, how it could pass wrongly, and the guard against it:
 [docs/test-audit.md](docs/test-audit.md).
@@ -522,6 +522,40 @@ What each one measures, how it could pass wrongly, and the guard against it:
   - A wider window or running the active level first fixes it.
 - **PLMS export is untested.** `plms` is not in our images, so the generated lines were not loaded by PLMS.
 
+## Common development entry points
+
+```powershell
+# Private image VM, interactive IFS lab, or an already booted QNX machine
+scripts\target.ps1 start -Backend image -Name demo
+scripts\target.ps1 start -Backend manual -Headless
+scripts\target.ps1 connect -HostAddress qnx-amd.local
+scripts\target.ps1 studio -HostAddress qnx-amd.local -Observe
+
+# One campaign runner; select the application configuration
+scripts\advisor\benchmark-advisor.ps1 -Apps single -NoApi
+scripts\advisor\benchmark-advisor.ps1 -Apps multi -NoApi -Profiles pressure -Repeats 1 -SoakSeconds 0
+# Reopen either campaign in Studio's read-only benchmark view
+scripts\advisor\show-policy-benchmark.ps1 -Run <recording-directory>
+```
+
+For a real target, SSH credentials and host keys must already be configured. Use
+`-SshConfig <file>` for a target-specific SSH configuration; subsequent deploy/test
+commands can reuse `MEMGOV_TARGET` and `MEMGOV_SSH_CONFIG` in the same PowerShell session.
+`-Port` and `-IdentityFile` apply to the current target command; put them in that SSH
+configuration when subsequent commands must reuse them. `studio` uses the built
+Studio executable and its existing solver/observer behavior. The manual backend also
+supports `shell`, `studio`, and `stop`; image targets support `status`, `connect`,
+`shell`, and `stop -Name <name>`.
+
+The disk image launcher and the manual lab retain their different storage and SSH
+setup. Diskless advisor/test guests and the manual lab share `host/qnx_ifs.py` for
+IFS creation. Benchmark campaigns share one lifecycle, with separate small adapters
+for single-app and multi-app telemetry. Opening a benchmark recording makes no API
+request and does not control the target. The old `qemu-target.ps1` and benchmark
+PowerShell names are compatibility aliases. Research tools and experiment evidence
+remain available; this cleanup does not change the implementation languages or
+make the host advisor run natively on QNX.
+
 ## Repository layout
 
 ```
@@ -533,12 +567,13 @@ src/common/        bounded JSON, atomic CRC files, platform classification
 src/tools/         memgov-learn-report
 src/demo/          scenario workloads: cluster, tile-service, nav-cache, mem-hog, memload, ota-verify
 src/workloads/     C++ cache service (memory_workload) for the AI-advisor experiments
-src/probes/        qnx_primitives_probe.c: the research probe behind docs/research.md
-host/memgov-studio Rust host tool (web UI in web/index.html)
-host/*.py          OpenAI advisor and its benchmarks
+tools/research/    QNX primitive probe; retained research, not installed with memgov
+tools/experiments/ RAM sweeps and learned-policy experiments (opt-in developer tools)
+host/memgov-studio Rust host tool; live and benchmark views share web/index.html; src/experiments/ holds analysis
+host/*.py          OpenAI advisor, shared campaign/adapters, read-only recordings, shared IFS builder
 config/            memgov policies (cockpit, battery, minimum-RAM static/elastic, learning, advisor labs, test fixtures)
 scenarios/         battery.json: the preloaded scenarios
-scripts/           build, deploy, demo, QEMU target, battery, RAM sweep, integration tests, learning runs
+scripts/           build, deploy, demo, target selection, battery, integration tests; common.ps1 resolves host Python
 scripts/advisor/   AI-advisor runners and benchmarks;  scripts/manual/  the manual demo
 tests/             C unit tests (host and target), C++ workload tests, Python AI-advisor tests, fixtures
 image/             recipe for the QNX 8.0 boot image (BSP customization, build checks, QEMU launcher, USB flashing);

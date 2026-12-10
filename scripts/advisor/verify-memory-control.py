@@ -12,6 +12,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'host'))
+import qnx_ifs
 from power_activity import check_power, keep_awake, PowerConditionError
 
 
@@ -43,36 +44,18 @@ def run_case(out, name, scenario, mode, qemu):
     (work / 'cases.sh').write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
     fixture = bytes(range(256)) * 32768 + bytes(range(37))
     (work / 'ota-fixture.bin').write_bytes(fixture)
-    vm = ROOT.parent / 'qnx-hello-vm'
-    local = json.loads((ROOT / 'qnx.local.json').read_text(encoding='utf-8-sig'))
-    sdk_env = Path(local['SdkEnv'])
-    base = (vm / 'output/build/ifs.build').read_text()
-    if base.count('/proc/boot/hello\n') != 1:
-        raise ValueError('Expected exactly one hello startup entry in IFS template')
-    base = base.replace('/proc/boot/hello\n', '/proc/boot/sh /proc/boot/cases.sh\n', 1)
     files = {n: ROOT / '.build/qnx' / n for n in ('memgov', 'memgovctl', 'memgov_policy_test', 'cluster')}
     files.update({n: ROOT / '.build/qnx/tile-service' for n in ('map-tiles', 'media-thumbs')})
     files.update({'ota-adaptive': ROOT / '.build/qnx/ota-verify', config: ROOT / 'config' / config,
                   'cases.sh': work / 'cases.sh', 'ota-fixture.bin': work / 'ota-fixture.bin'})
-    for guest, host in files.items():
-        if not host.exists():
-            raise FileNotFoundError(host)
-        base += f'\n[uid=0 gid=0 perms=0755] /proc/boot/{guest}={host.as_posix()}\n'
-    (work / 'test.build').write_text(base, encoding='ascii')
-    target = sdk_env.parent / 'target/qnx'
-    batch = (f'@echo off\ncall "{sdk_env}" >nul\nif errorlevel 1 exit /b 1\n'
-             f'cd /d "{vm}"\nset "MKFS_PATH={target}/x86_64;{target}/x86_64/boot/sys;{target};."\n'
-             f'set "PROCESSOR=x86_64"\nmkifs -o "{work}" "{work / "test.build"}" "{work / "test.bin"}"\nexit /b %errorlevel%\n')
-    (work / 'build.cmd').write_text(batch, encoding='ascii')
-    subprocess.run(['cmd', '/d', '/c', str(work / 'build.cmd')], check=True)
+    qnx_ifs.build(work, 'test', files, entry='cases.sh')
     ram = 512 if scenario['name'] == 'ram-contract' else 1024
     print(f'Running {name}: QNX on diskless QEMU, {ram} MiB...', flush=True)
     log_path = work / 'guest.log'
     with log_path.open('wb') as log:
-        process = subprocess.Popen([str(qemu), '-cpu', 'max', '-m', str(ram), '-smp', '2',
-                                    '-display', 'none', '-serial', 'stdio', '-monitor', 'none',
-                                    '-nic', 'none', '-kernel', str(work / 'test.bin')],
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(qnx_ifs.qemu_arguments(qemu, work / 'test.bin', ram=ram),
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                   env=qnx_ifs.without_key())
         try:
             deadline = time.monotonic() + scenario['seconds'] * 3 + 45
             while time.monotonic() < deadline:

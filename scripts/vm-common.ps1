@@ -4,7 +4,7 @@
 #
 # The target is found in this order: -HostAddress; $env:MEMGOV_TARGET; "Host" in qnx.local.json.
 # $env:MEMGOV_SSH_CONFIG, when set, is an OpenSSH config file passed to every ssh and scp (-F):
-# scripts\qemu-target.ps1 writes one per QEMU guest with its port, pinned host key and identity, so
+# scripts\target.ps1 writes one per QEMU guest with its port, pinned host key and identity, so
 # nothing depends on the user's ~/.ssh/config. Without it, ssh uses the user's own configuration
 # (for example a bare-metal target reached as root@qnx-amd.local).
 $script:Ssh = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'MACs=hmac-sha2-512', '-o', 'LogLevel=ERROR')
@@ -15,7 +15,7 @@ function Resolve-VmAddress([string]$Root, [string]$HostAddress) {
     if ($env:MEMGOV_TARGET) { return $env:MEMGOV_TARGET }
     $config = Join-Path $Root 'qnx.local.json'
     if (Test-Path $config) { $h = [string](Get-Content -Raw $config | ConvertFrom-Json).Host; if ($h) { return $h } }
-    throw 'No target. Start a QEMU guest (scripts\qemu-target.ps1 start, or scripts\demo.ps1 for the whole demonstration) or pass -HostAddress <host>.'
+    throw 'No target. Start a QEMU guest (scripts\target.ps1 start, or scripts\demo.ps1 for the whole demonstration) or pass -HostAddress <host>.'
 }
 
 # Runs a command on the VM and returns its output as one string (stderr merged). Never throws.

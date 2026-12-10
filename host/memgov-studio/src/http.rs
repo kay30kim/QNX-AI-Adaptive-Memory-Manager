@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::thread;
 
 const INDEX: &str = include_str!("../web/index.html");
+const BENCHMARK: &str = include_str!("../web/benchmark.js");
 
 /// Binds `addr`, or the next free port above it (Windows reserves whole port ranges, for example
 /// for Hyper-V, and binding inside one fails with WSAEACCES).
@@ -136,6 +137,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
     }
 
     match (method, path) {
+        ("GET", "/benchmark.js") => respond(&mut s, "200 OK", "text/javascript; charset=utf-8", BENCHMARK.as_bytes()),
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", INDEX.as_bytes()),
         ("GET", "/api/records") => {
             let after = query_param(query, "after").and_then(|v| v.parse().ok()).unwrap_or(0usize);
@@ -220,7 +222,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> io::Result<()> {
             respond(&mut s, "200 OK", "application/json", br#"{"ok":true}"#)
         }
         ("GET", "/api/scenarios") => respond(&mut s, "200 OK", "application/json", shared.battery.to_string().as_bytes()),
-        ("GET", "/api/bench") => respond(&mut s, "200 OK", "application/json", serde_json::to_string(&crate::bench::run()).unwrap_or_default().as_bytes()),
+        ("GET", "/api/bench") => respond(&mut s, "200 OK", "application/json", serde_json::to_string(&crate::experiments::bench::run()).unwrap_or_default().as_bytes()),
         ("POST", "/api/scenario") => {
             let mut it = body.split_whitespace();
             let name = it.next().unwrap_or("").to_string();

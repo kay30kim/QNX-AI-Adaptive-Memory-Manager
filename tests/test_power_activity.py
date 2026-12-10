@@ -47,10 +47,10 @@ class WakeTests(unittest.TestCase):
             self.assertEqual(call.call_count,1)
 
     def test_campaign_holds_display_and_releases_it_after_failure(self):
-        path=Path(__file__).resolve().parents[1]/'scripts/advisor/benchmark-multi-advisor.py'
+        path=Path(__file__).resolve().parents[1]/'host/benchmark_campaign.py'
         spec=importlib.util.spec_from_file_location('power_test_campaign',path)
         campaign=importlib.util.module_from_spec(spec);spec.loader.exec_module(campaign)
-        args=SimpleNamespace(no_api=True,profiles=['pressure'],repeats=1,seconds=60,soak_seconds=600,seed=42)
+        args=SimpleNamespace(apps='multi',requests=1750,no_api=True,profiles=['pressure'],repeats=1,seconds=60,soak_seconds=600,seed=42)
         for fail in (False,True):
             call=Mock(side_effect=[0x80000000,0x80000003])
             run=Mock(return_value=0,side_effect=RuntimeError('test failure') if fail else None)

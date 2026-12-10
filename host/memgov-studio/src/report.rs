@@ -255,8 +255,8 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
         "session": dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         "platform": platform, "target_profile": target_profile,
         "observed_dry_run": observed_mode,
-        "ota_ram": crate::footprint::read(dir, &samples)?,
-        "ota_adaptive": crate::footprint::read_adaptive(dir, &samples)?,
+        "ota_ram": crate::experiments::footprint::read(dir, &samples)?,
+        "ota_adaptive": crate::experiments::footprint::read_adaptive(dir, &samples)?,
         "peak_used_bytes": peak_used, "peak_noncritical_private_bytes": peak_noncritical,
         "reaction_latency_p50_ns": pct(&react, 0.5), "reaction_latency_p99_ns": pct(&react, 0.99), "reaction_latency_max_ns": react.last(),
         "reaction_decisions": react.len(),
@@ -306,12 +306,12 @@ pub fn summarize(dir: &Path) -> std::io::Result<Value> {
         "cluster_prealloc_failed": u8::from(dir.is_dir() && fs::read_to_string(dir.join("cluster.log")).map(|t| t.contains("preallocated FAILED")).unwrap_or(false)),
     }))
     .map(|mut v| {
-        if let (Some(o), Ok(e)) = (v.as_object_mut(), crate::elastic::summarize(dir, &recs)) {
+        if let (Some(o), Ok(e)) = (v.as_object_mut(), crate::experiments::elastic::summarize(dir, &recs)) {
             o.extend(e);
         }
         v
     })
-    .and_then(|v| match crate::elastic::read_services(dir) {
+    .and_then(|v| match crate::experiments::elastic::read_services(dir) {
         Ok(_) => Ok(v),
         Err(e) => Err(e),
     })
