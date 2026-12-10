@@ -332,10 +332,13 @@ SciPy and JuMP).
 - **Checks.** The plan is validated (bounds, only cappable processes, caps ≥ 4 MiB), scored by the
   simulation, and compared with the solver's plan: when the solver's is cheaper by more than 5% (and 10
   cost units) the solver overrules the advisor. Then the same host and memgov guards apply.
-- **Status.** The AI model is not built yet (as requested). `memgov-studio advisor-mock` answers with
-  the grid search and can be told to hang, so the slot, its deadline, the overruling and the fallback
-  are exercised end to end. An AI advisor (Claude API or a local model) is any program that speaks this
-  protocol: `--advisor "<command>"`.
+- **Advisors.** `memgov-studio advisor-mock` answers with the grid search and can be told to hang, so
+  the slot, its deadline, the overruling and the fallback are exercised end to end. Any program that
+  speaks this protocol is an advisor (`--advisor "<command>"`, or `--advisor-command <JSON argv>` for one
+  user-triggered request per **Ask AI once** click). The OpenAI advisor
+  ([`host/studio_openai_advisor.py`](../host/studio_openai_advisor.py), contract in
+  [advisor-contract.md](advisor-contract.md)) is one such program; its measured results are in
+  [multi-app-benchmark.md](multi-app-benchmark.md).
 
 ### Scenario battery ([`scenario.rs`](../host/memgov-studio/src/scenario.rs), [`scenarios/battery.json`](../scenarios/battery.json))
 

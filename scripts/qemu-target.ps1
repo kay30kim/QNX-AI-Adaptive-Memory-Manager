@@ -1,5 +1,5 @@
-# QEMU targets for memgov. QEMU is the only supported hypervisor; the same binaries also run on a
-# physical x86-64 target (see README, "Bare metal").
+# QEMU targets for memgov: private, disposable guests started from the QNX image. The same binaries
+# also run on the VirtualBox VM and on a physical x86-64 target (see README, "Bare metal and QEMU").
 #
 # The guest is started with the image repository's own launcher (..\qnx_amd_image\qemu.ps1, or
 # -ImageRepo / $env:MEMGOV_IMAGE_REPO), and every run gets its own state directory
@@ -40,7 +40,7 @@ function Find-ImageRepo([string]$repo) {
     }
     throw ("No QNX image found. Build it in the image repository (..\qnx_amd_image: setup_qnx_baremetal.ps1 -Build -Validate, " +
            "which needs your QNX SDP 8.0 license and the x86-64 BSP from QNX Software Center), or pass -ImageRepo <dir> " +
-           "with qemu.ps1 and artifacts\disk.img. See docs/qemu.md.")
+           "with qemu.ps1 and artifacts\disk.img. See README, 'Build and run'.")
 }
 
 function Get-FreeLocalPort([int]$preferred) {
