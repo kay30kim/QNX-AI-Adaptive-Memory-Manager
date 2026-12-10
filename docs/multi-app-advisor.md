@@ -25,10 +25,7 @@ launcher below remains the reproducible three-app verification entry point.
 
 This launcher owns VM boot, application startup and shutdown. It does not attach
 the OpenAI controller to a manually booted VM or provide an interactive shell
-for starting and stopping workloads under that controller. The existing
-`menu.ps1` dashboard and `run-memory-workload.cmd` manual shell are separate
-entry points: menu `A` shows saved analysis and `M` toggles memory metrics;
-neither enables this live OpenAI controller.
+for starting and stopping workloads under that controller.
 
 From the repository folder in PowerShell:
 

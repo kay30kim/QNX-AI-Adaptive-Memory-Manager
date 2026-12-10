@@ -1,7 +1,7 @@
 """Interactive QNX console with an isolated disk overlay and pinned local SSH.
 
 Only memgov-guard is started automatically. Applications are launched by the
-user in QNX. Session metadata is shared with the Windows menu/Studio launcher.
+user in QNX. Session metadata is shared with the Windows Studio launcher.
 """
 import argparse
 import ctypes
