@@ -1,5 +1,5 @@
 # Builds everything and installs it on the QNX VM.
-#   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild]
+#   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild] [-Arch x86_64|aarch64le]
 # root:    /data/home/root/memgov   memgov, memgovctl, memgov-guard, memgov-agent, memgov-supervisor, the tests, configs
 #          /data/home/root/memgov/kb   the target's knowledge base (created empty, never overwritten here)
 # qnxuser: ~/memgov-demo            the workloads, installed under their use-case names:
@@ -7,7 +7,7 @@
 #   media-indexer, ota-update                   (copies of mem-hog)
 #   camera-pipeline, voice-assistant, hmi-app, telemetry-logger, browser, map-updater, plugin-host, ipc-broker
 #                                               (copies of memload; the pattern comes from the arguments)
-param([string]$HostAddress = '', [switch]$NoBuild)
+param([string]$HostAddress = '', [switch]$NoBuild, [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64')
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -16,7 +16,7 @@ $HostAddress = Resolve-VmAddress $Root $HostAddress
 
 if (-not $NoBuild) {
     Write-Host '== Build (qcc for QNX 8.0, cargo for the studio)' -ForegroundColor Cyan
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') | Select-Object -Last 1
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') -Arch $Arch | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw 'QNX build failed' }
     # highs-sys generates its bindings with libclang the first time it builds
     if (-not $env:LIBCLANG_PATH -and (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin' }
@@ -30,7 +30,7 @@ if (-not $NoBuild) {
 }
 
 Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
-$qnx = Join-Path $Root '.build\qnx'
+$qnx = Join-Path $Root $(if ($Arch -eq 'x86_64') { '.build\qnx' } else { ".build\qnx-$Arch" })
 Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov/kb; chmod 700 /data/home/root/memgov/kb' | Out-Null
 $rootPrograms = @('memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov_policy_test', 'memgov-agent', 'memgov-supervisor', 'memgov_rules_test', 'memgov_agent_test') |
     Where-Object { Test-Path (Join-Path $qnx $_) }

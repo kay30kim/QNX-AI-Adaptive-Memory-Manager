@@ -12,3 +12,9 @@ image/bsp/
 image/config/operator.pub
 image/config/disk.cfg
 image/config/part_*.build
+# aarch64 QEMU image: packages, image, logs and per-run SSH files stay local (QNX license)
+image/qemu-aarch64/pkgs/
+image/qemu-aarch64/vm/
+image/qemu-aarch64/logs/
+image/qemu-aarch64/ssh_config
+image/qemu-aarch64/known_hosts
