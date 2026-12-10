@@ -1,0 +1,11 @@
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PermitEmptyPasswords no
+PermitRootLogin prohibit-password
+AllowUsers qnxuser root
+AuthorizedKeysFile /etc/qnx-authorized-key
+HostKey /persist/ssh/host_ed25519
+PidFile /dev/shmem/sshd.pid
+Subsystem sftp /usr/libexec/sftp-server

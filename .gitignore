@@ -4,3 +4,11 @@ __pycache__/
 measurements/
 /sessions/
 host/memgov-studio/target/
+
+# QNX image recipe: the BSP and everything built from it stay local (QNX license)
+image/artifacts/
+image/logs/
+image/bsp/
+image/config/operator.pub
+image/config/disk.cfg
+image/config/part_*.build

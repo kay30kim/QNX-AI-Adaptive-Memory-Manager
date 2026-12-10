@@ -1,7 +1,7 @@
 # QEMU targets for memgov: private, disposable guests started from the QNX image. The same binaries
 # also run on the VirtualBox VM and on a physical x86-64 target (see README, "Bare metal and QEMU").
 #
-# The guest is started with the image repository's own launcher (..\qnx_amd_image\qemu.ps1, or
+# The guest is started with the image's own launcher (image\qemu.ps1 in this repository, ..\qnx_amd_image\qemu.ps1, or
 # -ImageRepo / $env:MEMGOV_IMAGE_REPO), and every run gets its own state directory
 # .build\qemu\<name>\, so concurrent or failed runs never share writable state:
 #   disk.img      a private writable copy of the image: the guest's /persist (homes, deployed programs)
@@ -34,13 +34,13 @@ $script:QemuRoot = Split-Path $PSScriptRoot -Parent
 $script:QemuStateRoot = Join-Path $script:QemuRoot '.build\qemu'
 
 function Find-ImageRepo([string]$repo) {
-    $candidates = @($repo, $env:MEMGOV_IMAGE_REPO, (Join-Path (Split-Path $script:QemuRoot -Parent) 'qnx_amd_image')) | Where-Object { $_ }
+    # -ImageRepo, $env:MEMGOV_IMAGE_REPO, this repository's image\ (once built), then a sibling checkout ..\qnx_amd_image
+    $candidates = @($repo, $env:MEMGOV_IMAGE_REPO, (Join-Path $script:QemuRoot 'image'), (Join-Path (Split-Path $script:QemuRoot -Parent) 'qnx_amd_image')) | Where-Object { $_ }
     foreach ($c in $candidates) {
         if ((Test-Path (Join-Path $c 'qemu.ps1')) -and (Test-Path (Join-Path $c 'artifacts\disk.img'))) { return (Resolve-Path $c).Path }
     }
-    throw ("No QNX image found. Build it in the image repository (..\qnx_amd_image: setup_qnx_baremetal.ps1 -Build -Validate, " +
-           "which needs your QNX SDP 8.0 license and the x86-64 BSP from QNX Software Center), or pass -ImageRepo <dir> " +
-           "with qemu.ps1 and artifacts\disk.img. See README, 'Build and run'.")
+    throw ("No QNX image found. Build it with image\build-image.ps1 -Build -Validate (needs the QNX SDP 8.0 and its " +
+           "x86-64 BSP from QNX Software Center; see image\README.md), or pass -ImageRepo <dir> with qemu.ps1 and artifacts\disk.img.")
 }
 
 function Get-FreeLocalPort([int]$preferred) {
