@@ -1,10 +1,12 @@
 # Builds memgov, memgovctl, the demo workloads and the QNX-side tests with the QNX SDP 8.0 toolchain
-# (qcc, gcc_ntox86_64) into .build\qnx.
-#   scripts\build-qnx.ps1 [-Target memgov,cluster,...] [-SdkEnv <path to qnxsdp-env.bat>]
+# (qcc) into .build\qnx (x86_64) or .build\qnx-aarch64le (64-bit Arm).
+#   scripts\build-qnx.ps1 [-Target memgov,cluster,...] [-Arch x86_64|aarch64le] [-SdkEnv <path to qnxsdp-env.bat>]
+# The same sources build for both: the only architecture-specific code is the CPUID probe of
+# memgov-identify (src/common/mg_platform.h), which other architectures compile out.
 # The SDP environment comes from, in order: -SdkEnv; $env:QNX_SDP_ENV; "SdkEnv" in qnx.local.json;
 # a shell where qnxsdp-env.bat already ran (QNX_HOST set and qcc on PATH); the SDP installer's
 # default location, %USERPROFILE%\qnx800\qnxsdp-env.bat.
-param([string[]]$Target = @(), [string]$SdkEnv = '')
+param([string[]]$Target = @(), [string]$SdkEnv = '', [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64')
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -20,10 +22,11 @@ if (-not $sdkReady -and -not (Test-Path -LiteralPath $SdkEnv)) {
     throw "QNX SDP 8.0 environment not found ($SdkEnv). Install the SDP with QNX Software Center, then pass -SdkEnv <qnxsdp-env.bat>, set QNX_SDP_ENV, or run qnxsdp-env.bat first."
 }
 
-$Out = Join-Path $Root '.build\qnx'
+$OutRel = if ($Arch -eq 'x86_64') { '.build\qnx' } else { ".build\qnx-$Arch" }
+$Out = Join-Path $Root $OutRel
 New-Item -ItemType Directory -Force $Out | Out-Null
 # Names and messages are truncated on purpose with snprintf(), so -Wformat-truncation is off.
-$Common = '-Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-truncation -static'
+$Common = "-Vgcc_nto$Arch" + ' -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-truncation -static'
 $Programs = [ordered]@{
     'memgov'             = 'src\memgov\memgov.c'
     'memgovctl'          = 'src\memgov\memgovctl.c'
@@ -68,7 +71,7 @@ foreach ($name in $Programs.Keys) {
     if ($name -in $Dynamic) { $flags = $Common.Replace(' -static', '') }
     if ($source.EndsWith('.cpp')) { $compiler = 'q++'; $flags = $Common.Replace('-std=gnu11', '-std=c++14') }
     $extraLibs = if ($Libs.ContainsKey($name)) { " " + $Libs[$name] } else { "" }
-    $lines += "echo + $compiler $flags $($Programs[$name]) -o .build\qnx\$name$extraLibs"
+    $lines += "echo + $compiler $flags $($Programs[$name]) -o $OutRel\$name$extraLibs"
     $lines += "$compiler $flags `"$source`" -o `"$exe`"$extraLibs || set FAILED=1"
 }
 $lines += 'exit /b %FAILED%'
