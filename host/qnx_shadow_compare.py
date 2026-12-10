@@ -76,7 +76,7 @@ def bridge(exe, message):
 
 def capture_qnx(out, qemu):
     """Use the already-tested diskless guest harness; do not touch an existing VM."""
-    spec = importlib.util.spec_from_file_location('memory_capture', ROOT / 'scripts/verify-memory-control.py')
+    spec = importlib.util.spec_from_file_location('memory_capture', ROOT / 'scripts/advisor/verify-memory-control.py')
     capture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(capture)
     scenarios = json.loads((ROOT / 'scenarios/battery.json').read_text(encoding='utf-8'))['scenarios']
@@ -152,7 +152,7 @@ def render(out, report):
 <table><tr><th>Service</th><th>Requests done / total</th><th>Mean CPU per request (µs)</th><th>Allocation failures</th><th>Deadline misses</th></tr>{service_rows}</table>
 <p>Mean service time within the 500 µs target: <b>{esc(evidence.get('checks',{}).get('mean_service_under_500us'))}</b></p>
 <p class="muted">When a limit stops usage from growing, a memory forecast alone can miss unmet demand; check the failure and latency metrics too.</p></section>'''
-    page = f'''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>QNX · Solver / OpenAI comparison</title><style>
 body{{font:16px system-ui,sans-serif;background:#f0f5fa;color:#16324b;margin:0;padding:32px}}main{{max-width:1040px;margin:auto}}
 h1{{font-size:30px}}.card{{background:white;border:1px solid #c8d9e7;border-radius:12px;padding:24px;margin:20px 0}}
@@ -254,7 +254,7 @@ def main():
     print(f'Results: {out}', flush=True)
     try:
         if not args.evaluator.is_file():
-            raise ValueError('Build scripts/build-shadow-evaluator.ps1 first.')
+            raise ValueError('Build scripts/advisor/build-shadow-evaluator.ps1 first.')
         stream = capture_qnx(out, args.qemu) if args.capture_qnx else args.stream
         stream, records, stream_hash = read_stream(stream)
         evaluator_hash = hashlib.sha256(args.evaluator.read_bytes()).hexdigest()

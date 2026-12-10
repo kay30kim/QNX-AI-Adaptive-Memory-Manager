@@ -1,4 +1,4 @@
-"""Step 16: one guarded policy for an explicitly identified application cohort."""
+"""Multi-application advisor: one guarded policy for an explicitly identified application cohort."""
 import copy
 import html
 import json
@@ -162,9 +162,9 @@ class MultiController(Controller):
             outcome = '<section><h2>Checks '+('passed' if self.outcome['passed'] else 'failed')+'</h2><ul>'
             outcome += ''.join(f'<li>{"PASS" if v else "FAIL"} · {esc(k)}</li>' for k,v in self.outcome['checks'].items())
             outcome += '</ul><p><a href="report.json">Full results JSON</a></p></section>'
-        text = f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<meta name="viewport" content="width=device-width"><title>QNX · Multi-app memory</title>
+        text = f'''<!doctype html><html lang="en"><meta charset="utf-8">{refresh}<meta name="viewport" content="width=device-width"><title>QNX · Multi-app memory</title>
 <style>body{{font:16px system-ui;background:#eef5fc;color:#173b60;max-width:1180px;margin:28px auto;padding:20px}}section,article{{background:white;padding:22px;border-radius:14px;margin-bottom:18px}}.apps{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}}progress{{width:100%;height:26px;accent-color:#237dc0}}td{{padding:8px;border-bottom:1px solid #dde8f3}}h1{{font-size:29px}}h2{{font-size:21px}}small{{color:#4d6279}}</style>
-<h1>Step 16 · joint memory control of three applications</h1><p>{badge}</p>
+<h1>Joint memory control of three applications</h1><p>{badge}</p>
 <section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p><p>QNX RAM in use {used:.2f} / {total:.0f} MiB</p><progress value="{used}" max="{total}"></progress>
 <p>Joint policy applied: solver {self.stats['solver_confirmed']} · AI {self.stats['ai_confirmed']} · API requests {self.requests}/{self.max_requests} · rollbacks {self.stats['rollbacks']}</p>
 <p>{'finished · saved result' if finished else 'control finished · watching the applications finish' if self.closed else 'new measurements every 2 s'}</p></section>

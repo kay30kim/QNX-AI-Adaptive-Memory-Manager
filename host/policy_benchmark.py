@@ -243,14 +243,14 @@ def render(report, experiment, live_url=None):
     active = experiment.get('active_job')
     live = f'<p>Current experiment: <a href="{e(live_url or active + "/control/status.html")}">{e(active)} live RAM / policy view</a></p>' if active else ''
     limits = experiment['thresholds']
-    return f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<title>QNX policy benchmark</title>
+    return f'''<!doctype html><html lang="en"><meta charset="utf-8">{refresh}<title>QNX policy benchmark</title>
 <style>body{{font:16px system-ui;background:#f3f7fc;color:#16324e;margin:28px}}main{{max-width:1250px;margin:auto}}
 section,header{{background:white;border:1px solid #cbd9e9;border-radius:12px;padding:20px;margin:14px 0}}
 h1{{margin:0}}h2{{font-size:18px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}}
 .track{{height:18px;background:#e4ecf5;border-radius:4px;margin:5px 0 16px}}.bar{{height:100%;background:#91a4b7}}
 .solver{{background:#247db9}}.hybrid{{background:#08a7aa}}table{{border-collapse:collapse;width:100%;font-size:14px}}
 td,th{{padding:9px;border-bottom:1px solid #dce5ee;text-align:left}}.scroll{{overflow:auto}}p{{line-height:1.7}}</style>
-<main><header><h1>Step 15 · QNX policy comparison</h1><p>{e(verdicts[report['verdict']])}</p>
+<main><header><h1>QNX policy comparison</h1><p>{e(verdicts[report['verdict']])}</p>
 <p>Status: {e(experiment['status'])} · Valid matched groups: {report['complete_pairs']} / {report['expected_pairs']}
 · AI policies applied: {report['ai_confirmed']} · API requests: {report['api']['requests']}
 · confirmed tokens: {report['api']['total_tokens']} · requests with unknown usage: {report['api']['usage_unknown_requests']}</p>{live}
@@ -269,5 +269,5 @@ The p99 bars are the mean of the per-run p99 values, not a p99 over all requests
 private RAM at least {limits['memory_reduction_percent']}% lower than with the solver,
 p99 at most {limits['p99_regression_percent']}% worse, throughput at most {limits['throughput_regression_percent']}% lower.
 This is not a test of statistical superiority. QEMU and host load affect the timings.</p>
-<p>This single-cache experiment is separate from the 500 µs mean service-time target for map/media in Step 9.
+<p>This single-cache experiment is separate from the 500 µs mean service-time target for the map/media services.
 Long-run, memory-pressure and multi-application validation, and that performance target, remain open.</p></section></main></html>'''

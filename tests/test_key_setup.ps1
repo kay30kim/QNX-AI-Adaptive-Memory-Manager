@@ -1,7 +1,7 @@
 # No real API request or credential change. Exercise refusal paths in child shells.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$setup = (Join-Path $repo 'scripts/set-openai-key.ps1').Replace("'", "''")
+$setup = (Join-Path $repo 'scripts/advisor/set-openai-key.ps1').Replace("'", "''")
 $before = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User')
 foreach ($case in @('empty', 'malformed', 'network')) {
     $input = switch ($case) {
