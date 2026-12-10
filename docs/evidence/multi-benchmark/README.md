@@ -7,7 +7,7 @@ independent historical evidence; none is patched with selected successful runs.
 [`20261207-221800-3a3433.zip`](20261207-221800-3a3433.zip) contains the finalized
 30-job campaign from source commit `26dd9f0`. **28 jobs passed, two failed; 8/10
 three-mode groups are valid.** No AI policy was applied. See
-[the result and failure analysis](../../multi-app-benchmark.md#recorded-results-2026-12-07).
+[the result and failure analysis](../../advisor/multi-app-benchmark.md#recorded-results-2026-12-07).
 
 Archive SHA-256:
 
@@ -62,7 +62,7 @@ against its manifest. The current archive was replayed successfully after export
 [`20261207-233235-4d05d6.zip`](20261207-233235-4d05d6.zip) retains focused
 pressure/soak validation: **10/12 jobs passed, 2/4 groups valid**, with two
 executions excluded after QNX RPC timeouts. See the
-[changes, tests and remaining issue](../../stability-validation.md).
+[changes, tests and remaining issue](../../advisor/stability-validation.md).
 
 The 1,847,220-byte archive contains 129 manifested files, including `source.patch`
 and `provenance.json` for uncommitted code/test changes over `14d430e`. The source
@@ -87,7 +87,7 @@ verified, `incomplete` / `incomplete_evidence`. Successful replay is not a
 pressure/soak plan with a scoped system-and-display wake request: **12/12 jobs
 passed, 4/4 groups valid**, no recorded RPC failures or app disconnects. The
 Windows System-log query for the campaign's UTC interval succeeded with zero
-sleep/standby events. See the [result and causal limits](../../stability-validation.md#host-idle-standby-follow-up).
+sleep/standby events. See the [result and causal limits](../../advisor/stability-validation.md#host-idle-standby-follow-up).
 
 The 1,920,982-byte archive contains 132 manifested files. In addition to raw
 benchmark evidence, it includes `power-events.json`, `previous-power-events.json`
@@ -118,7 +118,7 @@ steady/burst/pressure/soak plan on commit `91020b6`: **29/30 jobs passed, 9/10
 groups valid**. All 27 short runs and two soaks passed. The hybrid soak completed
 its work but safety and navigation disconnected after QNX RPC timeouts, causing
 a rollback. It remains excluded. See the
-[full results and diagnostic limits](../../multi-app-benchmark.md#recorded-results-2026-12-08).
+[full results and diagnostic limits](../../advisor/multi-app-benchmark.md#recorded-results-2026-12-08).
 
 The 3,005,514-byte archive contains 304 manifested files. `provenance.json`
 records commit `91020b6b5061ea2ec5fd4b088b50040166d744af` and no tracked source/test

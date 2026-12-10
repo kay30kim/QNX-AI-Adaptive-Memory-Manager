@@ -7,7 +7,7 @@ choice is in [research.md](research.md). What changed from the approved proposal
 ## Overview
 
 The original Studio mock-advisor ladder below remains available. The subsequent
-[Step 14 live advisor](live-advisor.md) is a separate dedicated runner that uses
+[live advisor](advisor/live-advisor.md) is a separate dedicated runner that uses
 the same solver/simulator, the strict OpenAI contract, new guarded QNX batch
 commands and the existing lease fallback. Its real API and synthetic actuator
 validation must not be conflated with the archived Studio performance results.
@@ -337,8 +337,8 @@ SciPy and JuMP).
   speaks this protocol is an advisor (`--advisor "<command>"`, or `--advisor-command <JSON argv>` for one
   user-triggered request per **Ask AI once** click). The OpenAI advisor
   ([`host/studio_openai_advisor.py`](../host/studio_openai_advisor.py), contract in
-  [advisor-contract.md](advisor-contract.md)) is one such program; its measured results are in
-  [multi-app-benchmark.md](multi-app-benchmark.md).
+  [advisor-contract.md](advisor/advisor-contract.md)) is one such program; its measured results are in
+  [multi-app-benchmark.md](advisor/multi-app-benchmark.md).
 
 ### Scenario battery ([`scenario.rs`](../host/memgov-studio/src/scenario.rs), [`scenarios/battery.json`](../scenarios/battery.json))
 

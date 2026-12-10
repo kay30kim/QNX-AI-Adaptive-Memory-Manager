@@ -25,9 +25,16 @@ original limit of every process it touched. Nothing in the kernel is changed, an
 | Smallest guest RAM that runs the same work (capacity sweep) | 768 MiB (fixed budgets) | **512 MiB (33% less)** |
 | Same OTA image verified by a budget-aware process | 8,949,760 B private RAM | **1,282,048 B (6.98x less)** |
 
-The same binaries pass the same checks on a VirtualBox VM, in QEMU and on a physical laptop.
+The same binaries pass the same checks on a VirtualBox VM, in QEMU and on a physical laptop, and the
+target programs also build for 64-bit Arm (`aarch64le`), the architecture of most automotive SoCs.
 
 ![memgov studio during the managed cockpit run](docs/img/memgov-studio.png)
+
+**Where to look:** the QNX code is [`src/memgov/memgov.c`](src/memgov/memgov.c) and
+[`memgov_guard.c`](src/memgov/memgov_guard.c) ([how it uses QNX](#how-it-uses-qnx)); the evidence is in
+[docs/sessions/](docs/sessions/) (raw streams and exact CSVs, re-judged by `memgov-studio verify`); the
+target image and its boot customization are in [image/](image/); the AI advisor is in
+[docs/advisor/](docs/advisor/).
 
 ## Quick start
 
@@ -173,7 +180,7 @@ search, so it is never worse; it wins when a budget beats a freeze or when sever
 ### AI advisor (OpenAI)
 
 The top rung of the ladder is an OpenAI model behind a strict contract
-([advisor-contract.md](docs/advisor-contract.md)). It receives a measured QNX observation and the
+([advisor-contract.md](docs/advisor/advisor-contract.md)). It receives a measured QNX observation and the
 solver's plan, and proposes a plan; the proposal is validated, re-scored by the same simulation on
 fresh measurements, and applied only if it beats the solver and passes every guard. A degradation rolls
 the whole policy back. In Studio, **Ask AI once** sends exactly one request; the key never leaves the
@@ -185,8 +192,8 @@ zero allocation denials and zero failed requests. **All 10 OpenAI proposals were
 rejected as no meaningful improvement over the solver; no AI policy was applied** (9,939 tokens,
 2.5–3.9 s per answer). That is the ladder working as designed: the AI can only add a better plan, never
 a worse one. One hybrid soak failed on two application RPC timeouts, which are still under
-investigation. Details: [multi-app-benchmark.md](docs/multi-app-benchmark.md),
-[stability-validation.md](docs/stability-validation.md).
+investigation. Details: [multi-app-benchmark.md](docs/advisor/multi-app-benchmark.md),
+[stability-validation.md](docs/advisor/stability-validation.md).
 
 ## The problem
 
@@ -205,6 +212,20 @@ QNX answers interference *between* VMs with its hypervisor. memgov covers interf
 QNX system: a mixed-criticality cockpit, a robot or a medical device where critical and best-effort
 processes share one RAM pool.
 
+### Why QNX is the right foundation
+
+- **Policy outside the kernel.** On a microkernel, memory policy can be an ordinary process. memgov is
+  a resource manager that clients reach through message passing, so it can be supervised, restarted
+  and replaced without touching the kernel, and a fault in it stays a process fault.
+- **The kernel enforces, memgov decides.** QNX checks `RLIMIT_FREEMEM` and `RLIMIT_DATA` at allocation
+  time, so a limit holds even when memgov is not running; memgov only moves the limits. procmgr's
+  memory triggers let it react in 44 µs (p50, kernel trigger to limit applied) instead of polling.
+- **Freeze, don't kill.** memgov and the cluster run at real-time priorities, so the controller keeps
+  running when RAM is short, and a leaking process is held at its limit rather than ended. Linux
+  answers the same overload with cgroups and an OOM killer that ends a process chosen by a score.
+- **Cheaper hardware.** RAM is a fixed part of every unit's bill of materials and is bought in steps.
+  In the capacity sweep the same work fit in 512 MiB instead of 768 MiB.
+
 ## What we built
 
 | Part | Runs on | What it does |
@@ -220,7 +241,8 @@ processes share one RAM pool.
 | [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client, forecaster, planner, rule miner, verification pipeline, AI gate |
 | [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C++ cache service `memory_workload` used by the AI-advisor experiments |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
-| [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks |
+| [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks ([docs/advisor/](docs/advisor/)) |
+| [`image/`](image/) | Windows, for QNX 8.0 | Recipe for the x86-64 UEFI boot image used on the laptop and in QEMU: boot customization of QNX's stock BSP (PCI module, storage, SSH, mDNS, accounts), build checks and verified USB flashing |
 | [`scenarios/battery.json`](scenarios/battery.json) | — | 10 preloaded scenarios with workloads, timed faults and expectations |
 
 ### How it uses QNX
@@ -256,7 +278,11 @@ Every item below is in the code; the file and function are given so reviewers ca
   server (`pci_device_find()`) to tell QEMU from bare metal; memgov publishes the result
   (`DCMD_MEMGOV_PLATFORM`).
 - **Priorities.** memgov and the cluster run with `SCHED_RR`/`SCHED_FIFO` priorities (`pthread_setschedparam`).
-- **Build.** qcc / `gcc_ntox86_64` from SDP 8.0 ([`scripts/build-qnx.ps1`](scripts/build-qnx.ps1)).
+- **Build.** qcc from SDP 8.0, `gcc_ntox86_64` and `gcc_ntoaarch64le` ([`scripts/build-qnx.ps1`](scripts/build-qnx.ps1)).
+- **Boot image.** [`image/scripts/configure.py`](image/scripts/configure.py) rewrites the BSP's mkifs buildfile:
+  the startup script (PCI server module, block drivers, a `/persist` mount script, sshd with a host
+  key on `/persist`, `dhcpcd` hook for `mdnsd`/`dns-sd`), the packed files and the accounts. `mkifs`,
+  `mkfatfsimg`, `mkqnx6fsimg` and `diskimage` build the medium ([`image/scripts/image.cmd`](image/scripts/image.cmd)).
 - **Launch-time policies.** `memgov-studio plms` exports the tuned classes as PLMS `rlimits` lines
   ([example](docs/sessions/plms-rlimits.txt)).
 
@@ -332,8 +358,8 @@ it may explain an incident, ask for typed probes and propose rules, nothing else
 | | |
 |---|---|
 | QNX | QNX OS 8.0.0 (build 2026/10/30), x86_64 |
-| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 USB image built in `..\qnx_amd_image` in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB) |
-| Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2); static binaries except `memgov-agent` (libsocket) and `memgov-identify` (libpci) |
+| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 image built from [image/](image/) in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB) |
+| Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2), also `-Vgcc_ntoaarch64le` for Arm; static binaries except `memgov-agent` (libsocket) and `memgov-identify` (libpci) |
 | Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and MSVC for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests), QEMU, Python 3 (AI advisor) |
 
 Without CMake, `cargo build --release --no-default-features --features microlp` builds the studio with
@@ -358,6 +384,8 @@ scripts\test-memgov.ps1 -HostAddress <target>            # 48 integration checks
 scripts\run-battery.ps1 -HostAddress <target> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
 scripts\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
 scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
+scripts\build-qnx.ps1 -Arch aarch64le                    # the target programs for 64-bit Arm -> .build\qnx-aarch64le
+image\build-image.ps1 -Build -Validate                   # the QNX boot image from the BSP (image/README.md)
 ```
 
 The target comes from `-HostAddress`, `$env:MEMGOV_TARGET` or `Host` in `qnx.local.json`. A QEMU guest
@@ -418,10 +446,9 @@ and writes `paired.json` with per-round percentages and the median, minimum and 
 difference. The primary cockpit metric is the share of attempted frames delivered on time,
 `100 × (attempts − allocation failures − late frames) / attempts`.
 
-**AI advisor experiments** (Python 3, optional `OPENAI_API_KEY`): `scripts\start-manual-qnx.ps1` and
-`scripts\start-manual-studio.ps1` ([manual demo](docs/manual-demo.md)), `scripts\run-multi-advisor.ps1`
-(three applications under one solver/OpenAI policy) and `scripts\benchmark-multi-advisor.ps1` (rules vs
-solver vs solver + OpenAI). Each one boots its own QEMU guest.
+**AI advisor experiments** (Python 3, optional `OPENAI_API_KEY`): the runners are in `scripts\advisor\`
+and the manual demo in `scripts\manual\` ([manual demo](docs/manual-demo.md)); what each experiment
+shows and how to run it is in [docs/advisor/](docs/advisor/).
 
 ## Tests
 
@@ -429,7 +456,7 @@ solver vs solver + OpenAI). Each one boots its own QEMU guest.
 |---|---|---|
 | `gcc -std=gnu11 tests\memgov_policy_test.c -o t.exe; .\t.exe` (and `.build\qnx\memgov_policy_test` on the target) | Policy engine: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback, budgets and grants, verified credit and headroom, the journal (torn slots, old format, restore rule) | `MEMGOV_POLICY_TEST_PASS` |
 | `scripts\build-host.ps1` (and the same tests on the target) | Rule language (grammar, evaluation, shadow vs active, activation guard, demotion, ruleset CRC); agent (strict JSON, knowledge-base CRC, investigator); target identification on probes recorded on the laptop and in QEMU | `MEMGOV_RULES_TEST_PASS`, `MEMGOV_AGENT_TEST_PASS`, `MEMGOV_PLATFORM_TEST_PASS` |
-| `cd host\memgov-studio; cargo test --release` | Simulation and grid, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation and the manual advisor, scenario expectations, paired scheduling, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, forecast error, archived-session verification, bench, recorder exactness | 61 passed, 1 diagnostic ignored |
+| `cd host\memgov-studio; cargo test --release` | Simulation and grid, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation and the manual advisor, scenario expectations, paired scheduling, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, forecast error, archived-session verification, bench, recorder exactness; the shadow evaluator used by the AI advisor | 87 passed (61 studio, 26 shadow evaluator), 2 diagnostics ignored |
 | `scripts\test-memgov.ps1 -HostAddress <target>` | On QNX over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed (VM, QEMU, laptop) |
 | `python tests\test_<name>.py` (13 files) | AI advisor: request/candidate contract, OpenAI shadow comparison, guarded live trials and rollback, multi-app coordination, benchmark grouping, power audit, manual Studio adapter | 151 passed |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
@@ -467,6 +494,9 @@ What each one measures, how it could pass wrongly, and the guard against it:
   re-scored second by second.
 - **Root.** memgov and memgov-guard need root. Processes memgov did not see start get their class
   within one 500 ms tick of exec.
+- **Arm is built, not run.** The target programs compile for `aarch64le` with the same
+  warnings-as-errors flags, but every measurement here is on x86-64. On Arm, memgov-identify has no
+  CPUID evidence and decides from the PCI server and RAM only.
 - **PLMS export is untested.** `plms` is not in our images, so the generated lines were not loaded by PLMS.
 
 ## Repository layout
@@ -485,9 +515,12 @@ host/memgov-studio Rust host tool (web UI in web/index.html)
 host/*.py          OpenAI advisor and its benchmarks
 config/            memgov policies (cockpit, battery, minimum-RAM static/elastic, learning, advisor labs, test fixtures)
 scenarios/         battery.json: the preloaded scenarios
-scripts/           build, deploy, demo, QEMU target, battery, RAM sweep, tests, learning runs, AI-advisor launchers
+scripts/           build, deploy, demo, QEMU target, battery, RAM sweep, integration tests, learning runs
+scripts/advisor/   AI-advisor runners and benchmarks;  scripts/manual/  the manual demo
 tests/             C unit tests (host and target), C++ workload tests, Python AI-advisor tests, fixtures
-docs/              design, research, results, test audit, demo and submission notes; sessions/ and evidence/ hold the recordings
+image/             recipe for the QNX 8.0 boot image (BSP customization, build checks, QEMU launcher, USB flashing)
+docs/              design, research, results, test audit, demo and submission notes; advisor/ the AI-advisor
+                   experiments; sessions/ and evidence/ the recordings
 ```
 
 ## Documentation
@@ -504,14 +537,13 @@ docs/              design, research, results, test audit, demo and submission no
 - [sessions/](docs/sessions/): recordings of the battery, the capacity sweep, bare metal and QEMU, reports, bench, PLMS export.
 
 **AI advisor (OpenAI)**
-- [advisor-contract.md](docs/advisor-contract.md): request and candidate contract, strict validation.
-- [openai-shadow.md](docs/openai-shadow.md): one-shot shadow requests, key setup, audit reports.
-- [qnx-shadow-comparison.md](docs/qnx-shadow-comparison.md): proposals compared on measured QNX snapshots with the shared Rust scoring.
-- [live-advisor.md](docs/live-advisor.md): solver-first live control with guarded OpenAI trials and rollback.
-- [multi-app-advisor.md](docs/multi-app-advisor.md): one solver/OpenAI policy across three QNX applications.
-- [policy-benchmark.md](docs/policy-benchmark.md), [multi-app-benchmark.md](docs/multi-app-benchmark.md), [stability-validation.md](docs/stability-validation.md): matched rules / solver / OpenAI comparisons, soak runs and their open issues.
-- [memory-control-verification.md](docs/memory-control-verification.md), [cache-memgov.md](docs/cache-memgov.md): budgets and verified reclaim checked from the C++ cache service.
+- [docs/advisor/](docs/advisor/): the contract, shadow comparison, live advisor, multi-application control and the
+  matched benchmarks, with each result and what is still open.
 - [manual-demo.md](docs/manual-demo.md): interactive QNX session with the live Studio view and Ask AI once.
+
+**Target image**
+- [image/](image/): what the boot image changes in QNX's BSP, how to build, check and flash it, and the
+  laptop's hardware compatibility.
 
 **Demo and submission**
 - [demo-script.md](docs/demo-script.md): the video script (under 3 minutes).

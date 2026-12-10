@@ -2,7 +2,7 @@
 
 Boot QNX in QEMU, start and stop applications yourself from the QNX shell, and watch the
 `memgov studio` graphs in the browser. `report.html` is not the live view. The entry points are
-`scripts\start-manual-qnx.ps1` and `scripts\start-manual-studio.ps1`; no automated benchmark is needed.
+`scripts\manual\start-manual-qnx.ps1` and `scripts\manual\start-manual-studio.ps1`; no automated benchmark is needed.
 
 | Window | Role | What you control |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Boot QNX in QEMU, start and stop applications yourself from the QNX shell, and w
 In the first PowerShell window, from the repository directory:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-manual-qnx.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\manual\start-manual-qnx.ps1
 ```
 
 The first run builds the current QNX programs and the manual-lab image. After boot, wait for
@@ -32,7 +32,7 @@ The VM runs the existing disk with `-snapshot`, so guest changes are discarded w
 In the second PowerShell window:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-manual-studio.ps1 -Observe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\manual\start-manual-studio.ps1 -Observe
 ```
 
 This builds Studio and opens the browser, by default at `http://127.0.0.1:8765/`; if the port is
@@ -125,7 +125,7 @@ after a scenario, stop Studio and the manual VM and start a new session from ste
 In a third PowerShell window:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-manual-studio.ps1 -Shell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\manual\start-manual-studio.ps1 -Shell
 ```
 
 Run `memgovctl top` in that QNX shell. `Ctrl+C` ends top and `exit` closes only the SSH session; the

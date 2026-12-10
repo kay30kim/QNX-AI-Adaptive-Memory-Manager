@@ -1,4 +1,4 @@
-"""Step 14: bounded solver-first control over a live memgovctl connection.
+"""Live advisor: bounded solver-first control over a live memgovctl connection.
 
 The API never writes to the target. One event loop owns commands, validates
 fresh state, confirms readback and renews a three-second target lease.
@@ -365,7 +365,7 @@ class Controller:
             self.rollback('health_stale_or_failed')
         if self.trial and now-self.trial['since'] >= 15 and not self.trial['promoted']:
             self.trial['promoted'] = True
-            self.phase, self.reason = 'advisor', 'trial passed local guard window; effectiveness needs Step 15'
+            self.phase, self.reason = 'advisor', 'trial passed local guard window; effectiveness needs the policy benchmark'
             self.log('trial_completed', measured_superiority=False)
         # All heartbeats are driven by this loop, never by an independent thread.
         if self.enabled and self.lease_wanted and now >= self.next_lease and now-self.sample_at < 2:
@@ -502,12 +502,12 @@ class Controller:
                               for pid,h in self.health.items())
         refresh = '' if self.closed else '<meta http-equiv="refresh" content="2">'
         banner = '<p><strong>Test candidates and injected failure signals: not real OpenAI proposals and not a performance advantage.</strong></p>' if self.synthetic else ''
-        text = f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<title>QNX Step 14</title>
+        text = f'''<!doctype html><html lang="en"><meta charset="utf-8">{refresh}<title>QNX live advisor</title>
 <style>body{{font:17px system-ui;background:#eef5fc;color:#173b60;max-width:1000px;margin:35px auto;padding:20px}}section{{background:white;padding:24px;margin:15px 0;border-radius:12px}}progress{{width:100%;height:28px}}td{{padding:7px;border-bottom:1px solid #dde8f3}}h1{{font-size:28px}}</style>
-<h1>Step 14 · QNX / Solver / OpenAI</h1>{banner}<section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p>
+<h1>Live advisor · QNX / Solver / OpenAI</h1>{banner}<section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p>
 <p>QNX RAM in use: {used:.2f} / {total:.0f} MiB</p><progress max="{total}" value="{used}"></progress>
 <p>Solver confirmed {self.stats['solver_confirmed']} · AI confirmed {self.stats['ai_confirmed']} · rejected {self.stats['ai_rejected']} · rollbacks requested {self.stats['rollbacks']}</p>
-<p>API requests {self.requests}/{self.max_requests} · {'run finished: saved result' if self.closed else 'refreshes every 2 s'}<br>An applied policy is not proof of a memory saving; the effect is compared in Step 15.</p></section>
+<p>API requests {self.requests}/{self.max_requests} · {'run finished: saved result' if self.closed else 'refreshes every 2 s'}<br>An applied policy is not proof of a memory saving; the effect is compared in the policy benchmark.</p></section>
 <section><h2>Measured service health</h2><table><tr><th>PID</th><th>Requests</th><th>Failed</th><th>Window p99 (µs)</th><th>Throughput (req/s)</th></tr>{health_rows}</table>
 <p>p99 is the service time over the last 10 requests. Long-run performance needs separate repeated runs.</p></section>
 <section><h2>Control record</h2><table>{rows}</table><p><a href="status.json">Measurements and status JSON</a> · <a href="events.ndjson">All events</a></p></section></html>'''
