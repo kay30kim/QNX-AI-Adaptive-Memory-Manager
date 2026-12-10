@@ -170,34 +170,34 @@ def aggregate(experiment):
 def render(report,experiment):
     esc=lambda v:html.escape(str(v))
     number=lambda v:'—' if v is None else f'{v:.3f}'
-    verdicts={'no_api_comparison':'API 없이 기본 규칙과 Solver를 확인 중입니다.',
-              'incomplete_evidence':'실행 중이거나 실패·누락된 비교가 있습니다. 실패 결과도 아래에 남깁니다.',
-              'ai_not_applied':'AI 제안은 실제 적용되지 않았습니다. AI의 메모리 절감 효과는 입증되지 않았습니다.',
-              'no_consistent_ai_benefit':'사전에 정한 메모리·앱별 성능 기준을 일관되게 충족하지 못했습니다.',
-              'descriptive_screen_passed':'설정한 반복 측정 기준을 충족했습니다. 통계적 우위나 모든 환경의 안정성을 뜻하지 않습니다.'}
+    verdicts={'no_api_comparison':'Checking rules and solver without the API.',
+              'incomplete_evidence':'Running, or some comparisons failed or are missing. Failed results stay below.',
+              'ai_not_applied':'No AI proposal was applied. No AI memory saving was demonstrated.',
+              'no_consistent_ai_benefit':'The preset memory and per-application performance criteria were not met consistently.',
+              'descriptive_screen_passed':'The repeated-measurement criteria were met. This is neither statistical superiority nor stability in every environment.'}
     cards=[]
     for g in report['groups']:
         maximum=max([m['memory']['max'] or 0 for m in g['modes']]+[1])
         bars=''
         for m in g['modes']:
             stats=m['memory']; value=stats['mean']
-            bars+=f'<p>{LABELS[m["mode"]]}: {number(value)} MiB · 범위 {number(stats["min"])}–{number(stats["max"])}</p><div class="track"><div class="{m["mode"]}" style="width:{100*(value or 0)/maximum:.2f}%"></div></div>'
+            bars+=f'<p>{LABELS[m["mode"]]}: {number(value)} MiB · range {number(stats["min"])}–{number(stats["max"])}</p><div class="track"><div class="{m["mode"]}" style="width:{100*(value or 0)/maximum:.2f}%"></div></div>'
         rows=''.join(f'<tr><td>{LABELS[m["mode"]]}</td><td>{n}</td><td>{number(m["apps"][n]["p99"]["mean"])}</td><td>{number(m["apps"][n]["throughput"]["mean"])}</td></tr>' for m in g['modes'] for n in APPS)
-        cards.append(f'<section><h2>{esc(g["profile"])} · 유효 묶음 {g["included_pairs"]}/{g["expected_pairs"]}</h2><p>세 앱의 private RAM 합계 · 시간 가중 평균</p>{bars}<table><tr><th>정책</th><th>앱</th><th>p99 µs</th><th>req/s</th></tr>{rows}</table></section>')
+        cards.append(f'<section><h2>{esc(g["profile"])} · valid groups {g["included_pairs"]}/{g["expected_pairs"]}</h2><p>Private RAM of the three applications, summed · time-weighted mean</p>{bars}<table><tr><th>Policy</th><th>Application</th><th>p99 µs</th><th>req/s</th></tr>{rows}</table></section>')
     rows=''.join(f'<tr><td><a href="{esc(j["id"])}/status.html">{esc(j["id"])}</a></td><td>{esc(j["status"])}</td><td>{j.get("stats",{}).get("ai_confirmed",0)}</td><td>{j.get("stats",{}).get("rollbacks",0)}</td><td>{esc(j.get("failure",""))}</td></tr>' for j in report['jobs'])
     deltas=''
     for d in report['comparisons']:
         worst=max((v['p99_change_percent'] for v in d['apps'].values() if v['p99_change_percent'] is not None), default=None)
         deltas+=f'<tr><td>{esc(d["profile"])} / {d["pair"]}</td><td>{LABELS[d["candidate"]]} / {LABELS[d["reference"]]}</td><td>{number(d["memory_change_percent"])}%</td><td>{number(worst)}%</td></tr>'
     active=experiment.get('active_job')
-    live=f'<p>현재 실행: <a href="{esc(active)}/status.html">{esc(active)} · 앱별 실시간 막대</a></p>' if active else ''
-    stopped=f'<p><strong>실행 중단</strong> · {esc(experiment.get("stop_reason",""))}</p>' if experiment['status']=='interrupted' else ''
+    live=f'<p>Current run: <a href="{esc(active)}/status.html">{esc(active)} · live bars per application</a></p>' if active else ''
+    stopped=f'<p><strong>Run interrupted</strong> · {esc(experiment.get("stop_reason",""))}</p>' if experiment['status']=='interrupted' else ''
     refresh='<meta http-equiv="refresh" content="5">' if experiment['status']=='running' else ''
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<meta name="viewport" content="width=device-width"><title>QNX multi-app comparison</title>
 <style>body{{font:16px system-ui;background:#eef5fc;color:#173b60;max-width:1240px;margin:28px auto;padding:20px}}header,section{{background:white;padding:22px;border-radius:14px;margin:15px 0}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:18px}}table{{width:100%;border-collapse:collapse;font-size:14px}}td,th{{padding:8px;border-bottom:1px solid #d8e3ee;text-align:left}}.scroll{{overflow:auto}}.track{{height:18px;background:#e4edf5}}.track div{{height:100%}}.rules{{background:#8fa3b6}}.solver{{background:#237dbc}}.hybrid{{background:#13a29e}}p{{line-height:1.7}}</style>
-<header><h1>Step 15 · 다중 앱 성능·안정성 검증</h1>{stopped}<p>{verdicts[report['verdict']]}</p><p>검증 통과 {report['complete_jobs']}/{report['expected_jobs']}회 · 유효 비교 {report['included_pairs']}/{report['expected_pairs']}묶음 · AI 적용 {report['ai_confirmed']}</p>{live}
-<p>동일 시드·요청·입력 파일로 세 정책 비교. 메모리 5% 이상 감소, 모든 앱의 p99 악화 5% 이하·처리량 감소 5% 이하가 목표입니다. 적용되지 않은 AI를 성능 개선으로 계산하지 않습니다.</p>
-<p>API {report['api']['requests']}/{experiment['max_api_requests']}회 · {report['api']['total_tokens']} tokens · 사용량 불명 {report['api']['usage_unknown_requests']}회 · 비용은 단가를 가정하지 않습니다.</p></header>
-<div class="grid">{''.join(cards)}</div><section class="scroll"><h2>같은 조건의 차이</h2><p>메모리는 음수일수록 감소. 지연은 양수일수록 악화. 전체 앱별 값은 report.json에 있습니다.</p><table><tr><th>조건 / 반복</th><th>비교</th><th>메모리 변화</th><th>가장 큰 앱 p99 변화</th></tr>{deltas}</table></section>
-<section class="scroll"><h2>모든 실행 기록</h2><table><tr><th>실행 / 상세 화면</th><th>상태</th><th>AI 적용</th><th>복구</th><th>실패 사유</th></tr>{rows}</table></section>
-<p>전체 작업 수명 동안 측정한 값이며 초기 준비와 종료 복구 구간도 포함합니다. QEMU의 짧은 반복·10분 검증은 실장비의 무기한 안정성을 보장하지 않습니다. <a href="report.json">결과 JSON</a> · <a href="experiment.json">고정된 실험 조건</a></p></html>'''
+<header><h1>Step 15 · multi-application performance and stability</h1>{stopped}<p>{verdicts[report['verdict']]}</p><p>Jobs passed {report['complete_jobs']}/{report['expected_jobs']} · valid groups {report['included_pairs']}/{report['expected_pairs']} · AI applied {report['ai_confirmed']}</p>{live}
+<p>Three policies compared with the same seeds, requests and input files. Target: memory at least 5% lower, with p99 at most 5% worse and throughput at most 5% lower for every application. An AI proposal that was not applied never counts as an improvement.</p>
+<p>API {report['api']['requests']}/{experiment['max_api_requests']} requests · {report['api']['total_tokens']} tokens · unknown usage {report['api']['usage_unknown_requests']} · no price is assumed.</p></header>
+<div class="grid">{''.join(cards)}</div><section class="scroll"><h2>Differences under the same conditions</h2><p>Negative memory is a decrease; positive latency is a regression. All per-application values are in report.json.</p><table><tr><th>Profile / round</th><th>Comparison</th><th>Memory change</th><th>Largest application p99 change</th></tr>{deltas}</table></section>
+<section class="scroll"><h2>Every run</h2><table><tr><th>Run / detail view</th><th>Status</th><th>AI applied</th><th>Rollbacks</th><th>Failure reason</th></tr>{rows}</table></section>
+<p>Values cover the whole lifetime of each job, including setup and the final restore. Short QEMU repeats and 10-minute runs do not guarantee indefinite stability on real hardware. <a href="report.json">Results JSON</a> · <a href="experiment.json">Fixed experiment conditions</a></p></html>'''

@@ -6,13 +6,13 @@ import statistics
 
 MIB = 1048576
 MODES = ('rules', 'solver', 'hybrid')
-LABELS = {'rules': '기본 규칙', 'solver': 'Solver', 'hybrid': 'Solver + OpenAI'}
-METRICS = {'guest_used_mean_mib': 'QNX 사용 RAM 평균 (MiB)',
-           'private_mean_mib': 'Workload private RAM 평균 (MiB)',
-           'private_peak_mib': 'Workload private RAM 관측 최대 (MiB)',
-           'payload_peak_mib': '캐시 payload 최대 (MiB)',
-           'latency_p99_us': '요청 서비스 시간 p99 (µs)',
-           'throughput_rps': '처리량 — 요청 간 대기 포함 (req/s)'}
+LABELS = {'rules': 'Rules', 'solver': 'Solver', 'hybrid': 'Solver + OpenAI'}
+METRICS = {'guest_used_mean_mib': 'Mean QNX RAM in use (MiB)',
+           'private_mean_mib': 'Mean workload private RAM (MiB)',
+           'private_peak_mib': 'Peak observed workload private RAM (MiB)',
+           'payload_peak_mib': 'Peak cache payload (MiB)',
+           'latency_p99_us': 'Request service time p99 (µs)',
+           'throughput_rps': 'Throughput, including waits between requests (req/s)'}
 
 
 def require(ok, reason):
@@ -215,7 +215,7 @@ def render(report, experiment, live_url=None):
         for g in report['groups']:
             s = g['metrics'][metric]
             value = s['mean']
-            text = '대기 중' if value is None else f'{value:.3f} (범위 {s["min"]:.3f}–{s["max"]:.3f})'
+            text = 'pending' if value is None else f'{value:.3f} (range {s["min"]:.3f}–{s["max"]:.3f})'
             bars.append(f'<div>{LABELS[g["mode"]]} · {text}</div><div class="track"><div class="bar {g["mode"]}" '
                         f'style="width:{0 if value is None else 100*value/maximum:.3f}%"></div></div>')
         charts.append(f'<section><h2>{title}</h2>{"".join(bars)}</section>')
@@ -234,14 +234,14 @@ def render(report, experiment, live_url=None):
     for p in report['paired_changes']:
         nums = ''.join(f'<td>{v:+.2f}%</td>' if v is not None else '<td>—</td>' for v in p['change_percent'].values())
         delta_rows.append(f'<tr><td>{p["pair"]}</td><td>{LABELS[p["candidate"]]} / {LABELS[p["reference"]]}</td>{nums}</tr>')
-    verdicts = {'incomplete_evidence':'비교 중이거나 유효한 측정이 부족합니다.',
-                'solver_only_no_ai_comparison':'API 없이 기본 규칙과 solver를 비교했습니다.',
-                'ai_not_applied_no_ai_savings_demonstrated':'AI 제안이 실제 적용되지 않았습니다. AI 메모리 절감 효과가 입증되지 않았습니다.',
-                'no_consistent_ai_benefit_demonstrated':'설정한 기준을 모든 반복에서 만족하는 AI 이점을 확인하지 못했습니다.',
-                'descriptive_screen_passed_more_validation_needed':'반복 측정 기준을 통과했습니다. 더 많은 부하·장시간 검증이 필요합니다.'}
+    verdicts = {'incomplete_evidence':'Comparison running, or not enough valid measurements.',
+                'solver_only_no_ai_comparison':'Rules and solver compared without the API.',
+                'ai_not_applied_no_ai_savings_demonstrated':'No AI proposal was applied. No AI memory saving was demonstrated.',
+                'no_consistent_ai_benefit_demonstrated':'No AI benefit met the preset criteria in every round.',
+                'descriptive_screen_passed_more_validation_needed':'The repeated-measurement screen passed. More load and longer runs are needed.'}
     refresh = '<meta http-equiv="refresh" content="2">' if experiment['status']=='running' else ''
     active = experiment.get('active_job')
-    live = f'<p>현재 실험: <a href="{e(live_url or active + "/control/status.html")}">{e(active)} 실시간 RAM / 정책 화면</a></p>' if active else ''
+    live = f'<p>Current experiment: <a href="{e(live_url or active + "/control/status.html")}">{e(active)} live RAM / policy view</a></p>' if active else ''
     limits = experiment['thresholds']
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<title>QNX policy benchmark</title>
 <style>body{{font:16px system-ui;background:#f3f7fc;color:#16324e;margin:28px}}main{{max-width:1250px;margin:auto}}
@@ -250,24 +250,24 @@ h1{{margin:0}}h2{{font-size:18px}}.grid{{display:grid;grid-template-columns:repe
 .track{{height:18px;background:#e4ecf5;border-radius:4px;margin:5px 0 16px}}.bar{{height:100%;background:#91a4b7}}
 .solver{{background:#247db9}}.hybrid{{background:#08a7aa}}table{{border-collapse:collapse;width:100%;font-size:14px}}
 td,th{{padding:9px;border-bottom:1px solid #dce5ee;text-align:left}}.scroll{{overflow:auto}}p{{line-height:1.7}}</style>
-<main><header><h1>Step 15 · QNX 실제 정책 비교</h1><p>{e(verdicts[report['verdict']])}</p>
-<p>상태: {e(experiment['status'])} · 유효한 동일 조건 묶음: {report['complete_pairs']} / {report['expected_pairs']}
-· AI 실제 적용: {report['ai_confirmed']}회 · API 요청: {report['api']['requests']}회
-· 확인된 토큰: {report['api']['total_tokens']} · 사용량 미확인 요청: {report['api']['usage_unknown_requests']}회</p>{live}
-<p>금액: 미산정 (실제 토큰 기록, 요금 가정 없음). 실행 중에는 2초마다 새로 고침합니다.</p></header>
-<div class="grid">{''.join(charts)}</div><section class="scroll"><h2>실험별 완료·제어·API 기록</h2>
-<table><tr><th>실험</th><th>상태</th><th>완료 요청</th><th>AI 적용</th><th>복구</th><th>API</th><th>토큰 / 미확인 호출</th><th>API 응답 ms</th><th>제외 이유</th></tr>{''.join(rows)}</table></section>
-<section class="scroll"><h2>동일 입력 묶음별 변화율</h2><p>(비교 방식 − 기준 방식) / 기준 방식. 메모리·시간은 음수, 처리량은 양수가 좋습니다.</p>
-<table><tr><th>묶음</th><th>비교 / 기준</th>{''.join(f'<th>{v}</th>' for v in METRICS.values())}</tr>{''.join(delta_rows)}</table></section>
-<section><h2>측정 범위와 판정 기준</h2><p>모든 방식은 동일한 memgov 규칙과 캐시로 시작합니다. 기본 규칙은 host solver/API를 사용하지 않습니다.
-각 실행은 새 512 MiB QNX VM에서 시작하며, 초기 관측 시간과 캐시 채우기도 전체 실행 측정에 포함합니다.
-완료 요청 수·입력 해시·결과 checksum이 같고 제어 복구가 없는 묶음만 막대에 포함합니다. 실패·복구 실행은 위 표에 남습니다.</p>
-<p>RAM은 workload가 존재하는 샘플 구간의 시간 가중 평균입니다. boot·종료 후 샘플은 제외합니다.
-Workload private RAM, 캐시 payload, QNX 전체 RAM은 서로 다른 지표입니다. RAM 최대값은 샘플에서 관측한 값입니다.
-p99 막대는 각 실행 p99의 평균이며 전체 요청을 합쳐 계산한 p99가 아닙니다. 서비스 시간은 wall time이고 요청 간 대기는 제외합니다.</p>
-<p>사전 판정 기준: 3묶음 이상에서 AI 실제 적용, 15초 안전 시험 완료 및 15초 이상 관측, 복구 없음,
-solver 대비 private RAM {limits['memory_reduction_percent']}% 이상 감소,
-p99 악화 {limits['p99_regression_percent']}% 이내, 처리량 감소 {limits['throughput_regression_percent']}% 이내.
-통계적 우월성 판정이 아닙니다. QEMU와 host 부하가 시간 측정에 영향을 줍니다.</p>
-<p>이 단일 캐시 실험은 Step 9의 map/media 평균 서비스 시간 500 µs 목표와 다른 실험입니다.
-장시간·메모리 압박·여러 애플리케이션 검증과 해당 성능 목표는 남아 있습니다.</p></section></main></html>'''
+<main><header><h1>Step 15 · QNX policy comparison</h1><p>{e(verdicts[report['verdict']])}</p>
+<p>Status: {e(experiment['status'])} · Valid matched groups: {report['complete_pairs']} / {report['expected_pairs']}
+· AI policies applied: {report['ai_confirmed']} · API requests: {report['api']['requests']}
+· confirmed tokens: {report['api']['total_tokens']} · requests with unknown usage: {report['api']['usage_unknown_requests']}</p>{live}
+<p>Cost: not estimated (tokens are recorded; no price is assumed). Refreshes every 2 s while running.</p></header>
+<div class="grid">{''.join(charts)}</div><section class="scroll"><h2>Completion, control and API record per run</h2>
+<table><tr><th>Run</th><th>Status</th><th>Requests done</th><th>AI applied</th><th>Rollbacks</th><th>API</th><th>Tokens / unknown calls</th><th>API answer ms</th><th>Excluded because</th></tr>{''.join(rows)}</table></section>
+<section class="scroll"><h2>Change per matched group</h2><p>(compared - reference) / reference. Negative is better for memory and time, positive for throughput.</p>
+<table><tr><th>Group</th><th>Compared / reference</th>{''.join(f'<th>{v}</th>' for v in METRICS.values())}</tr>{''.join(delta_rows)}</table></section>
+<section><h2>Scope and criteria</h2><p>Every mode starts with the same memgov rules and cache. The rules mode uses neither the host solver nor the API.
+Each run starts in a new 512 MiB QNX VM; the initial observation and the cache fill are part of the whole-run measurement.
+Only groups with the same completed requests, input hash and result checksum and no control rollback are in the bars. Failed and rolled-back runs stay in the table above.</p>
+<p>RAM is the time-weighted mean over the samples where the workload exists; samples during boot and after exit are excluded.
+Workload private RAM, cache payload and total QNX RAM are different metrics. RAM peaks are the highest sampled values.
+The p99 bars are the mean of the per-run p99 values, not a p99 over all requests pooled. Service time is wall time and excludes waits between requests.</p>
+<p>Preset criteria: AI applied in at least 3 groups, a completed 15 s safety trial and at least 15 s observed, no rollback,
+private RAM at least {limits['memory_reduction_percent']}% lower than with the solver,
+p99 at most {limits['p99_regression_percent']}% worse, throughput at most {limits['throughput_regression_percent']}% lower.
+This is not a test of statistical superiority. QEMU and host load affect the timings.</p>
+<p>This single-cache experiment is separate from the 500 µs mean service-time target for map/media in Step 9.
+Long-run, memory-pressure and multi-application validation, and that performance target, remain open.</p></section></main></html>'''

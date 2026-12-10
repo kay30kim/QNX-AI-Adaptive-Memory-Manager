@@ -157,7 +157,7 @@ class MultiTests(unittest.TestCase):
         self.assertTrue(status['finished'])
         self.assertEqual(len(status['apps']),3)
         self.assertFalse(any(a['fresh'] for a in status['apps']))
-        self.assertIn('마지막 관측값', (self.out/'status.html').read_text(encoding='utf-8'))
+        self.assertIn('last observation', (self.out/'status.html').read_text(encoding='utf-8'))
 
     def test_critical_cap_is_never_accepted(self):
         self.prime()

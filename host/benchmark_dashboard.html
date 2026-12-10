@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QNX · 실시간 정책 비교</title>
+<title>QNX · live policy comparison</title>
 <style>
 :root{color-scheme:dark;--bg:#09111f;--panel:#111e31;--line:#23334a;--muted:#98aec9;--ink:#ebf3ff;--blue:#67aaff;--teal:#48d5c5;--amber:#ffc674;--red:#ff9195}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 90% 0,#142a46,var(--bg) 65%);color:var(--ink);font:15px/1.55 "Segoe UI","Malgun Gothic",sans-serif}
@@ -22,44 +22,44 @@ button,select,a.button{font:inherit;border:1px solid #344c6b;background:#162940;
 </style>
 </head>
 <body><main>
-<header><div><div class="eyebrow">QNX ADAPTIVE MEMORY LAB</div><h1>정책 비교 · 실시간 대시보드</h1><p class="subtle" id="run-name">실험 기록을 불러오고 있습니다.</p></div><div class="actions"><span class="pill" id="connection"><i class="dot"></i><span>연결 중</span></span><button id="refresh">새로고침</button><a class="button" href="/report.html" target="_blank" rel="noopener">상세 비교 보고서 ↗</a></div></header>
+<header><div><div class="eyebrow">QNX ADAPTIVE MEMORY LAB</div><h1>Policy comparison · live dashboard</h1><p class="subtle" id="run-name">Loading the experiment record.</p></div><div class="actions"><span class="pill" id="connection"><i class="dot"></i><span>Connecting</span></span><button id="refresh">Refresh</button><a class="button" href="/report.html" target="_blank" rel="noopener">Detailed comparison report ↗</a></div></header>
 <div id="notice" class="banner hidden" role="status" aria-live="polite"></div>
 <div class="cards">
- <div class="card"><div class="subtle">종료한 실험</div><div class="value" id="job-count">—</div><div class="subtle" id="job-detail">실험 준비 중</div></div>
- <div class="card"><div class="subtle">유효한 비교 묶음</div><div class="value" id="pair-count">—</div><div class="subtle">같은 입력 · 정책 복구 없는 실행</div></div>
- <div class="card"><div class="subtle">AI 정책 실제 적용</div><div class="value accent" id="ai-count">—</div><div class="subtle" id="ai-detail">API 응답과 실제 적용을 구분합니다.</div></div>
- <div class="card"><div class="subtle">OpenAI 사용량</div><div class="value" id="api-count">—</div><div class="subtle" id="token-count">확인된 토큰을 기록합니다.</div></div>
+ <div class="card"><div class="subtle">Finished runs</div><div class="value" id="job-count">—</div><div class="subtle" id="job-detail">Preparing the experiment</div></div>
+ <div class="card"><div class="subtle">Valid comparison groups</div><div class="value" id="pair-count">—</div><div class="subtle">Same input · no policy rollback</div></div>
+ <div class="card"><div class="subtle">AI policies applied</div><div class="value accent" id="ai-count">—</div><div class="subtle" id="ai-detail">API answers are counted apart from applied policies.</div></div>
+ <div class="card"><div class="subtle">OpenAI usage</div><div class="value" id="api-count">—</div><div class="subtle" id="token-count">Confirmed tokens are recorded.</div></div>
 </div>
 <div class="layout">
- <aside class="panel sidebar"><h2>실험 순서</h2><label class="auto"><input type="checkbox" id="follow" checked> 현재 실행 자동 따라가기</label><div class="run-list" id="jobs"></div><p class="foot">행을 누르면 해당 실행의 측정값과 제어 기록을 볼 수 있습니다.</p></aside>
+ <aside class="panel sidebar"><h2>Runs in order</h2><label class="auto"><input type="checkbox" id="follow" checked> Follow the current run</label><div class="run-list" id="jobs"></div><p class="foot">Click a row to see the measurements and control record of that run.</p></aside>
  <div class="main-column">
-  <section class="panel"><div class="row"><div><h2 id="selected-title">측정 대기</h2><div class="subtle" id="selected-state">QNX 측정값을 기다립니다.</div></div><span class="pill" id="sample-badge">수신 대기</span></div>
-   <div class="metric-row"><div><div class="subtle">처리한 요청</div><div class="number" id="request-count">—</div><div class="track"><div class="fill" id="request-bar" style="width:0"></div></div></div><div><div class="subtle" id="p99-label">서비스 시간 p99</div><div class="number" id="p99">—</div></div><div><div class="subtle" id="rps-label">처리량</div><div class="number" id="rps">—</div></div></div>
-   <div class="chart-label"><span>Workload private RAM · 실제 QNX 관측값</span><strong id="private-value">—</strong></div><div class="chart" id="chart"><div class="empty">측정값이 들어오면 시간에 따른 RAM 변화가 표시됩니다.</div></div>
-   <div class="row subtle"><span>QNX 전체 사용 RAM</span><span id="guest-value">—</span></div><div class="track"><div class="fill teal" id="guest-bar" style="width:0"></div></div><p class="note">관측이 없으면 그래프를 임의로 움직이지 않습니다. 종료 후에는 저장된 측정값을 표시합니다.</p>
+  <section class="panel"><div class="row"><div><h2 id="selected-title">Waiting for measurements</h2><div class="subtle" id="selected-state">Waiting for QNX measurements.</div></div><span class="pill" id="sample-badge">Waiting for data</span></div>
+   <div class="metric-row"><div><div class="subtle">Requests served</div><div class="number" id="request-count">—</div><div class="track"><div class="fill" id="request-bar" style="width:0"></div></div></div><div><div class="subtle" id="p99-label">Service time p99</div><div class="number" id="p99">—</div></div><div><div class="subtle" id="rps-label">Throughput</div><div class="number" id="rps">—</div></div></div>
+   <div class="chart-label"><span>Workload private RAM · measured on QNX</span><strong id="private-value">—</strong></div><div class="chart" id="chart"><div class="empty">RAM over time appears when measurements arrive.</div></div>
+   <div class="row subtle"><span>QNX RAM in use</span><span id="guest-value">—</span></div><div class="track"><div class="fill teal" id="guest-bar" style="width:0"></div></div><p class="note">Without observations the graph does not move. After the run it shows the saved measurements.</p>
   </section>
-  <section class="panel" style="margin-top:20px"><div class="row"><h2>Solver → OpenAI → 실제 정책</h2><span class="subtle" id="control-caption">정책 적용 확인을 기다립니다.</span></div><div class="flow" id="flow"></div><div class="status-note" id="decision">AI 응답을 받았다는 것만으로 메모리 절감이 입증되지는 않습니다.</div></section>
+  <section class="panel" style="margin-top:20px"><div class="row"><h2>Solver → OpenAI → applied policy</h2><span class="subtle" id="control-caption">Waiting for a confirmed policy.</span></div><div class="flow" id="flow"></div><div class="status-note" id="decision">An AI answer alone does not prove a memory saving.</div></section>
   <div class="split">
-   <section class="panel"><div class="row"><h2>완료된 실행 비교</h2><select id="metric" aria-label="비교 지표"><option value="private_mean_mib">평균 private RAM</option><option value="guest_used_mean_mib">평균 QNX RAM</option><option value="latency_p99_us">서비스 p99</option><option value="throughput_rps">처리량</option></select></div><p class="note" id="comparison-note">같은 입력의 세 방식이 완료되면 비교합니다.</p><div id="comparison"></div></section>
-   <section class="panel"><h2>중요한 제어 기록</h2><p class="note">일반적인 반복 계산 로그는 생략하고 적용·거절·복구를 보여줍니다.</p><div class="timeline" id="timeline"></div></section>
+   <section class="panel"><div class="row"><h2>Completed runs compared</h2><select id="metric" aria-label="Comparison metric"><option value="private_mean_mib">Mean private RAM</option><option value="guest_used_mean_mib">Mean QNX RAM</option><option value="latency_p99_us">Service p99</option><option value="throughput_rps">Throughput</option></select></div><p class="note" id="comparison-note">Compared once all three modes finish on the same input.</p><div id="comparison"></div></section>
+   <section class="panel"><h2>Key control events</h2><p class="note">Routine planning cycles are left out; applications, rejections and rollbacks are shown.</p><div class="timeline" id="timeline"></div></section>
   </div>
  </div>
 </div>
-<p class="foot">이 화면은 저장 중인 측정 파일을 읽습니다. 화면을 열거나 닫아도 QNX 제어·API 호출을 시작하거나 중지하지 않습니다. 예측 결과와 실제 메모리 절감은 별개입니다.</p>
+<p class="foot">This page reads the measurement files as they are written. Opening or closing it never starts or stops QNX control or API calls. Predicted results are not measured memory savings.</p>
 </main>
 <script>
-const $=id=>document.getElementById(id), labels={rules:'기본 규칙',solver:'Solver',hybrid:'Solver + OpenAI'};
+const $=id=>document.getElementById(id), labels={rules:'Rules',solver:'Solver',hybrid:'Solver + OpenAI'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const finite=n=>typeof n==='number'&&Number.isFinite(n), fmt=(n,d=0)=>finite(n)?n.toLocaleString('ko-KR',{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
 const percent=(n,d)=>finite(n)&&finite(d)&&d>0?Math.max(0,Math.min(100,n/d*100)):0;
-const reasons={no_meaningful_improvement:'예측상 의미 있는 개선이 없어 Solver 유지',lease_rejected:'제어 유지 명령 거절',application_not_confirmed:'정책 적용 확인 지연',target_lease_lost:'제어권 유지 실패',telemetry_stale:'측정 수신 지연',allocation_failure:'메모리 할당 실패',latency_or_throughput_regression:'처리시간·처리량 악화',process_identity_changed:'대상 프로세스 변경',health_stale_or_failed:'서비스 상태 수신 지연 또는 실패',api_failed:'API 요청 또는 응답 검증 실패',evaluation_stale:'평가 중 측정값이 오래되어 폐기'};
-const phases={warming_up:'초기 측정 수집',applying_solver:'Solver 정책 적용 확인 중',solver:'Solver 제어 중',applying_advisor:'AI 정책 적용 확인 중',ai_trial:'AI 정책 안전 시험 중',advisor:'AI 정책 제어 중',restoring_rules:'기본 규칙으로 복구 중',rules:'기본 규칙 사용',disabled:'자동 제어 중지',preparing:'QNX 실험 준비 중',stopped:'실행 종료'};
+const reasons={no_meaningful_improvement:'No meaningful predicted improvement; solver kept',lease_rejected:'Lease renewal refused',application_not_confirmed:'Policy confirmation late',target_lease_lost:'Control lease lost',telemetry_stale:'Telemetry late',allocation_failure:'Allocation failure',latency_or_throughput_regression:'Service time or throughput regression',process_identity_changed:'Target process changed',health_stale_or_failed:'Service health late or failed',api_failed:'API request or answer validation failed',evaluation_stale:'Measurements went stale during evaluation; discarded'};
+const phases={warming_up:'Collecting initial measurements',applying_solver:'Confirming the solver policy',solver:'Solver in control',applying_advisor:'Confirming the AI policy',ai_trial:'AI policy on safety trial',advisor:'AI policy in control',restoring_rules:'Restoring the rules',rules:'Rules in control',disabled:'Automatic control stopped',preparing:'Preparing the QNX experiment',stopped:'Run finished'};
 let selected=null,state=null,busy=false,jobsMarkup='',noticesMarkup='';
-function statusName(j){return j.status==='failed'?'검증 실패':j.status==='interrupted'?'중단':j.status==='complete'?(j.rollbacks?'처리 완료 · 복구 발생':'검증 완료'):j.status==='running'?'실행 중':'대기';}
-function issueText(s){if(s?.includes('stage=policy, error=260'))return '캐시↔memgov 정책 조회 응답 시간 초과 (오류 260)';if(s?.includes('Workload disconnected'))return '캐시와 memgov 연결 끊김';if(s?.includes('no_control_recovery'))return '실행 중 제어 복구가 발생해 비교 제외';return s;}
+function statusName(j){return j.status==='failed'?'Checks failed':j.status==='interrupted'?'Interrupted':j.status==='complete'?(j.rollbacks?'Work done · rollback occurred':'Checks passed'):j.status==='running'?'Running':'Pending';}
+function issueText(s){if(s?.includes('stage=policy, error=260'))return 'Cache to memgov policy query timed out (error 260)';if(s?.includes('Workload disconnected'))return 'Cache disconnected from memgov';if(s?.includes('no_control_recovery'))return 'Control rollback during the run; excluded from comparison';return s;}
 function graph(points){
  const valid=points.filter(p=>finite(p.private_mib));
- if(valid.length<2){$('chart').innerHTML='<div class="empty">RAM 변화 그래프를 위한 관측값을 기다립니다.</div>';return;}
+ if(valid.length<2){$('chart').innerHTML='<div class="empty">Waiting for observations to draw RAM over time.</div>';return;}
  const width=1020,height=224,l=50,r=16,t=16,b=31,first=valid[0].t_ns,last=valid.at(-1).t_ns;
  const max=Math.max(2,Math.ceil(Math.max(...valid.map(p=>p.private_mib))/2)*2),span=Math.max(1,(last-first)/1e9);
  const x=p=>l+(p.t_ns-first)/1e9/span*(width-l-r), y=n=>t+(1-n/max)*(height-t-b);
@@ -67,58 +67,58 @@ function graph(points){
  // Do not connect across a telemetry gap or a missing workload.
  const groups=[];let group=[],prior=null;for(const p of points){if(!finite(p.private_mib)||p.t_ns<first||p.t_ns>last){if(group.length)groups.push(group);group=[];prior=null;continue;}if(prior&&(p.t_ns-prior.t_ns)>2e9){groups.push(group);group=[];}group.push(p);prior=p;}if(group.length)groups.push(group);
  const lines=groups.map(g=>`<polyline points="${g.map(p=>`${x(p).toFixed(1)},${y(p.private_mib).toFixed(1)}`).join(' ')}" fill="none" stroke="#48d5c5" stroke-width="2.5" stroke-linejoin="round"/>`).join('');
- $('chart').innerHTML=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="실제 Workload private RAM 시간 변화, 단위 MiB">${grid}${ticks}${lines}<circle cx="${x(valid.at(-1))}" cy="${y(valid.at(-1).private_mib)}" r="4" fill="#48d5c5"/></svg>`;
+ $('chart').innerHTML=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Measured workload private RAM over time, MiB">${grid}${ticks}${lines}<circle cx="${x(valid.at(-1))}" cy="${y(valid.at(-1).private_mib)}" r="4" fill="#48d5c5"/></svg>`;
 }
 function comparison(s){const metric=$('metric').value,groups=s.groups,max=Math.max(0,...groups.map(g=>g.metrics[metric].mean??0))||1;
  const unit=metric.endsWith('_mib')?'MiB':metric==='latency_p99_us'?'µs':'req/s';
- $('comparison-note').textContent=`유효한 ${s.complete_pairs}개 묶음만 비교 · ${metric==='throughput_rps'?'높을수록 좋음':'낮을수록 좋음'} · 복구·실패 묶음 제외`;
- $('comparison').innerHTML=groups.map(g=>{const v=g.metrics[metric];return `<div class="comparison-row"><div class="row"><span>${esc(labels[g.mode])}</span><b>${v.mean===null?'측정 대기':fmt(v.mean,2)+' '+unit}</b></div><div class="track"><div class="fill ${g.mode==='rules'?'gray':g.mode==='hybrid'?'teal':''}" style="width:${percent(v.mean,max)}%"></div></div><div class="subtle">${v.n?`범위 ${fmt(v.min,2)}–${fmt(v.max,2)}`:'세 방식의 유효한 측정이 필요합니다.'}</div></div>`;}).join('');
+ $('comparison-note').textContent=`Only the ${s.complete_pairs} valid groups compared · ${metric==='throughput_rps'?'higher is better':'lower is better'} · groups with a rollback or failure excluded`;
+ $('comparison').innerHTML=groups.map(g=>{const v=g.metrics[metric];return `<div class="comparison-row"><div class="row"><span>${esc(labels[g.mode])}</span><b>${v.mean===null?'Waiting for measurements':fmt(v.mean,2)+' '+unit}</b></div><div class="track"><div class="fill ${g.mode==='rules'?'gray':g.mode==='hybrid'?'teal':''}" style="width:${percent(v.mean,max)}%"></div></div><div class="subtle">${v.n?`range ${fmt(v.min,2)}–${fmt(v.max,2)}`:'Needs valid measurements of all three modes.'}</div></div>`;}).join('');
 }
 function render(s){
  state=s;const job=s.jobs.find(j=>j.id===s.selected),stats=s.stats||{},events=s.events||[],lastEvent=name=>events.filter(e=>e.event===name).at(-1);
- $('run-name').textContent=`실행 기록 ${s.run}`;
+ $('run-name').textContent=`Run record ${s.run}`;
  $('connection').className='pill '+(s.running?(s.stale?'warn':'good'):s.status==='running'?'good':'');
- $('connection').innerHTML=`<i class="dot ${s.running&&!s.stale?'busy':''}"></i><span>${s.running?(s.stale?'측정 수신 지연':'실시간 관측'):s.status==='running'?'실험 진행 중':'저장된 실험'}</span>`;
+ $('connection').innerHTML=`<i class="dot ${s.running&&!s.stale?'busy':''}"></i><span>${s.running?(s.stale?'Telemetry late':'Live'):s.status==='running'?'Experiment running':'Saved experiment'}</span>`;
  $('job-count').innerHTML=`${s.finished_jobs}<span class="unit">/ ${s.jobs.length}</span>`;
- $('job-detail').textContent=s.status==='running'?'QNX에서 순서대로 실행 중':s.status==='complete'?'실험 종료':'실험 종료 · 확인할 항목 있음';
+ $('job-detail').textContent=s.status==='running'?'Running on QNX in order':s.status==='complete'?'Experiment finished':'Experiment finished · items to check';
  $('pair-count').innerHTML=`${s.complete_pairs}<span class="unit">/ ${s.expected_pairs}</span>`;
- $('ai-count').innerHTML=`${s.totals.ai_confirmed}<span class="unit">회</span>`;
- $('ai-detail').textContent=s.totals.ai_confirmed?'실제 적용 확인 횟수 · 절감 증명은 별도':'현재까지 AI 정책 교체 없음';
- $('api-count').innerHTML=`${s.totals.api_requests}<span class="unit">회 요청</span>`;
- $('token-count').textContent=`${fmt(s.totals.tokens)} tokens 확인${s.totals.unknown_usage?' · '+s.totals.unknown_usage+'회 사용량 대기/미확인':''}`;
- const notices=[...s.notices];if(s.stale)notices.push({job:s.selected,kind:'recovery',message:'새 측정값 수신이 지연되고 있습니다. 마지막 관측값을 표시합니다.'});
+ $('ai-count').innerHTML=`${s.totals.ai_confirmed}<span class="unit">applied</span>`;
+ $('ai-detail').textContent=s.totals.ai_confirmed?'Confirmed applications · not proof of a saving':'No AI policy applied so far';
+ $('api-count').innerHTML=`${s.totals.api_requests}<span class="unit">requests</span>`;
+ $('token-count').textContent=`${fmt(s.totals.tokens)} tokens confirmed${s.totals.unknown_usage?' · '+s.totals.unknown_usage+' requests with usage pending or unknown':''}`;
+ const notices=[...s.notices];if(s.stale)notices.push({job:s.selected,kind:'recovery',message:'New measurements are late; showing the last observation.'});
  $('notice').className=notices.length?'banner'+(notices.some(n=>n.kind==='failure')?' bad':''):'banner hidden';
- const nextNotices=notices.length?`<strong>확인할 항목 ${notices.length}개 · 실험 완료와 정상 제어는 별개입니다.</strong><span>${esc(issueText(notices[0].message))}</span><details><summary>상세 기록</summary><ul>${notices.map(n=>`<li>${esc(n.job)} · ${esc(issueText(n.message))}</li>`).join('')}</ul></details>`:'';
+ const nextNotices=notices.length?`<strong>Items to check: ${notices.length} · a finished run is not the same as normal control.</strong><span>${esc(issueText(notices[0].message))}</span><details><summary>Details</summary><ul>${notices.map(n=>`<li>${esc(n.job)} · ${esc(issueText(n.message))}</li>`).join('')}</ul></details>`:'';
  if(nextNotices!==noticesMarkup){const open=$('notice').querySelector('details')?.open;$('notice').innerHTML=nextNotices;noticesMarkup=nextNotices;const detail=$('notice').querySelector('details');if(detail&&open)detail.open=true;}
- const nextJobs=s.jobs.map(j=>{const tone=j.status==='failed'?'bad':j.rollbacks?'warn':j.status==='complete'?'good':'';const symbol=j.status==='failed'?'!':j.rollbacks?'↶':j.status==='complete'?'✓':j.status==='running'?'●':'○';return `<button class="run ${j.id===s.selected?'active':''}" data-job="${esc(j.id)}" aria-pressed="${j.id===s.selected}"><span class="symbol ${tone}">${symbol}</span><span><span class="run-title">${j.pair}회차 · ${esc(labels[j.mode])}</span><br><span class="desc">${esc(statusName(j))}</span></span></button>`;}).join('');
+ const nextJobs=s.jobs.map(j=>{const tone=j.status==='failed'?'bad':j.rollbacks?'warn':j.status==='complete'?'good':'';const symbol=j.status==='failed'?'!':j.rollbacks?'↶':j.status==='complete'?'✓':j.status==='running'?'●':'○';return `<button class="run ${j.id===s.selected?'active':''}" data-job="${esc(j.id)}" aria-pressed="${j.id===s.selected}"><span class="symbol ${tone}">${symbol}</span><span><span class="run-title">Round ${j.pair} · ${esc(labels[j.mode])}</span><br><span class="desc">${esc(statusName(j))}</span></span></button>`;}).join('');
  if(nextJobs!==jobsMarkup){$('jobs').innerHTML=nextJobs;jobsMarkup=nextJobs;}
- $('selected-title').textContent=`${job.pair}회차 · ${labels[job.mode]}`;
- $('selected-state').textContent=job.failure?issueText(job.failure):s.running?(phases[s.phase]||s.phase):job.status==='pending'?'QNX 시작 대기':job.status==='running'?'실행 마무리 · 결과 수집 중':statusName(job)+' · 저장된 측정';
- $('sample-badge').textContent=s.running?(s.stale?'수신 지연':`관측 ${fmt(s.sample_age_s,1)}초 전`):job.status==='pending'?'측정 대기':'저장된 측정';
+ $('selected-title').textContent=`Round ${job.pair} · ${labels[job.mode]}`;
+ $('selected-state').textContent=job.failure?issueText(job.failure):s.running?(phases[s.phase]||s.phase):job.status==='pending'?'Waiting for QNX to start':job.status==='running'?'Finishing · collecting results':statusName(job)+' · saved measurements';
+ $('sample-badge').textContent=s.running?(s.stale?'Data late':`observed ${fmt(s.sample_age_s,1)} s ago`):job.status==='pending'?'Waiting for measurements':'Saved measurements';
  $('sample-badge').className='pill '+(s.running?(s.stale?'warn':'good'):'');
  $('request-count').innerHTML=`${fmt(s.completed_requests)}<span class="unit">/ ${fmt(s.configured_requests)}</span>`;
  $('request-bar').style.width=percent(s.completed_requests,s.configured_requests)+'%';
  $('p99').innerHTML=finite(s.p99_us)?`${fmt(s.p99_us/1000,2)}<span class="unit">ms</span>`:'—';
  $('rps').innerHTML=finite(s.throughput_rps)?`${fmt(s.throughput_rps,1)}<span class="unit">req/s</span>`:'—';
- $('p99-label').textContent='서비스 p99 · '+(s.health_scope==='whole_run'?'전체 요청':'최근 보고 구간');
- $('rps-label').textContent='처리량 · '+(s.health_scope==='whole_run'?'전체 요청':'최근 보고 구간');
+ $('p99-label').textContent='Service p99 · '+(s.health_scope==='whole_run'?'whole run':'last report window');
+ $('rps-label').textContent='Throughput · '+(s.health_scope==='whole_run'?'whole run':'last report window');
  const point=s.points.at(-1),privatePoint=s.points.filter(p=>finite(p.private_mib)).at(-1);
- $('private-value').textContent=privatePoint?fmt(privatePoint.private_mib,2)+' MiB'+(!s.running?' · 최종 관측':''):'측정 대기';
- $('guest-value').textContent=point?`${fmt(point.guest_mib,1)} / ${fmt(point.total_mib,1)} MiB`:'측정 대기';
+ $('private-value').textContent=privatePoint?fmt(privatePoint.private_mib,2)+' MiB'+(!s.running?' · final observation':''):'Waiting for measurements';
+ $('guest-value').textContent=point?`${fmt(point.guest_mib,1)} / ${fmt(point.total_mib,1)} MiB`:'Waiting for measurements';
  $('guest-bar').style.width=point?percent(point.guest_mib,point.total_mib)+'%':'0%';graph(s.points);
  const apiEvent=lastEvent('api_finished'),hasResponse=!!apiEvent,validResponse=apiEvent?.status==='candidate_valid_not_applied',apiFailed=hasResponse&&!validResponse;
  const rejected=lastEvent('ai_rejected')||(apiEvent?.reason?apiEvent:null),waiting=!!lastEvent('api_started')&&!hasResponse;
- const mode=s.control?.mode;const actual=!mode?'관측 대기':s.running?(mode==='advisor'&&stats.ai_confirmed?'AI 정책':mode==='solver'&&s.control.lease?'Solver':'기본 규칙'):s.control.lease?'종료 · 해제 확인 필요':mode==='rules'?'종료 · 기본 규칙':'실행 종료';
- const nodes=[['01 · SOLVER',stats.solver_confirmed?'적용 확인':job.mode==='rules'?'사용 안 함':'측정·계산 대기',stats.solver_confirmed?'good':''],['02 · OPENAI',job.mode!=='hybrid'?'사용 안 함':waiting?'제안 요청 중':apiFailed?'요청·검증 실패':hasResponse?'응답 수신':'요청 대기',apiFailed?'warn':hasResponse?'good':waiting?'live':''],['03 · 제안 검증',rejected?(rejected.reason==='no_meaningful_improvement'?'개선 없음':'제안 거절'):stats.ai_confirmed?'후보 통과':hasResponse?'검토 중':'대기',rejected?'warn':stats.ai_confirmed?'good':''],['04 · 현재 정책',actual,s.running&&mode==='advisor'?'good':stats.rollbacks?'warn':'live']];
+ const mode=s.control?.mode;const actual=!mode?'Waiting for observations':s.running?(mode==='advisor'&&stats.ai_confirmed?'AI policy':mode==='solver'&&s.control.lease?'Solver':'Rules'):s.control.lease?'Finished · release unconfirmed':mode==='rules'?'Finished · rules':'Run finished';
+ const nodes=[['01 · SOLVER',stats.solver_confirmed?'Confirmed':job.mode==='rules'?'Not used':'Waiting to measure and plan',stats.solver_confirmed?'good':''],['02 · OPENAI',job.mode!=='hybrid'?'Not used':waiting?'Requesting a proposal':apiFailed?'Request or validation failed':hasResponse?'Answer received':'Waiting to request',apiFailed?'warn':hasResponse?'good':waiting?'live':''],['03 · VALIDATION',rejected?(rejected.reason==='no_meaningful_improvement'?'No improvement':'Proposal rejected'):stats.ai_confirmed?'Candidate passed':hasResponse?'Reviewing':'Pending',rejected?'warn':stats.ai_confirmed?'good':''],['04 · POLICY IN FORCE',actual,s.running&&mode==='advisor'?'good':stats.rollbacks?'warn':'live']];
  $('flow').innerHTML=nodes.map(([label,text,tone])=>`<div class="node ${tone}"><div class="label">${label}</div><div class="state">${esc(text)}</div></div>`).join('');
- $('control-caption').textContent=`Solver 적용 ${stats.solver_confirmed||0} · AI 적용 ${stats.ai_confirmed||0} · 복구 ${stats.rollbacks||0}`;
- $('decision').textContent=stats.rollbacks?'기본 규칙으로 복구한 기록이 있습니다. 요청 처리가 끝나도 정상적인 Solver/AI 비교로 집계하지 않습니다.':rejected?(reasons[rejected.reason]||rejected.reason)+' · 메모리 절감 성공을 뜻하지 않습니다.':stats.ai_confirmed?'AI 정책 적용이 확인됐습니다. 실제 절감 여부는 완료된 반복 측정으로 판단합니다.':job.mode==='rules'?'기본 규칙으로 처리하는 기준 실험입니다. Solver와 OpenAI는 정책을 변경하지 않습니다.':'Solver가 먼저 제어합니다. AI 응답은 검증을 통과한 경우에만 정책에 적용됩니다.';
- const names={policy_confirmed:'정책 적용 확인',api_started:'OpenAI 제안 요청',api_finished:'OpenAI 응답 처리',ai_rejected:'AI 제안 채택 안 함',rollback_requested:'기본 규칙 복구 요청',rollback_confirmed:'기본 규칙 복구 확인',trial_completed:'AI 안전 시험 완료',stopping:'실행 종료 및 제어권 해제'};
+ $('control-caption').textContent=`Solver applied ${stats.solver_confirmed||0} · AI applied ${stats.ai_confirmed||0} · rollbacks ${stats.rollbacks||0}`;
+ $('decision').textContent=stats.rollbacks?'The rules were restored during this run. Even if every request finishes, it is not counted as a normal solver/AI comparison.':rejected?(reasons[rejected.reason]||rejected.reason)+' · this is not a memory saving.':stats.ai_confirmed?'An AI policy was confirmed. Whether it saved memory is judged from the completed repeated runs.':job.mode==='rules'?'Reference run under the rules. The solver and OpenAI do not change the policy.':'The solver controls first. An AI answer is applied only if it passes validation.';
+ const names={policy_confirmed:'Policy confirmed',api_started:'OpenAI proposal requested',api_finished:'OpenAI answer processed',ai_rejected:'AI proposal not adopted',rollback_requested:'Rules restore requested',rollback_confirmed:'Rules restore confirmed',trial_completed:'AI safety trial completed',stopping:'Run finished, control released'};
  const start=events[0]?.host_monotonic_s||0;
- $('timeline').innerHTML=events.filter(e=>names[e.event]).reverse().map(e=>`<div class="event ${e.event.includes('rollback')||e.event==='ai_rejected'?'warn':''}"><span class="mark">${e.event.includes('rollback')?'↶':'●'}</span><span class="time">${fmt((e.host_monotonic_s||start)-start,1)}s</span><span class="text">${esc(names[e.event])}<small>${esc(reasons[e.reason]||e.reason||labels[e.mode]||e.mode||e.status||'')}</small></span></div>`).join('')||'<div class="empty">주요 제어 이벤트를 기다립니다.</div>';
+ $('timeline').innerHTML=events.filter(e=>names[e.event]).reverse().map(e=>`<div class="event ${e.event.includes('rollback')||e.event==='ai_rejected'?'warn':''}"><span class="mark">${e.event.includes('rollback')?'↶':'●'}</span><span class="time">${fmt((e.host_monotonic_s||start)-start,1)}s</span><span class="text">${esc(names[e.event])}<small>${esc(reasons[e.reason]||e.reason||labels[e.mode]||e.mode||e.status||'')}</small></span></div>`).join('')||'<div class="empty">Waiting for key control events.</div>';
  comparison(s);
 }
-async function load(){if(busy)return;busy=true;try{const r=await fetch('/api/state'+(selected?'?job='+encodeURIComponent(selected):''),{cache:'no-store'});if(!r.ok)throw Error('recording');render(await r.json());}catch(e){$('connection').className='pill warn';$('connection').innerHTML='<i class="dot"></i><span>대시보드 연결 대기</span>';if(!state)$('run-name').textContent='측정 파일을 기다립니다. 화면 보기 스크립트가 실행 중인지 확인하세요.';}finally{busy=false;}}
+async function load(){if(busy)return;busy=true;try{const r=await fetch('/api/state'+(selected?'?job='+encodeURIComponent(selected):''),{cache:'no-store'});if(!r.ok)throw Error('recording');render(await r.json());}catch(e){$('connection').className='pill warn';$('connection').innerHTML='<i class="dot"></i><span>Waiting for the dashboard connection</span>';if(!state)$('run-name').textContent='Waiting for measurement files. Check that the viewer script is running.';}finally{busy=false;}}
 $('jobs').addEventListener('click',e=>{const button=e.target.closest('[data-job]');if(!button)return;selected=button.dataset.job;$('follow').checked=false;load();});
 $('follow').addEventListener('change',()=>{if($('follow').checked){selected=null;load();}});
 $('metric').addEventListener('change',()=>{if(state)comparison(state);});$('refresh').addEventListener('click',load);
