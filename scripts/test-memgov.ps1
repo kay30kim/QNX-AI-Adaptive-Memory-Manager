@@ -1,8 +1,8 @@
 # Integration tests for memgov on a QNX target, over SSH. Each check prints PASS or FAIL.
-#   scripts\test-memgov.ps1 [-HostAddress <host>] [-NoBuild]
+#   scripts\test-memgov.ps1 [-HostAddress <host>] [-NoBuild] [-Arch x86_64|aarch64le]
 # The target and the ssh options come from vm-common.ps1 ($env:MEMGOV_TARGET, $env:MEMGOV_SSH_CONFIG).
 # Needs root SSH (key) and qnxuser SSH. Uses about 60 MiB of the target for about 80 s.
-param([string]$HostAddress = '', [switch]$NoBuild)
+param([string]$HostAddress = '', [switch]$NoBuild, [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64')
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -29,10 +29,10 @@ function Reply([string]$text) {
 
 $HostAddress = Resolve-VmAddress $Root $HostAddress
 if (-not $NoBuild) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') | Select-Object -Last 1
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') -Arch $Arch | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw 'QNX test build failed' }
 }
-$qnx = Join-Path $Root '.build\qnx'
+$qnx = Join-Path $Root $(if ($Arch -eq 'x86_64') { '.build\qnx' } else { ".build\qnx-$Arch" })
 $ErrorActionPreference = 'Continue'
 & scp @Ssh (Join-Path $qnx 'memgov') (Join-Path $qnx 'memgovctl') (Join-Path $qnx 'memgov-guard') (Join-Path $qnx 'memgov_policy_test') (Join-Path $Root 'config\memgov-cockpit.conf') "root@${HostAddress}:$Dir/" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not install fresh policy test binaries' }
