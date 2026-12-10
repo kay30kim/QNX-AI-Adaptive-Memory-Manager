@@ -28,7 +28,7 @@
 # Options:
 #   -Seconds 60          cockpit duration (both modes use exactly the same workload settings)
 #   -MemoryMiB 2048      guest RAM; -Cpus 2
-#   -ImageRepo <dir>     the image repository (default ..\qnx_amd_image or $env:MEMGOV_IMAGE_REPO)
+#   -ImageRepo <dir>     where the built image is (default: $env:MEMGOV_IMAGE_REPO, image\, ..\qnx_amd_image)
 #   -IdentityFile <key>  the private key matching the public key baked into the image
 #   -SdkEnv <bat>        qnxsdp-env.bat when it is not in the default place (see build-qnx.ps1)
 #   -NoBuild             use the binaries already in .build\qnx and host\memgov-studio\target
