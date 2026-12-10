@@ -42,7 +42,7 @@ changed a measurement are listed first; each one was fixed in the code and is co
 | C++ cache workload (`memory_workload`; `tests/bounded_cache.cpp`, `buffer_pool.cpp`, `workload_telemetry.cpp`; `scripts/advisor/test-memory-workload.py` on QNX) | The cache and pool that the AI-advisor experiments control behave | Application buffer bytes, latency, throughput, cleanup | Application bytes are not process RAM | Reports say so; process RAM is measured by `ota-*` and the advisor benchmarks | 48 cases on QNX |
 | AI-advisor suite (Python, `tests/test_*.py`, 13 files) | The OpenAI advisor path is safe and its benchmarks are honest | Request/candidate contract and strict validation, shadow comparison, guarded live trials and rollback, multi-app coordination, benchmark grouping, power audit, manual Studio adapter | API answers are replayed, not live | Fixtures include malformed and hostile answers; the key never reaches the guest | 151 passed |
 | `memgov_rules_test`, `memgov_agent_test`, `memgov_platform_test` (host gcc and target qcc) | Rule language, agent and target identification | Grammar and evaluation, activation and demotion; strict JSON, knowledge-base CRC, investigator; classification of probes recorded on the laptop and in QEMU | Synthetic and recorded inputs | The same code runs on QNX | all three PASS |
-| `src/probes/qnx_primitives_probe.c` | Research facts about QNX 8.0 | Verified behaviours behind docs/research.md | Single run | Evidence log committed | see docs/evidence |
+| `tools/research/qnx_primitives_probe.c` | Research facts about QNX 8.0 | Verified behaviours behind docs/research.md | Single run | Evidence log committed | see docs/evidence |
 
 ## What the new metrics show on the archived runs
 
@@ -88,7 +88,7 @@ and with `--repeat`.
 
 ## Minimum RAM: capacity sweep (2026-11-30)
 
-`scripts\ram-sweep.ps1 -Capacities 1024,768,640,512,448 -Repeat 2`, final binaries (commit `ce23b34`
+`tools\experiments\ram-sweep.ps1 -Capacities 1024,768,640,512,448 -Repeat 2`, final binaries (commit `ce23b34`
 plus the sweep script fixes), 26 runs, summary in [sessions/ram-sweep/capacity.md](sessions/ram-sweep/capacity.md).
 
 | Check | Result |

@@ -1,6 +1,6 @@
 # Minimum viable RAM: runs the ram-contract scenario at several guest RAM sizes and reports, per
 # strategy, the smallest size at which every run met the service contract.
-#   scripts\ram-sweep.ps1 [-Capacities 1024,768,640,512] [-Repeat 2] [-Modes plain,static,adaptive]
+#   tools\experiments\ram-sweep.ps1 [-Capacities 1024,768,640,512] [-Repeat 2] [-Modes plain,static,adaptive]
 #                         [-LowModes static,adaptive] [-LowBelow 640] [-Vm noname] [-HostAddress <ip>]
 #                         [-Out sessions\ram-sweep] [-LeaveOff]
 # For each size it powers the VirtualBox VM off (after a sync), sets its RAM, boots it headless,
@@ -23,7 +23,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Studio = Join-Path $Root 'host\memgov-studio\target\release\memgov-studio.exe'
 $VBox = Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
 if (-not $Out) { $Out = Join-Path $Root ('sessions\ram-sweep-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }

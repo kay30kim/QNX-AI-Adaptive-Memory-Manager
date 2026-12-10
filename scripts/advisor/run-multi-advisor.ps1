@@ -2,11 +2,8 @@ param([switch]$NoApi, [switch]$FaultDrill, [switch]$NoBuild, [switch]$NoBrowser,
       [string]$Model, [string]$PythonExe)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (!$PythonExe) { $PythonExe = $env:QNX_PYTHON }
-if (!$PythonExe -and (Test-Path (Join-Path $repo '.build/python-runtime.txt'))) {
-    $PythonExe = (Get-Content (Join-Path $repo '.build/python-runtime.txt') -Raw).Trim()
-}
-if (!$PythonExe) { $PythonExe = (Get-Command python.exe -ErrorAction Stop).Source }
+. (Join-Path $repo 'scripts/common.ps1')
+$PythonExe = Resolve-ProjectPython -Root $repo -PythonExe $PythonExe
 if (!$NoBuild) {
     $multiApiKey = $env:OPENAI_API_KEY
     Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
@@ -18,8 +15,7 @@ if (!$NoBuild) {
     } finally { $env:OPENAI_API_KEY = $multiApiKey }
 }
 if (!$NoApi -and !$FaultDrill) {
-    if (!$env:OPENAI_API_KEY) { $env:OPENAI_API_KEY = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User') }
-    if (!$env:OPENAI_API_KEY) { $env:OPENAI_API_KEY = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY','Machine') }
+    Import-AdvisorKey
     if (!$env:OPENAI_API_KEY) { throw 'Set OPENAI_API_KEY or use -NoApi / -FaultDrill.' }
 }
 $options = @()

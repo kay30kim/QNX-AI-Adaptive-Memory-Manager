@@ -11,7 +11,7 @@
 # of its log):
 #    1 preflight      tools and the image are present
 #    2 build          QNX programs (qcc), memgov-studio (cargo), host unit tests (when gcc is present)
-#    3 qemu           a fresh QEMU guest on a private copy of the image (scripts\qemu-target.ps1)
+#    3 qemu           a fresh QEMU guest on a private copy of the image (scripts\target.ps1)
 #    4 ssh            the console prints the guest's SSH host key; ssh accepts only that key and logs in as root
 #    5 qnx            the guest runs QNX 8.0.0
 #    6 deploy         memgov, the workloads and the tests are installed in the guest
@@ -58,8 +58,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
-# qemu-target.ps1 has its own parameters: dot-source it with the same values, so ours are kept
-. (Join-Path $PSScriptRoot 'qemu-target.ps1') -MemoryMiB $MemoryMiB -Cpus $Cpus -IdentityFile $IdentityFile -ImageRepo $ImageRepo
+# target.ps1 has its own parameters: dot-source it with the same values, so ours are kept
+. (Join-Path $PSScriptRoot 'target.ps1') -MemoryMiB $MemoryMiB -Cpus $Cpus -IdentityFile $IdentityFile -ImageRepo $ImageRepo
 if (-not $HostAddress) { Remove-Item Env:MEMGOV_SSH_CONFIG -ErrorAction SilentlyContinue }
 . (Join-Path $PSScriptRoot 'vm-common.ps1')
 $Studio = Join-Path $Root 'host\memgov-studio\target\release\memgov-studio.exe'
@@ -432,7 +432,7 @@ try {
     Write-Host "`nFAILED: $failure" -ForegroundColor Red
 } finally {
     if ($script:Target) {
-        if ($KeepTarget) { Write-Host "guest left running: scripts\qemu-target.ps1 stop -Name $($script:Target.name) -RemoveDisk" }
+        if ($KeepTarget) { Write-Host "guest left running: scripts\target.ps1 stop -Name $($script:Target.name) -RemoveDisk" }
         else {
             $remove = ($exitCode -eq 0)
             Stop-QemuTarget $script:Target -Graceful -RemoveDisk:$remove

@@ -1,5 +1,5 @@
 # Learned-rules and distributed-control experiments on a QNX target (bare metal or VM).
-#   scripts\run-learning.ps1 -Mode <mode> [-HostAddress qnx-amd.local] [-Iterations 8] [-Kb <name>] [-CutAfter 4]
+#   tools\experiments\run-learning.ps1 -Mode <mode> [-HostAddress qnx-amd.local] [-Iterations 8] [-Kb <name>] [-CutAfter 4]
 # Modes (docs/experiments.md):
 #   plain   memgov alone, no learned rules (the baseline)
 #   rules   memgov alone with the learned ruleset of an earlier run (-Kb): autonomous, offline
@@ -27,7 +27,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Dir = '/data/home/root/memgov'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $run = "learn-$stamp-$Mode"
@@ -40,7 +40,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Supervisor = Join-Path $Root '.build\host\memgov-supervisor.exe'
 $Report = Join-Path $Root '.build\host\memgov-learn-report.exe'
 $SshOpts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5')
-# a QEMU guest started by scripts\qemu-target.ps1 is reached through its own ssh config
+# a QEMU guest started by scripts\target.ps1 is reached through its own ssh config
 $SshF = ''
 if ($env:MEMGOV_SSH_CONFIG) {
     $SshOpts = @('-F', $env:MEMGOV_SSH_CONFIG) + $SshOpts

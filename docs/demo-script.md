@@ -8,7 +8,7 @@ music you made yourself.
 ## Before recording
 
 1. Choose the target. The physical laptop booted from the QNX USB image (`qnx-amd.local`) is the
-   strongest proof of "running on the device"; a QEMU guest (`scripts\qemu-target.ps1 start`) or the
+   strongest proof of "running on the device"; a QEMU guest (`scripts\target.ps1 start`) or the
    VirtualBox VM also works. Deploy once: `scripts\deploy.ps1 -HostAddress <target>`.
 2. Have three windows ready:
    - **A:** PowerShell in the repository.

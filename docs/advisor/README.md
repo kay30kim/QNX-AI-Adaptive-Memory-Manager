@@ -40,7 +40,7 @@ checks it against the API and never writes it to a project file.
 scripts\manual\start-manual-studio.ps1             # Studio with an "Ask AI once" button (see ../manual-demo.md)
 scripts\advisor\run-live-advisor.ps1 -FaultDrill   # live advisor, synthetic candidates, no API
 scripts\advisor\run-multi-advisor.ps1              # three applications under one policy
-scripts\advisor\benchmark-multi-advisor.ps1        # rules vs solver vs solver + OpenAI, repeated
+scripts\advisor\benchmark-advisor.ps1 -Apps multi        # rules vs solver vs solver + OpenAI, repeated
 python tests\test_live_advisor.py                  # one of the 13 host test files (151 tests, no VM, no API)
 ```
 

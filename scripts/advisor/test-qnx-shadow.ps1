@@ -1,15 +1,8 @@
 param([string]$PythonExe)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (!$PythonExe) { $PythonExe = $env:QNX_PYTHON }
-if (!$PythonExe -and (Test-Path (Join-Path $repo '.build/python-runtime.txt'))) {
-    $PythonExe = (Get-Content (Join-Path $repo '.build/python-runtime.txt') -Raw).Trim()
-}
-if (!$PythonExe) {
-    $candidate = Get-Command python.exe,python3.exe -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*Microsoft\WindowsApps*' } | Select-Object -First 1
-    if ($candidate) { $PythonExe = $candidate.Source }
-}
-if (!$PythonExe) { throw 'Pass -PythonExe <python.exe> or set QNX_PYTHON.' }
+. (Join-Path $repo 'scripts/common.ps1')
+$PythonExe = Resolve-ProjectPython -Root $repo -PythonExe $PythonExe
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-shadow-evaluator.ps1') -Test
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test-openai-shadow.ps1') -PythonExe $PythonExe

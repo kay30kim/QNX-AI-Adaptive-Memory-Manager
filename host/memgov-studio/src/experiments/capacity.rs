@@ -1,4 +1,4 @@
-//! Minimum viable RAM. Reads the battery results of a capacity sweep (scripts\ram-sweep.ps1: one
+//! Minimum viable RAM. Reads the battery results of a capacity sweep (tools\experiments\ram-sweep.ps1: one
 //! directory per guest RAM size, each with a vm.json saying the configured size and what QNX
 //! reported) and finds, per strategy, the lowest tested RAM at which every run met the scenario's
 //! service contract. A run that ended in an infrastructure error is kept and shown, and makes its

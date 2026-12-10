@@ -203,6 +203,7 @@ tr.chosen td { background: var(--wash); }
   <div class="sub" id="footer"></div>
 </div>
 <script>
+if (document.documentElement.dataset.view !== "benchmark") {
 "use strict";
 const $ = (id) => document.getElementById(id);
 const MIB = 1048576;
@@ -835,6 +836,8 @@ $("window").addEventListener("change", render);
 window.addEventListener("resize", render);
 fetch("/api/scenarios").then((r) => r.json()).then((b) => { state.battery = b; render(); }).catch(() => {});
 poll();
+}
 </script>
+<script src="/benchmark.js"></script>
 </body>
 </html>

@@ -66,7 +66,7 @@ It is a fresh pressure/soak campaign: three seeds/order rotations and all three
 were substituted into earlier results.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-multi-advisor.ps1 -NoBrowser -NoBuild -Profiles pressure -Repeats 3 -SoakSeconds 600
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps multi -NoBrowser -NoBuild -Profiles pressure -Repeats 3 -SoakSeconds 600
 ```
 
 `-NoBuild` used the freshly rebuilt workload and unchanged governor/evaluator.
@@ -187,7 +187,8 @@ time bounds, query time and exporter, alongside the earlier five-event audit.
 An inaccessible log is reported as unavailable, not as zero events.
 
 Input hashes match the preceding campaign except for `host/power_activity.py`
-and `scripts/advisor/benchmark-multi-advisor.py`. QNX binaries, controller code, workload
+and the then-current `scripts/advisor/benchmark-multi-advisor.py` (now consolidated
+in `host/benchmark_campaign.py`). QNX binaries, controller code, workload
 configuration, 100 ms RPC deadline and acceptance thresholds are unchanged.
 No inputs changed during the run. The archive includes the source/test patch
 over `f12982b`.

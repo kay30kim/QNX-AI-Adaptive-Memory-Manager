@@ -2,7 +2,6 @@
 import argparse
 import copy
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,9 +22,7 @@ from live_advisor import command_for, stream_sequence
 from recording_io import error_details
 from multi_advisor import APPS, MultiController, members, publish
 
-spec = importlib.util.spec_from_file_location('live_lab', ROOT/'scripts/advisor/run-live-advisor.py')
-lab = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lab)
+import advisor_guest as lab
 
 
 def configs():
@@ -135,7 +132,7 @@ def run(args):
     timeout = getattr(args, 'timeout', 110)
     compact_logs = getattr(args, 'compact_logs', False)
     paths = [ROOT/p for p in ('host/multi_advisor.py','host/live_advisor.py','scripts/advisor/run-multi-advisor.py',
-             'scripts/advisor/run-live-advisor.py','host/qemu_serial.py','host/openai_shadow.py',
+             'host/advisor_guest.py','host/qnx_ifs.py','host/qemu_serial.py','host/openai_shadow.py',
              'host/qnx_shadow_compare.py','host/advisor_contract.py','host/recording_io.py','config/memgov-multi.conf')]
     # Keep one fingerprint across normal and pressure runs in a campaign.
     paths += [ROOT/'.build/qnx'/n for n in ('memgov','memgovctl','memory_workload','memload')]

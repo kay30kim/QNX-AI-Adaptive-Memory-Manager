@@ -22,14 +22,11 @@
 
 #![recursion_limit = "256"] // serde_json::json! with large objects (report.rs)
 
+mod experiments;
+use experiments::{bench, capacity, experiment};
 mod advisor;
 mod manual_advisor;
-mod capacity;
-mod elastic;
-mod bench;
 mod control;
-mod experiment;
-mod footprint;
 mod http;
 mod optimizer;
 mod report;
@@ -317,7 +314,7 @@ pub fn git_commit() -> Option<String> {
 }
 
 /// The ssh invocation for the target. MEMGOV_SSH_CONFIG names an OpenSSH config file (written by
-/// scripts/qemu-target.ps1 for a QEMU guest: its port, host key and identity); without it ssh uses
+/// scripts/target.ps1 for a QEMU guest: its port, host key and identity); without it ssh uses
 /// the user's own configuration. --port is passed only when it is not the default 22, so that the
 /// config's Port applies.
 pub fn ssh_command(a: &Args, user: &str, host: &str, remote: &str) -> Command {

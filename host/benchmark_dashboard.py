@@ -10,10 +10,12 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import policy_benchmark as analysis
+import multi_benchmark
+from multi_advisor import APPS, members
 from recording_io import open_recording
 
 ROOT = Path(__file__).resolve().parents[1]
-JOB_ID = re.compile(r'pair-\d{2}-(rules|solver|hybrid)\Z')
+JOB_ID = re.compile(r'(pair|steady|burst|pressure|soak)-\d{2}-(rules|solver|hybrid)\Z')
 
 def read_json(path, default=None, limit=4*1024*1024):
     try:
@@ -26,11 +28,16 @@ def read_json(path, default=None, limit=4*1024*1024):
         return default
 
 
-def latest_run(root=ROOT/'measurements/policy-benchmark'):
-    paths = [p for p in root.glob('*') if p.is_dir() and (p/'experiment.json').is_file()]
+def analysis_for(experiment):
+    return multi_benchmark if experiment.get('apps') == 'multi' or any('profile' in j for j in experiment['jobs']) else analysis
+
+
+def latest_run(root=None):
+    roots = [root] if root else [ROOT/'measurements/policy-benchmark', ROOT/'measurements/multi-benchmark']
+    paths = [p for folder in roots for p in folder.glob('*') if p.is_dir() and (p/'experiment.json').is_file()]
     if not paths:
-        raise ValueError('No recorded experiment. Run benchmark-live-advisor.ps1 first.')
-    return max(paths,key=lambda p:(p/'experiment.json').stat().st_mtime_ns)
+        raise ValueError('No recorded experiment. Run benchmark-advisor.ps1 first.')
+    return max(paths, key=lambda p:(p/'experiment.json').stat().st_mtime_ns)
 
 
 def number(value):
@@ -39,7 +46,8 @@ def number(value):
 
 class Trace:
     """Incremental bounded tail: incomplete JSON lines wait for the next poll."""
-    def __init__(self):
+    def __init__(self, multi=False):
+        self.multi = multi
         self.offset = 0
         self.pending = b''
         self.points = deque(maxlen=240)
@@ -49,7 +57,7 @@ class Trace:
         try:
             size = path.stat().st_size
             if size<self.offset:
-                self.__init__()
+                self.__init__(self.multi)
             with open_recording(path) as f:
                 # Starting on a saved large run only needs its recent history.
                 if self.offset==0 and size>1024*1024:
@@ -83,6 +91,10 @@ class Trace:
                 continue
             ps = [p for p in v.get('procs',[]) if p.get('name')=='memory_workload']
             private = number(ps[0].get('private')) if len(ps)==1 else None
+            if self.multi:
+                apps = members(v)
+                sizes = [number(p.get('private')) for p in apps.values()] if apps else []
+                private = sum(sizes) if len(sizes) == len(APPS) and all(v is not None for v in sizes) else None
             if self.points and t<=self.points[-1]['t_ns']:
                 continue
             self.points.append({'t_ns':t,'guest_mib':(total-free)/analysis.MIB,'total_mib':total/analysis.MIB,
@@ -141,6 +153,8 @@ class Dashboard:
         if not isinstance(experiment,dict) or not isinstance(experiment.get('jobs'),list):
             raise ValueError('Experiment recording is not ready')
         jobs = experiment['jobs']
+        module = analysis_for(experiment)
+        multi = module is multi_benchmark
         if not jobs or any(not JOB_ID.fullmatch(j.get('id','')) for j in jobs):
             raise ValueError('Invalid recorded job identifiers')
         ids = [j['id'] for j in jobs]
@@ -153,10 +167,10 @@ class Dashboard:
         if not folder.is_relative_to(self.run):
             raise ValueError('Job directory outside experiment')
         status = read_json(folder/'control/status.json',{}) or {}
-        trace = self.traces.setdefault(selected,Trace())
+        trace = self.traces.setdefault(selected,Trace(multi))
         trace.update(folder/'stream.ndjson')
         events = read_events(folder/'control/events.ndjson')
-        summary = analysis.aggregate(experiment)
+        summary = module.aggregate(experiment)
         cards, notices = [], []
         totals = {'api_requests':0,'ai_confirmed':0,'rollbacks':0,'tokens':0,'unknown_usage':0}
         for item in jobs:
@@ -177,7 +191,7 @@ class Dashboard:
             rollbacks = stats.get('rollbacks',0)
             card = {'id':item['id'],'pair':item['pair'],'mode':item['mode'],'status':item['status'],
                     'rollbacks':rollbacks,'ai_confirmed':stats.get('ai_confirmed',0),
-                    'failure':item.get('failure'),'tokens':api.get('total_tokens',0)}
+                    'profile':item.get('profile'), 'failure':item.get('failure'),'tokens':api.get('total_tokens',0)}
             cards.append(card)
             if item.get('failure'):
                 notices.append({'job':item['id'],'kind':'failure','message':item['failure']})
@@ -204,18 +218,25 @@ class Dashboard:
             completed = request_count(folder/'workload.log')
         if completed is None:
             completed = health.get('requests') if health else None
-        return {'run':self.run.name,'status':experiment['status'],'active_job':active,'selected':selected,
+        configured = job.get('config',{}).get('requests')
+        application_metrics = metrics.get('apps', {})
+        if multi:
+            configured = sum(c['requests'] for c in job.get('config',{}).get('apps',{}).values())
+            application_metrics = application_metrics or status.get('health', {})
+            counts = [v.get('completed', v.get('requests')) for v in application_metrics.values()]
+            completed = sum(counts) if len(counts) == len(APPS) and all(number(v) is not None for v in counts) else None
+        return {'run':self.run.name, 'apps':'multi' if multi else 'single', 'application_metrics':application_metrics,'status':experiment['status'],'active_job':active,'selected':selected,
                 'jobs':cards,'finished_jobs':sum(j['status'] in ('complete','failed','interrupted') for j in jobs),
-                'complete_pairs':summary['complete_pairs'],'expected_pairs':summary['expected_pairs'],
+                'complete_pairs':summary.get('complete_pairs',summary.get('included_pairs',0)),'expected_pairs':summary['expected_pairs'],
                 'excluded_pairs':summary['excluded_pairs'],'groups':summary['groups'],'verdict':summary['verdict'],
                 'notices':notices,'totals':totals,'running':running,'sample_age_s':age,
                 'stale':bool(running and (age is None or age>3)),
                 'phase':status.get('phase','preparing'),'reason':status.get('reason',''),
                 'control':sample.get('control',{}),'stats':status.get('stats',job.get('stats',{})),
                 'events':events[-100:],'points':list(trace.points),'completed_requests':completed,
-                'configured_requests':job.get('config',{}).get('requests'),
-                'p99_us':metrics.get('latency_p99_us') if metrics else (health or {}).get('p99_us'),
-                'throughput_rps':metrics.get('throughput_rps') if metrics else
+                'configured_requests':configured,
+                'p99_us':None if multi else metrics.get('latency_p99_us') if metrics else (health or {}).get('p99_us'),
+                'throughput_rps':None if multi else metrics.get('throughput_rps') if metrics else
                     ((health or {}).get('rps_milli',0)/1000 if health else None),
                 'health_scope':'whole_run' if metrics else 'recent_window','read_only':True}
 
@@ -235,15 +256,19 @@ def make_server(dashboard, port=0):
                 self.send_error(403); return
             try:
                 if route.path=='/':
-                    body = (ROOT/'host/benchmark_dashboard.html').read_bytes()
+                    body = (ROOT/'host/memgov-studio/web/index.html').read_text(encoding='utf-8').replace('<html lang="en">', '<html lang="en" data-view="benchmark">').encode('utf-8')
                     mime = 'text/html; charset=utf-8'
+                elif route.path=='/benchmark.js':
+                    body = (ROOT/'host/memgov-studio/web/benchmark.js').read_bytes()
+                    mime = 'text/javascript; charset=utf-8'
                 elif route.path=='/api/state':
                     selected = parse_qs(route.query).get('job',[None])[0]
                     body = json.dumps(dashboard.snapshot(selected),ensure_ascii=False,allow_nan=False).encode('utf-8')
                     mime = 'application/json; charset=utf-8'
                 elif route.path=='/report.html':
                     experiment = read_json(dashboard.run/'experiment.json')
-                    body = analysis.render(analysis.aggregate(experiment),experiment,live_url='/').encode('utf-8')
+                    module = analysis_for(experiment)
+                    body = module.render(module.aggregate(experiment),experiment).encode('utf-8')
                     mime = 'text/html; charset=utf-8'
                 else:
                     self.send_error(404); return

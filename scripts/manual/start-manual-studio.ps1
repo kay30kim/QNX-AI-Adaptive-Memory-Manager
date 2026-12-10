@@ -4,13 +4,8 @@ param([switch]$NoBuild, [switch]$NoApi, [switch]$Observe, [switch]$NoBrowser,
       [ValidateRange(1,86400)][int]$DurationSeconds)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (!$PythonExe) { $PythonExe = $env:QNX_PYTHON }
-if (!$PythonExe -and (Test-Path (Join-Path $repo '.build/python-runtime.txt'))) {
-    $PythonExe = (Get-Content (Join-Path $repo '.build/python-runtime.txt') -Raw).Trim()
-}
-if (!$PythonExe -or !(Test-Path -LiteralPath $PythonExe)) {
-    $PythonExe = (Get-Command python.exe -ErrorAction Stop).Source
-}
+. (Join-Path $repo 'scripts/common.ps1')
+$PythonExe = Resolve-ProjectPython -Root $repo -PythonExe $PythonExe
 if (!$Shell -and !$NoBuild) {
     $localRust = Join-Path $repo '.build/rust'
     $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue

@@ -41,7 +41,7 @@ lid closure still overrides this request;
 see [Microsoft's execution-state documentation](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-multi-advisor.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps multi
 ```
 
 The launcher builds once, starts each isolated QEMU guest automatically, and
@@ -62,7 +62,7 @@ Use `-NoBuild` after building the current sources and `-NoBrowser` for unattende
 runs. An API-free pressure preflight is:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-multi-advisor.ps1 -NoApi -NoBuild -Profiles pressure -Repeats 1 -SoakSeconds 0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps multi -NoApi -NoBuild -Profiles pressure -Repeats 1 -SoakSeconds 0
 ```
 
 `-Repeats` supports 1–10, `-Seconds` 60–180, `-SoakSeconds` zero (omit) or 60–3600,
@@ -240,7 +240,7 @@ was not finalized by the interrupted process. It supplies no performance evidenc
 The fresh campaign used the same newly built binaries with the authorized launcher:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-multi-advisor.ps1 -NoBrowser -NoBuild
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps multi -NoBrowser -NoBuild
 ```
 
 `-NoBuild` here followed a successful build; it is not a substitute for building

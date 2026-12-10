@@ -1,5 +1,6 @@
 """Compile and test workload + telemetry in QNX/QEMU using the sibling SDP/VM."""
 import argparse
+import sys
 import json
 import uuid
 import csv
@@ -12,8 +13,8 @@ import time
 from collections import OrderedDict
 
 ROOT = Path(__file__).resolve().parents[2]
-VM = ROOT.parent / "qnx-hello-vm"
-SDK = ROOT.parent / "qnx800"
+sys.path.insert(0, str(ROOT/"host"))
+import qnx_ifs
 BUILD = ROOT / ".build" / "workload-tests"
 QEMU = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "qemu/qemu-system-x86_64.exe"
 if not __debug__:
@@ -24,10 +25,7 @@ parser.add_argument("--sdk-env", type=Path)
 args = parser.parse_args()
 if args.host and (args.host.startswith("-") or not re.fullmatch(r"[A-Za-z0-9.:-]+", args.host)):
     parser.error("invalid target host")
-sdk_env = args.sdk_env or SDK / "qnxsdp-env.bat"
-if args.host and not args.sdk_env and (ROOT / "qnx.local.json").exists():
-    config = json.loads((ROOT / "qnx.local.json").read_text(encoding="utf-8-sig"))
-    sdk_env = Path(config.get("SdkEnv") or sdk_env)
+sdk_env = args.sdk_env or qnx_ifs.sdk_environment()
 BUILD.mkdir(parents=True, exist_ok=True)
 
 cases = {
@@ -88,16 +86,6 @@ script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 1000
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_cache_interrupted",
            "echo BEGIN_cache_unit", "/proc/boot/cache_test", "echo EXIT=$?", "echo END_cache_unit", "echo STEP1_TESTS_DONE"]
 (BUILD / "cases.sh").write_text("\n".join(script) + "\n", encoding="ascii", newline="\n")
-if not args.host:
-    base = (VM / "output/build/ifs.build").read_text()
-    assert "\n/proc/boot/hello\n" in base, "Expected Hello World startup entry"
-    base = base.replace("\n/proc/boot/hello\n", "\n/proc/boot/sh /proc/boot/cases.sh\n", 1)
-    base += (f"\n[uid=0 gid=0 perms=0755] /proc/boot/memory_workload={BUILD.as_posix()}/memory_workload\n"
-             f"[uid=0 gid=0 perms=0444] /proc/boot/cases.sh={BUILD.as_posix()}/cases.sh\n")
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/telemetry_test={BUILD.as_posix()}/telemetry_test\n"
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/pool_test={BUILD.as_posix()}/pool_test\n"
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/cache_test={BUILD.as_posix()}/cache_test\n"
-    (BUILD / "test.build").write_text(base, encoding="ascii")
 batch = ["@echo off", f'call "{sdk_env}" >nul', "@echo off",
          "if errorlevel 1 exit /b 1",
          f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.cpp"}" -o "{BUILD / "memory_workload"}"',
@@ -108,14 +96,12 @@ batch = ["@echo off", f'call "{sdk_env}" >nul', "@echo off",
          "if errorlevel 1 exit /b 1",
          f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.cpp"}" -o "{BUILD / "cache_test"}"',
          "if errorlevel 1 exit /b 1"]
+(BUILD / "compile.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
+subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "compile.cmd")], check=True, env=qnx_ifs.without_key())
 if not args.host:
-    batch += [f'cd /d "{VM}"',
-         'set "MKFS_PATH=../qnx800/target/qnx/x86_64;../qnx800/target/qnx/x86_64/boot/sys;../qnx800/target/qnx;."',
-         'set "PROCESSOR=x86_64"',
-         f'mkifs -o "{BUILD}" "{BUILD / "test.build"}" "{BUILD / "test.bin"}"',
-         "exit /b %errorlevel%"]
-(BUILD / "build.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
-subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "build.cmd")], check=True)
+    files = {n:BUILD/n for n in ('memory_workload', 'telemetry_test', 'pool_test', 'cache_test')}
+    files['cases.sh'] = (BUILD/'cases.sh', '0444')
+    qnx_ifs.build(BUILD, 'test', files, entry='cases.sh', sdk=sdk_env)
 log_path = BUILD / "qnx-test.log"
 if args.host:
     remote_dir = "/tmp/memgov-workload-test-" + uuid.uuid4().hex
@@ -133,10 +119,8 @@ if args.host:
         subprocess.run([*ssh, "cd " + remote_dir + " && rm -f " + " ".join(files) + " && rmdir " + remote_dir], check=True, timeout=10)
 else:
     with log_path.open("wb") as log:
-        proc = subprocess.Popen([str(QEMU), "-cpu", "max", "-m", "1024", "-smp", "2",
-                                 "-display", "none", "-serial", "stdio", "-monitor", "none",
-                                 "-nic", "none", "-kernel", str(BUILD / "test.bin")],
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(qnx_ifs.qemu_arguments(QEMU, BUILD/'test.bin', ram=1024),
+                                env=qnx_ifs.without_key(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:

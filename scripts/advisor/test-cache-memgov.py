@@ -7,8 +7,11 @@ import subprocess
 import time
 import uuid
 import argparse
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/"host"))
+import qnx_ifs
 
 
 def main():
@@ -51,31 +54,21 @@ def main():
     lines += ['/proc/boot/memory_workload --memgov --mode pool', 'echo BAD_MODE_EXIT=$?',
               '/proc/boot/memory_workload --memgov --mode cache --metrics-csv', 'echo BAD_CSV_EXIT=$?', 'echo CACHE_TEST_DONE']
     (out / 'cases.sh').write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
-    vm = ROOT.parent / 'qnx-hello-vm'
-    sdk = Path(json.loads((ROOT / 'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
-    base = (vm / 'output/build/ifs.build').read_text()
-    if base.count('/proc/boot/hello\n') != 1:
-        raise RuntimeError('Expected one hello startup entry')
-    base = base.replace('/proc/boot/hello\n', '/proc/boot/sh /proc/boot/cases.sh\n', 1)
-    files = {n: ROOT / '.build/qnx' / n for n in ('memgov', 'memgovctl', 'memory_workload')}
-    files.update({'cache-grant-request': out / 'cache-grant-request', 'cases.sh': out / 'cases.sh',
-                  'memgov-cache-test.conf': ROOT / 'config/memgov-cache-test.conf'})
-    for name, path in files.items():
-        base += f'\n[uid=0 gid=0 perms=0755] /proc/boot/{name}={path.as_posix()}\n'
-    (out / 'test.build').write_text(base, encoding='ascii')
-    target = sdk.parent / 'target/qnx'
+    sdk = qnx_ifs.sdk_environment()
     batch = (f'@echo off\ncall "{sdk}" >nul\n@echo off\nif errorlevel 1 exit /b 1\n'
              f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/cache_grant_request.c"}" -o "{out / "cache-grant-request"}"\n'
-             f'if errorlevel 1 exit /b 1\ncd /d "{vm}"\nset "MKFS_PATH={target}/x86_64;{target}/x86_64/boot/sys;{target};."\n'
-             f'set "PROCESSOR=x86_64"\nmkifs -o "{out}" "{out / "test.build"}" "{out / "test.bin"}"\nexit /b %errorlevel%\n')
-    (out / 'build.cmd').write_text(batch, encoding='ascii')
-    subprocess.run(['cmd', '/d', '/c', str(out / 'build.cmd')], check=True)
+             'exit /b %errorlevel%\n')
+    (out/'compile.cmd').write_text(batch, encoding='ascii')
+    subprocess.run(['cmd', '/d', '/c', str(out/'compile.cmd')], check=True, env=qnx_ifs.without_key())
+    files = {n: ROOT/'.build/qnx'/n for n in ('memgov', 'memgovctl', 'memory_workload')}
+    files.update({'cache-grant-request':out/'cache-grant-request', 'cases.sh':out/'cases.sh',
+                  'memgov-cache-test.conf':ROOT/'config/memgov-cache-test.conf'})
+    qnx_ifs.build(out, 'test', files, entry='cases.sh', sdk=sdk)
     log_path = out / 'guest.log'
     qemu = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'qemu/qemu-system-x86_64.exe'
     with log_path.open('wb') as log:
-        process = subprocess.Popen([str(qemu), '-cpu', 'max', '-m', '256', '-smp', '2', '-display', 'none',
-                                    '-serial', 'stdio', '-monitor', 'none', '-nic', 'none', '-kernel', str(out / 'test.bin')],
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(qnx_ifs.qemu_arguments(qemu, out/'test.bin', ram=256),
+                                   env=qnx_ifs.without_key(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 150
             printed = 0
