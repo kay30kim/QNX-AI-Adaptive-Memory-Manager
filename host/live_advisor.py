@@ -501,16 +501,16 @@ class Controller:
                               f'<td>{h["p99_us"]}</td><td>{h["rps_milli"]/1000:.1f}</td></tr>'
                               for pid,h in self.health.items())
         refresh = '' if self.closed else '<meta http-equiv="refresh" content="2">'
-        banner = '<p><strong>테스트 후보·실패 신호 주입 모드 — 실제 OpenAI 제안이나 성능 우위를 뜻하지 않습니다.</strong></p>' if self.synthetic else ''
+        banner = '<p><strong>Test candidates and injected failure signals: not real OpenAI proposals and not a performance advantage.</strong></p>' if self.synthetic else ''
         text = f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<title>QNX Step 14</title>
 <style>body{{font:17px system-ui;background:#eef5fc;color:#173b60;max-width:1000px;margin:35px auto;padding:20px}}section{{background:white;padding:24px;margin:15px 0;border-radius:12px}}progress{{width:100%;height:28px}}td{{padding:7px;border-bottom:1px solid #dde8f3}}h1{{font-size:28px}}</style>
 <h1>Step 14 · QNX / Solver / OpenAI</h1>{banner}<section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p>
-<p>실제 QNX 사용 RAM: {used:.2f} / {total:.0f} MiB</p><progress max="{total}" value="{used}"></progress>
-<p>Solver 적용 확인 {self.stats['solver_confirmed']} · AI 적용 확인 {self.stats['ai_confirmed']} · 거절 {self.stats['ai_rejected']} · 복구 요청 {self.stats['rollbacks']}</p>
-<p>API 요청 {self.requests}/{self.max_requests} · {'실행 종료 — 저장된 결과' if self.closed else '2초마다 화면 갱신'}<br>적용 성공은 메모리 절감 증명이 아닙니다. 효과 비교는 Step 15에서 진행합니다.</p></section>
-<section><h2>실제 서비스 측정값</h2><table><tr><th>PID</th><th>처리 요청</th><th>요청 실패</th><th>구간 p99 (µs)</th><th>처리량 (req/s)</th></tr>{health_rows}</table>
-<p>p99는 최근 10개 요청의 서비스 시간입니다. 장기 성능 비교는 별도 반복 실험이 필요합니다.</p></section>
-<section><h2>제어 기록</h2><table>{rows}</table><p><a href="status.json">측정값과 상태 JSON</a> · <a href="events.ndjson">전체 이벤트</a></p></section></html>'''
+<p>QNX RAM in use: {used:.2f} / {total:.0f} MiB</p><progress max="{total}" value="{used}"></progress>
+<p>Solver confirmed {self.stats['solver_confirmed']} · AI confirmed {self.stats['ai_confirmed']} · rejected {self.stats['ai_rejected']} · rollbacks requested {self.stats['rollbacks']}</p>
+<p>API requests {self.requests}/{self.max_requests} · {'run finished: saved result' if self.closed else 'refreshes every 2 s'}<br>An applied policy is not proof of a memory saving; the effect is compared in Step 15.</p></section>
+<section><h2>Measured service health</h2><table><tr><th>PID</th><th>Requests</th><th>Failed</th><th>Window p99 (µs)</th><th>Throughput (req/s)</th></tr>{health_rows}</table>
+<p>p99 is the service time over the last 10 requests. Long-run performance needs separate repeated runs.</p></section>
+<section><h2>Control record</h2><table>{rows}</table><p><a href="status.json">Measurements and status JSON</a> · <a href="events.ndjson">All events</a></p></section></html>'''
         self.publish_view('status.html', text)
 
     def close(self):

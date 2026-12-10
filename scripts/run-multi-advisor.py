@@ -345,7 +345,7 @@ def run(args):
         publish(out/'report.json', report)
         c.outcome, c.observing = report, False
         c.phase = 'completed' if report['passed'] else 'verification_failed'
-        c.reason = '앱 3개의 제어·완료 검증 종료. AI 절감 효과는 별도 반복 비교가 필요합니다.'
+        c.reason = 'Control and completion checks of the three applications finished. An AI saving needs separate repeated comparisons.'
         c.view()
         print(json.dumps({'passed':report['passed'], 'checks':checks, 'stats':c.stats}, indent=2), flush=True)
         print(f'Open: {out / "status.html"}\nReport: {out / "report.json"}', flush=True)

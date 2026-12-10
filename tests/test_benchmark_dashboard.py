@@ -137,7 +137,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(data['complete_pairs'],2)
             with urlopen(base+'/report.html',timeout=3) as response:
                 report = response.read().decode('utf-8')
-                self.assertIn('유효한 동일 조건 묶음: 2 / 3',report)
+                self.assertIn('Valid matched groups: 2 / 3',report)
                 self.assertIn('control_recovery_during_run',report)
             self.assertFalse((self.run/'report.html').exists())
             for route in ('/.env','/experiment.json','/../secret'):

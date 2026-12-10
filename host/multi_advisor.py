@@ -143,32 +143,32 @@ class MultiController(Controller):
             capacity = h.get('cache_capacity')
             if type(capacity) is not int or capacity < 0:
                 capacity = None
-            cap = f"{p['cap']/MIB:.2f} MiB" if p and p['cap'] else '없음'
-            freshness = '실시간' if a['fresh'] and not finished else '마지막 관측값' if p else '시작 대기'
+            cap = f"{p['cap']/MIB:.2f} MiB" if p and p['cap'] else 'none'
+            freshness = 'live' if a['fresh'] and not finished else 'last observation' if p else 'waiting to start'
             memory = f'{ram:.2f} MiB' if ram is not None else '—'
             cache = f'{capacity/MIB:.2f} MiB' if capacity is not None else '—'
             cards.append(f'''<article><h2>{esc(a['name'])}</h2><p>{esc(a['class'])} · {freshness}</p>
-<p>프로세스 private RAM <b>{memory}</b></p><progress value="{ram or 0}" max="{scale}"></progress>
-<p>캐시 용량 <b>{cache}</b> · 프로세스 cap {cap}</p>
-<p>처리 {h.get('requests','—')} · 요청 실패 {h.get('failures','—')}<br>구간 p99 {h.get('p99_us','—')} µs · 처리량 {h.get('rps_milli',0)/1000:.1f} req/s</p>
-<small>{'중요 앱: cap 변경 금지, 상태 감시 포함' if a['class']=='critical' else '공동 정책의 제어 대상'} · PID {p['pid'] if p else '—'}</small></article>''')
+<p>Process private RAM <b>{memory}</b></p><progress value="{ram or 0}" max="{scale}"></progress>
+<p>Cache capacity <b>{cache}</b> · process cap {cap}</p>
+<p>Requests {h.get('requests','—')} · failed {h.get('failures','—')}<br>Window p99 {h.get('p99_us','—')} µs · throughput {h.get('rps_milli',0)/1000:.1f} req/s</p>
+<small>{'critical application: never capped, health watched' if a['class']=='critical' else 'controlled by the joint policy'} · PID {p['pid'] if p else '—'}</small></article>''')
         used = (self.sample['total']-self.sample['free'])/MIB if self.sample else 0
         total = self.sample['total']/MIB if self.sample else 512
         refresh = '' if finished else '<meta http-equiv="refresh" content="2">'
         rows = ''.join(f'<tr><td>{esc(e["event"])}</td><td>{esc(e.get("reason",e.get("mode","")))}</td></tr>' for e in reversed(self.events))
-        badge = '합성 장애 시험 · 실제 AI 성능 결과 아님' if self.synthetic else '실측 QNX · Solver 우선 / OpenAI 후보 검증'
+        badge = 'synthetic fault test · not an AI performance result' if self.synthetic else 'measured QNX · solver first / OpenAI candidates validated'
         outcome = ''
         if self.outcome:
-            outcome = '<section><h2>검증 '+('통과' if self.outcome['passed'] else '실패')+'</h2><ul>'
+            outcome = '<section><h2>Checks '+('passed' if self.outcome['passed'] else 'failed')+'</h2><ul>'
             outcome += ''.join(f'<li>{"PASS" if v else "FAIL"} · {esc(k)}</li>' for k,v in self.outcome['checks'].items())
-            outcome += '</ul><p><a href="report.json">전체 결과 JSON</a></p></section>'
+            outcome += '</ul><p><a href="report.json">Full results JSON</a></p></section>'
         text = f'''<!doctype html><html lang="ko"><meta charset="utf-8">{refresh}<meta name="viewport" content="width=device-width"><title>QNX · Multi-app memory</title>
 <style>body{{font:16px system-ui;background:#eef5fc;color:#173b60;max-width:1180px;margin:28px auto;padding:20px}}section,article{{background:white;padding:22px;border-radius:14px;margin-bottom:18px}}.apps{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}}progress{{width:100%;height:26px;accent-color:#237dc0}}td{{padding:8px;border-bottom:1px solid #dde8f3}}h1{{font-size:29px}}h2{{font-size:21px}}small{{color:#4d6279}}</style>
-<h1>Step 16 · 앱 3개의 메모리 공동 제어</h1><p>{badge}</p>
-<section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p><p>QNX 전체 사용 RAM {used:.2f} / {total:.0f} MiB</p><progress value="{used}" max="{total}"></progress>
-<p>공동 정책 적용: Solver {self.stats['solver_confirmed']} · AI {self.stats['ai_confirmed']} · API 요청 {self.requests}/{self.max_requests} · 복구 {self.stats['rollbacks']}</p>
-<p>{'종료 · 저장된 결과' if finished else '제어 종료 · 앱 완료 관측 중' if self.closed else '2초마다 새 측정값 표시'}</p></section>
+<h1>Step 16 · joint memory control of three applications</h1><p>{badge}</p>
+<section><h2>{esc(self.phase)}</h2><p>{esc(self.reason)}</p><p>QNX RAM in use {used:.2f} / {total:.0f} MiB</p><progress value="{used}" max="{total}"></progress>
+<p>Joint policy applied: solver {self.stats['solver_confirmed']} · AI {self.stats['ai_confirmed']} · API requests {self.requests}/{self.max_requests} · rollbacks {self.stats['rollbacks']}</p>
+<p>{'finished · saved result' if finished else 'control finished · watching the applications finish' if self.closed else 'new measurements every 2 s'}</p></section>
 <div class="apps">{''.join(cards)}</div>
-<p>앱 막대는 공통 0–{scale:.1f} MiB 눈금. 캐시 용량은 앱이 보고한 payload 한도이며 private RAM과 다릅니다.<br>최근 100개 요청의 서비스 p99와 대기를 포함한 처리량을 10개 요청마다 갱신합니다. 이 실행은 연결·제어 검증이며 AI의 절감 효과를 증명하지 않습니다.</p>
-{outcome}<section><h2>공동 정책 기록</h2><table>{rows}</table><p><a href="status.json">상태 JSON</a> · <a href="events.ndjson">전체 이벤트</a></p></section></html>'''
+<p>Application bars share one 0–{scale:.1f} MiB scale. Cache capacity is the payload limit the application reports, not its private RAM.<br>Service p99 over the last 100 requests and throughput including waits are updated every 10 requests. This run checks connection and control; it does not prove an AI saving.</p>
+{outcome}<section><h2>Joint policy record</h2><table>{rows}</table><p><a href="status.json">Status JSON</a> · <a href="events.ndjson">All events</a></p></section></html>'''
         self.publish_view('status.html', text)

@@ -182,7 +182,7 @@ class Dashboard:
             if item.get('failure'):
                 notices.append({'job':item['id'],'kind':'failure','message':item['failure']})
             elif rollbacks:
-                notices.append({'job':item['id'],'kind':'recovery','message':'제어 중 기본 규칙으로 복구됨 — 안정적인 정책 비교에서 제외'})
+                notices.append({'job':item['id'],'kind':'recovery','message':'Rules restored during control: excluded from the stable policy comparison'})
         # A controller can keep rewriting status.json while its guest sample
         # has stopped advancing. Track the sample itself, not just file writes.
         sample = status.get('sample') or {}

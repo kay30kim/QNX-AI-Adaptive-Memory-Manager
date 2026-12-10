@@ -131,12 +131,12 @@ def render(out, report):
         bars.append(f'<div class="barrow"><b>{name}</b><div class="track"><div class="bar" style="width:{width:.6f}%"></div></div><span>{score["cost"]:,.2f}</span></div>')
         table.append(f'<tr><th>{name}</th><td>{score["cost"]:,.2f}</td><td>{score["min_free_bytes"]/contract.MIB:,.2f}</td>'
                      f'<td>{score["deficit_mib_s"][0]:,.2f}</td><td>{score["deficit_mib_s"][1]:,.2f} / {score["deficit_mib_s"][2]:,.2f}</td></tr>')
-    verdicts = {'tie': '동점 — AI 제안의 예상 비용이 solver와 같음',
-                'ai_lower_predicted_cost': 'AI 제안의 예상 비용이 더 낮음',
-                'solver_lower_predicted_cost': 'Solver의 예상 비용이 더 낮음',
-                'ai_not_requested': 'Solver 계산 완료 — API 호출 생략',
-                'ai_rejected': 'AI 응답 거절 — 비교 가능한 제안 없음',
-                'evaluation_failed': '평가 실패 — 우열 판정 없음'}
+    verdicts = {'tie': 'Tie: the AI proposal has the same predicted cost as the solver',
+                'ai_lower_predicted_cost': 'The AI proposal has the lower predicted cost',
+                'solver_lower_predicted_cost': 'The solver has the lower predicted cost',
+                'ai_not_requested': 'Solver planned; API call skipped',
+                'ai_rejected': 'AI answer rejected: no comparable proposal',
+                'evaluation_failed': 'Evaluation failed: no ranking'}
     verdict = e.get('verdict', report['status'])
     text = verdicts.get(verdict, verdict)
     meta = report.get('provenance', {})
@@ -147,11 +147,11 @@ def render(out, report):
         service_rows = ''.join(f'<tr><th>{esc(s.get("service"))}</th><td>{esc(s.get("requests"))} / {esc(s.get("expected_requests"))}</td>'
                               f'<td>{esc(s.get("service_mean_us"))}</td><td>{esc(s.get("alloc_fails"))}</td><td>{esc(s.get("late"))}</td></tr>'
                               for s in evidence.get('services', []))
-        observed = f'''<section class="card"><h2>입력 워크로드에서 실제 관측한 값</h2>
-<p>아래 값은 수집 당시의 고정 정책 결과입니다. Solver / AI를 적용한 결과가 아닙니다.</p>
-<table><tr><th>서비스</th><th>완료 / 전체 요청</th><th>평균 처리 CPU (µs)</th><th>할당 실패</th><th>마감 초과</th></tr>{service_rows}</table>
-<p>평균 처리시간 500 µs 목표 충족: <b>{esc(evidence.get('checks',{}).get('mean_service_under_500us'))}</b></p>
-<p class="muted">한도에 막혀 사용량이 증가하지 않는 경우, 메모리 사용량 예측만으로 충족하지 못한 요청을 알아내지 못할 수 있습니다. 실제 실패·지연 지표까지 확인해야 합니다.</p></section>'''
+        observed = f'''<section class="card"><h2>Observed in the input workload</h2>
+<p>These values come from the fixed policy in force when they were collected, not from applying the solver or the AI.</p>
+<table><tr><th>Service</th><th>Requests done / total</th><th>Mean CPU per request (µs)</th><th>Allocation failures</th><th>Deadline misses</th></tr>{service_rows}</table>
+<p>Mean service time within the 500 µs target: <b>{esc(evidence.get('checks',{}).get('mean_service_under_500us'))}</b></p>
+<p class="muted">When a limit stops usage from growing, a memory forecast alone can miss unmet demand; check the failure and latency metrics too.</p></section>'''
     page = f'''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>QNX · Solver / OpenAI comparison</title><style>
 body{{font:16px system-ui,sans-serif;background:#f0f5fa;color:#16324b;margin:0;padding:32px}}main{{max-width:1040px;margin:auto}}
@@ -160,18 +160,18 @@ h1{{font-size:30px}}.card{{background:white;border:1px solid #c8d9e7;border-radi
 .muted{{color:#536b80}}table{{width:100%;border-collapse:collapse}}th,td{{padding:12px 8px;text-align:left;border-bottom:1px solid #e1e9f0}}
 .barrow{{display:grid;grid-template-columns:85px 1fr 130px;align-items:center;gap:14px;margin:18px 0}}.track{{height:24px;background:#e4eef7}}.bar{{height:100%;background:#286ba5}}.barrow span{{text-align:right}}
 code{{overflow-wrap:anywhere}}@media(max-width:650px){{body{{padding:12px}}.card{{padding:14px}}table{{font-size:12px}}.barrow{{grid-template-columns:60px 1fr 90px;gap:8px}}}}
-</style><main><p class="muted">QNX ADAPTIVE MEMORY LAB · SHADOW COMPARISON</p><h1>실제 QNX 측정값 → Solver / OpenAI 비교</h1>
-<span class="badge">AI / solver 제안 적용 없음 · 예측 점수 비교</span>
-<section class="card"><h2>{esc(text)}</h2><p>동일한 시점의 측정값을 기존 Studio 시뮬레이터로 30초 예측했습니다. <b>점수가 낮을수록 좋습니다.</b></p>
-<p>실제 메모리 절감률과 실행 지연시간을 측정한 A/B 실험은 아직 수행하지 않았습니다. 이 보고서는 저장된 스냅샷이며 실시간 그래프가 아닙니다.</p>
-<p class="muted">출처: {esc(meta.get('kind'))} · 기록 시작 후 {esc(meta.get('snapshot_offset_s'))}초 · {esc(report.get('solver_engine'))}</p></section>
-<section class="card"><h2>예상 종합 비용 / Predicted cost</h2>{''.join(bars)}<p class="muted">각 막대는 0부터 최대 비용까지 같은 선형 축을 사용합니다. 0인 막대는 채워지지 않습니다.</p>
-<table><thead><tr><th>정책</th><th>비용 ↓</th><th>최소 여유 RAM (MiB) ↑</th><th>Critical 부족 (MiB·s) ↓</th><th>Normal / Background 부족 (MiB·s) ↓</th></tr></thead><tbody>{''.join(table)}</tbody></table>
-<p class="muted">비용은 메모리 부족·cap으로 제한한 수요·여유 메모리 부족·설정 변경을 합산합니다. 여유 RAM만 늘리는 정책이 항상 좋은 점수를 받지는 않습니다. 현재 사용량보다 낮은 새 cap은 즉시 회수로 오해하지 않도록 거절합니다.</p></section>
-{observed}<section class="card"><h2>검증과 실행 정보</h2><p>AI 비교 판정: <code>{esc(verdict)}</code><br>유의미한 예상 개선: <code>{esc(e.get('meaningful_predicted_improvement'))}</code> (solver 대비 5% 이상이며 비용 10 이상 감소)<br>
-QNX 적용: <b>false</b><br>API 응답 시간: {esc(report.get('api_elapsed_ms'))} ms · 토큰: {esc(report.get('usage'))}</p>
-<p>AI 설명: {esc(report.get('explanation', '없음'))}</p><p>입력 SHA-256: <code>{esc(meta.get('stream_sha256'))}</code></p>
-<p><a href="comparison.json">비교 JSON</a> · <a href="snapshot.json">고정된 측정 스냅샷</a> · <a href="api/report.json">API 보고서 (호출 시)</a></p></section></main></html>'''
+</style><main><p class="muted">QNX ADAPTIVE MEMORY LAB · SHADOW COMPARISON</p><h1>Measured QNX snapshot → solver / OpenAI comparison</h1>
+<span class="badge">No AI or solver proposal applied · predicted scores compared</span>
+<section class="card"><h2>{esc(text)}</h2><p>The same snapshot was forecast 30 s ahead with the Studio simulator. <b>Lower scores are better.</b></p>
+<p>No A/B run measuring real memory savings and latency was made here. This report is a saved snapshot, not a live graph.</p>
+<p class="muted">Source: {esc(meta.get('kind'))} · {esc(meta.get('snapshot_offset_s'))} s into the recording · {esc(report.get('solver_engine'))}</p></section>
+<section class="card"><h2>Predicted cost</h2>{''.join(bars)}<p class="muted">All bars share one linear axis from 0 to the highest cost; a zero bar stays empty.</p>
+<table><thead><tr><th>Policy</th><th>Cost ↓</th><th>Minimum free RAM (MiB) ↑</th><th>Critical shortfall (MiB·s) ↓</th><th>Normal / background shortfall (MiB·s) ↓</th></tr></thead><tbody>{''.join(table)}</tbody></table>
+<p class="muted">Cost adds memory shortfall, demand held back by caps, reserve shortfall and changes. A policy that only adds free RAM does not always score well. A new cap below current usage is rejected so that it is not mistaken for immediate reclaim.</p></section>
+{observed}<section class="card"><h2>Checks and run information</h2><p>AI comparison verdict: <code>{esc(verdict)}</code><br>Meaningful predicted improvement: <code>{esc(e.get('meaningful_predicted_improvement'))}</code> (at least 5% and 10 cost units below the solver)<br>
+Applied on QNX: <b>false</b><br>API answer time: {esc(report.get('api_elapsed_ms'))} ms · tokens: {esc(report.get('usage'))}</p>
+<p>AI explanation: {esc(report.get('explanation', 'none'))}</p><p>Input SHA-256: <code>{esc(meta.get('stream_sha256'))}</code></p>
+<p><a href="comparison.json">Comparison JSON</a> · <a href="snapshot.json">Fixed measurement snapshot</a> · <a href="api/report.json">API report (when called)</a></p></section></main></html>'''
     (out / 'comparison.html').write_text(page, encoding='utf-8')
     summary = [f'Status: {report["status"]}', f'Verdict: {verdict}', f'Solver engine: {report.get("solver_engine")}',
                'Same QNX snapshot / Studio simulation; predicted cost, NOT measured memory savings.',

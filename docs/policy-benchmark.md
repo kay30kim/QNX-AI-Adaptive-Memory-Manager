@@ -33,8 +33,8 @@ file. Other PCs need their own local SDK/VM template configuration and key.
 3. The request progress bar, actual QNX private RAM history, guest RAM bar and
    Solver/OpenAI/application stages update as measurements arrive. Stalled
    measurements are marked stale; completed runs show saved data.
-4. Click a run in the left list to inspect its history. Check **현재 실행 자동
-   따라가기** to follow the active run again. The comparison dropdown selects
+4. Click a run in the left list to inspect its history. Check **Follow the current
+   run** to follow the active run again. The comparison dropdown selects
    private RAM, guest RAM, service p99 or throughput.
 5. Comparison bars fill after each **valid matched group**, not every sample.
    Amber means control recovered to rules; red means validation failed. Such
@@ -57,7 +57,7 @@ not stop the benchmark; an unused viewer exits after two minutes. Use
 The viewer recomputes comparisons without rewriting historical files, so an
 older static report may include recovered runs which the current viewer excludes.
 
-`상세 비교 보고서` opens the aggregate table and bars. The original printed
+`Detailed comparison report` opens the aggregate table and bars. The original printed
 `report.html` path is also available as a standalone saved report. Use
 `-NoBrowser` on the benchmark launcher to skip automatic dashboard startup.
 
