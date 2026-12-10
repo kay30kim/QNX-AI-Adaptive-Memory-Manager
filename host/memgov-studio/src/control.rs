@@ -139,6 +139,7 @@ impl Limiter {
         Limiter { in_flight: AtomicUsize::new(0), max }
     }
 
+    #[cfg(test)]
     pub fn in_flight(&self) -> usize {
         self.in_flight.load(Ordering::SeqCst)
     }
