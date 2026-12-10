@@ -1,0 +1,66 @@
+[
+  {
+    "also": [
+      {
+        "managed_median": 1405374464.0,
+        "metric": "peak_noncritical_private_bytes",
+        "reference_median": 1928142848.0
+      },
+      {
+        "managed_median": 1623949312.0,
+        "metric": "peak_used_bytes",
+        "reference_median": 2146521088.0
+      },
+      {
+        "managed_median": 0.0,
+        "metric": "time_critical_ns",
+        "reference_median": 29502494992.0
+      }
+    ],
+    "attempted": 1,
+    "better": "higher",
+    "complete": 1,
+    "criterion": {
+      "min_delta": null,
+      "min_factor": null
+    },
+    "max_delta": 37.171346775995424,
+    "max_factor": 1.9243859191312038,
+    "median_delta": 37.171346775995424,
+    "median_factor": 1.9243859191312038,
+    "metric": "cluster_on_time_percent",
+    "min_delta": 37.171346775995424,
+    "min_factor": 1.9243859191312038,
+    "pass": null,
+    "reference": "baseline",
+    "rounds": [
+      {
+        "also": [
+          {
+            "managed_value": 1405374464.0,
+            "metric": "peak_noncritical_private_bytes",
+            "reference_value": 1928142848.0
+          },
+          {
+            "managed_value": 1623949312.0,
+            "metric": "peak_used_bytes",
+            "reference_value": 2146521088.0
+          },
+          {
+            "managed_value": 0.0,
+            "metric": "time_critical_ns",
+            "reference_value": 29502494992.0
+          }
+        ],
+        "delta": 37.171346775995424,
+        "factor": 1.9243859191312038,
+        "managed_session": "20261210-050400-cockpit-managed",
+        "managed_value": 77.38328207995526,
+        "reference_session": "20261210-050246-cockpit-baseline",
+        "reference_value": 40.21193530395984,
+        "round": 1
+      }
+    ],
+    "scenario": "cockpit"
+  }
+]

@@ -25,8 +25,9 @@ original limit of every process it touched. Nothing in the kernel is changed, an
 | Smallest guest RAM that runs the same work (capacity sweep) | 768 MiB (fixed budgets) | **512 MiB (33% less)** |
 | Same OTA image verified by a budget-aware process | 8,949,760 B private RAM | **1,282,048 B (6.98x less)** |
 
-The same binaries pass the same checks on a VirtualBox VM, in QEMU and on a physical laptop, and the
-target programs also build for 64-bit Arm (`aarch64le`), the architecture of most automotive SoCs.
+The same binaries pass the same checks on a VirtualBox VM, in QEMU and on a physical laptop. Built for
+64-bit Arm (`aarch64le`, the architecture of most automotive SoCs), the same sources pass the 48 checks
+and the cockpit A/B on QNX 8.0 for Arm in QEMU.
 
 ![memgov studio during the managed cockpit run](docs/img/memgov-studio.png)
 
@@ -118,6 +119,15 @@ to 0, and no frame was late in either run ([evidence](docs/sessions/baremetal-hu
 in QEMU (2 GiB, x1.99) also passed 48/48, and its cockpit A/B lost 1,576 frames without memgov and 0 with
 it ([evidence](docs/sessions/qemu-usb-image/)). memgov records where it runs in every session
 (`memgov-identify`: CPUID hypervisor bit and signature, PCI IDs, RAM).
+
+On 64-bit Arm, the same sources built with `gcc_ntoaarch64le` ran on QNX 8.0 `aarch64le` in QEMU:
+two emulated Cortex-A57 cores and 2 GiB, from an image made with the SDP's `mkqnximage`
+([image/qemu-aarch64/](image/qemu-aarch64/)).
+- **Integration checks:** 48/48 passed.
+- **Cockpit A/B:** the cluster lost **1,711 of 3,586** frames without memgov and **0** with it.
+- **Controller-failure drill:** passed in 2 of 3 runs. The failure is a margin in the drill, explained
+  with the [evidence](docs/sessions/qemu-aarch64/).
+- **Timing:** emulation gives no Arm timing, and no Arm board has been tested.
 
 ### Smallest RAM for the same work: 768 → 512 MiB
 
@@ -243,7 +253,7 @@ processes share one RAM pool.
 | [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C++ cache service `memory_workload` used by the AI-advisor experiments |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
 | [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks ([docs/advisor/](docs/advisor/)) |
-| [`image/`](image/) | Windows, for QNX 8.0 | Recipe for the x86-64 UEFI boot image used on the laptop and in QEMU: boot customization of QNX's stock BSP (PCI module, storage, SSH, mDNS, accounts), build checks and verified USB flashing |
+| [`image/`](image/) | Windows, for QNX 8.0 | Recipe for the x86-64 UEFI boot image used on the laptop and in QEMU: boot customization of QNX's stock BSP (PCI module, storage, SSH, mDNS, accounts), build checks and verified USB flashing. [`image/qemu-aarch64/`](image/qemu-aarch64/) builds QNX 8.0 for Arm in QEMU with `mkqnximage` and runs memgov's checks on it |
 | [`scenarios/battery.json`](scenarios/battery.json) | — | 10 preloaded scenarios with workloads, timed faults and expectations |
 
 ### How it uses QNX
@@ -284,6 +294,8 @@ Every item below is in the code; the file and function are given so reviewers ca
   the startup script (PCI server module, block drivers, a `/persist` mount script, sshd with a host
   key on `/persist`, `dhcpcd` hook for `mdnsd`/`dns-sd`), the packed files and the accounts. `mkifs`,
   `mkfatfsimg`, `mkqnx6fsimg` and `diskimage` build the medium ([`image/scripts/image.cmd`](image/scripts/image.cmd)).
+  For Arm, [`image/qemu-aarch64/`](image/qemu-aarch64/) uses the SDP's `mkqnximage` with
+  `startup-qemu-virt`, `devb-virtio` and `devs-vtnet_mmio`.
 - **Launch-time policies.** `memgov-studio plms` exports the tuned classes as PLMS `rlimits` lines
   ([example](docs/sessions/plms-rlimits.txt)).
 
@@ -359,7 +371,7 @@ it may explain an incident, ask for typed probes and propose rules, nothing else
 | | |
 |---|---|
 | QNX | QNX OS 8.0.0 (build 2026/10/30), x86_64 |
-| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 image built from [image/](image/) in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB) |
+| Targets | VirtualBox VM (2 vCPUs, 1 GiB, host-only network); the QNX 8.0 image built from [image/](image/) in QEMU (TCG, 2 GiB) and on a Huawei laptop (Ryzen 5 3500U, QNX sees 7122 MiB); QNX 8.0 `aarch64le` in QEMU (`virt`, two emulated Cortex-A57, 2 GiB) from [image/qemu-aarch64/](image/qemu-aarch64/) |
 | Toolchain | QNX SDP 8.0, `qcc -Vgcc_ntox86_64` (GCC 12.2), also `-Vgcc_ntoaarch64le` for Arm; static binaries except `memgov-agent` (libsocket) and `memgov-identify` (libpci) |
 | Host | Windows 11, PowerShell 5.1, OpenSSH client, Rust 1.96, CMake and MSVC for HiGHS, LLVM (libclang) for its bindings, MinGW gcc (host unit tests), QEMU, Python 3 (AI advisor) |
 
@@ -387,7 +399,10 @@ scripts\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per
 scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
 scripts\build-qnx.ps1 -Arch aarch64le                    # the target programs for 64-bit Arm -> .build\qnx-aarch64le
 image\build-image.ps1 -Build -Validate                   # the QNX boot image from the BSP (image/README.md)
+image\qemu-aarch64\build.ps1; image\qemu-aarch64\run.ps1 start; image\qemu-aarch64\test.ps1   # QNX 8.0 for Arm in QEMU, and the checks on it
 ```
+
+`deploy.ps1` and `test-memgov.ps1` take `-Arch aarch64le` for an Arm target.
 
 The target comes from `-HostAddress`, `$env:MEMGOV_TARGET` or `Host` in `qnx.local.json`. A QEMU guest
 started by `qemu-target.ps1` gets its own ssh config (port, pinned host key, identity), which the
@@ -495,9 +510,16 @@ What each one measures, how it could pass wrongly, and the guard against it:
   re-scored second by second.
 - **Root.** memgov and memgov-guard need root. Processes memgov did not see start get their class
   within one 500 ms tick of exec.
-- **Arm is built, not run.** The target programs compile for `aarch64le` with the same
-  warnings-as-errors flags, but every measurement here is on x86-64. On Arm, memgov-identify has no
-  CPUID evidence and decides from the PCI server and RAM only.
+- **Arm is emulated, not measured.** The target programs, built for `aarch64le` with the same
+  warnings-as-errors flags, pass the integration checks and the cockpit A/B on QNX 8.0 for Arm in QEMU.
+  Emulation gives no Arm timing, and memgov has not run on an Arm board. On Arm, memgov-identify has
+  no CPUID evidence; in QEMU's `virt` machine it reports `unknown`.
+- **Drill margin.**
+  - The controller-failure drill holds the solver hung for 8 s.
+  - When an advisor probe is pending, detecting the hang can take up to 8.5 s: the 5 s cycle plus the
+    2 s and 1.5 s deadlines.
+  - One of three Arm runs missed that step ([details](docs/sessions/qemu-aarch64/)).
+  - A wider window or running the active level first fixes it.
 - **PLMS export is untested.** `plms` is not in our images, so the generated lines were not loaded by PLMS.
 
 ## Repository layout
@@ -519,7 +541,8 @@ scenarios/         battery.json: the preloaded scenarios
 scripts/           build, deploy, demo, QEMU target, battery, RAM sweep, integration tests, learning runs
 scripts/advisor/   AI-advisor runners and benchmarks;  scripts/manual/  the manual demo
 tests/             C unit tests (host and target), C++ workload tests, Python AI-advisor tests, fixtures
-image/             recipe for the QNX 8.0 boot image (BSP customization, build checks, QEMU launcher, USB flashing)
+image/             recipe for the QNX 8.0 boot image (BSP customization, build checks, QEMU launcher, USB flashing);
+                   qemu-aarch64/ QNX 8.0 for Arm in QEMU (mkqnximage) and memgov's checks on it
 docs/              design, research, results, test audit, demo and submission notes; advisor/ the AI-advisor
                    experiments; sessions/ and evidence/ the recordings
 ```
@@ -535,7 +558,7 @@ docs/              design, research, results, test audit, demo and submission no
 **Results and tests**
 - [test-audit.md](docs/test-audit.md): every test and benchmark, what it measures, and the findings that changed a measurement.
 - [experiments.md](docs/experiments.md): learning experiments on bare metal (modes plain, rules, A–F).
-- [sessions/](docs/sessions/): recordings of the battery, the capacity sweep, bare metal and QEMU, reports, bench, PLMS export.
+- [sessions/](docs/sessions/): recordings of the battery, the capacity sweep, bare metal, QEMU and Arm in QEMU, reports, bench, PLMS export.
 
 **AI advisor (OpenAI)**
 - [docs/advisor/](docs/advisor/): the contract, shadow comparison, live advisor, multi-application control and the
@@ -545,6 +568,7 @@ docs/              design, research, results, test audit, demo and submission no
 **Target image**
 - [image/](image/): what the boot image changes in QNX's BSP, how to build, check and flash it, and the
   laptop's hardware compatibility.
+- [image/qemu-aarch64/](image/qemu-aarch64/): QNX 8.0 for Arm in QEMU with `mkqnximage`, and memgov's checks on it.
 
 **Demo and submission**
 - [demo-script.md](docs/demo-script.md): the video script (under 3 minutes).

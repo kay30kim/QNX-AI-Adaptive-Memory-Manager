@@ -1,0 +1,79 @@
+
+== engine unit tests on the target
+PASS  policy engine tests pass on QNX
+
+== start
+PASS  /dev/memgov is registered
+PASS  status is valid JSON with exact totals
+PASS  cat /dev/memgov shows a status table
+PASS  qnxuser cannot run root-only memgovctl from root home (expected: permission denied)
+
+== leak containment (media-indexer leaks 20 MiB/s as qnxuser)
+PASS  leak detected and frozen (cap decision applied)
+PASS  frozen leaker stops growing
+PASS  frozen leaker sees failed allocations
+
+== guards
+PASS  protected process (sshd) is refused
+PASS  promotion to critical is refused
+PASS  dry-run request is accepted but not applied
+PASS  out-of-bounds tier is clamped to the class minimum
+PASS  third change within one second hits the rate limit
+PASS  any user can read the status
+
+== host link loss is harmless
+PASS  memgov keeps sampling without any host connected
+
+== stop restores limits
+PASS  memgov exits cleanly and restores limits
+PASS  /dev/memgov is gone
+PASS  released leaker can allocate again
+pages_free=0x748d6 (1.820GB)
+
+== control lease (fallback when the host controller stops)
+PASS  lease is granted and the controller can change a tier
+PASS  expired lease: memgov puts the tier back and counts a fallback
+PASS  released lease: memgov removes the remote cap at once
+
+== crash recovery (memgov killed with limits in force)
+PASS  memgov keeps a journal with the limits in force
+PASS  a SIGKILLed memgov leaves the state file behind
+PASS  the next memgov clears the stale limits before it starts
+
+== memgov-guard (memgov hangs or dies)
+PASS  guard detects a hung memgov (SIGSTOP) and restarts it
+PASS  guard restarts a killed memgov (SIGKILL)
+PASS  stopping the guard stops memgov cleanly
+pages_free=0x74837 (1.820GB)
+
+== budgets and DCMD_MEMGOV_POLICY (needs scripts\deploy.ps1 for ota-adaptive and its fixture)
+PASS  a budget-aware process learns its 2 MiB budget from memgov
+PASS  it sizes its buffer to fit and still verifies the whole image
+PASS  without memgov the same program buffers the whole image (no budget, same CRC)
+
+== limit ownership: original limits, process identity, torn journal
+PASS  test processes start with their own soft data limits (400 MiB, 32 MiB) and a readable start time
+PASS  the 64 MiB budget caps the process that had 400 MiB
+PASS  a stricter limit the process already had (32 MiB) is kept, not loosened to the budget
+PASS  a clean stop puts back the original 400 MiB (not unlimited) and the original tier
+PASS  and leaves the stricter 32 MiB limit as it was
+PASS  a killed memgov leaves its 64 MiB cap behind
+PASS  the next memgov restores the original 400 MiB from the journal
+PASS  memgov-guard restores the journaled originals of a killed memgov
+PASS  stopping the guard leaves the original 400 MiB
+PASS  a journal entry with another start time is not touched (PID reuse)
+PASS  the same entry with the right start time is restored (to the journaled 100 MiB original)
+PASS  a torn journal is reported unreadable and nothing is touched
+pages_free=0x746d1 (1.818GB)
+
+== admission and verified reclaim (DCMD_MEMGOV_REQUEST, MEMGOV_EVENT_RECLAIM)
+   grant.reserve_pct=76 (2048 MiB RAM, 1863 MiB free)
+PASS  a request beyond the headroom makes memgov ask the idle service for memory
+PASS  the release is verified: credited = min(acknowledged, private-memory drop) > 0
+PASS  the request is granted after the verified release, above the reserve
+PASS  the grant raises the 16 MiB budget for the busy phase
+PASS  the service gives the grant back after its busy phase and is back under its budget
+PASS  the requester did all its work with the full working set
+pages_free=0x747aa (1.819GB)
+
+48 passed, 0 failed

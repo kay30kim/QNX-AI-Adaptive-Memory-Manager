@@ -1,0 +1,67 @@
+[
+  {
+    "error": null,
+    "judged": false,
+    "mode": "baseline",
+    "name": "cockpit",
+    "pass": true,
+    "ram_scale": 2.0,
+    "results": [],
+    "round": 1,
+    "session": "20261210-050246-cockpit-baseline",
+    "total_bytes": 2147483648
+  },
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "cockpit",
+    "pass": true,
+    "ram_scale": 2.0,
+    "results": [
+      {
+        "actual": 1.0,
+        "metric": "caps_by_process.media-indexer",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the leaking process actually gets capped"
+      },
+      {
+        "actual": 1233125376.0,
+        "metric": "peak_reported_held.ota-update",
+        "op": ">=",
+        "pass": true,
+        "value": 33554432.0,
+        "why": "the competing OTA workload reached its allocation phase"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      },
+      {
+        "actual": 0.0,
+        "metric": "time_critical_ns",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "free RAM never falls below the CRITICAL level"
+      },
+      {
+        "actual": 523534336.0,
+        "metric": "min_free_bytes",
+        "op": ">=",
+        "pass": true,
+        "value": 134217728.0,
+        "why": "at least half the 128 MiB reserve stays free"
+      }
+    ],
+    "round": 1,
+    "session": "20261210-050400-cockpit-managed",
+    "total_bytes": 2147483648
+  }
+]

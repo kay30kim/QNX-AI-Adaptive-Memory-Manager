@@ -1,0 +1,55 @@
+[
+  {
+    "error": null,
+    "judged": true,
+    "mode": "managed",
+    "name": "fallback-drill",
+    "pass": false,
+    "ram_scale": 2.0,
+    "results": [
+      {
+        "actual": 1.0,
+        "metric": "control_fallbacks",
+        "op": ">=",
+        "pass": false,
+        "value": 2.0,
+        "why": "advisor -> solver and solver -> rules both happen"
+      },
+      {
+        "actual": 1.0,
+        "metric": "control_recoveries",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "the ladder climbs back after the faults clear"
+      },
+      {
+        "actual": 1.0,
+        "metric": "lease_fallbacks",
+        "op": ">=",
+        "pass": false,
+        "value": 2.0,
+        "why": "memgov falls back when the lease is released and when it expires"
+      },
+      {
+        "actual": 1.0,
+        "metric": "memgov_restarts",
+        "op": ">=",
+        "pass": true,
+        "value": 1.0,
+        "why": "memgov-guard restarts the hung memgov"
+      },
+      {
+        "actual": 0.0,
+        "metric": "cluster_frames_lost_to_memory",
+        "op": "==",
+        "pass": true,
+        "value": 0.0,
+        "why": "the critical renderer never loses a frame to memory"
+      }
+    ],
+    "round": 1,
+    "session": "20261210-050520-fallback-drill-managed",
+    "total_bytes": 2147483648
+  }
+]

@@ -21,7 +21,7 @@ one bonus.
 
 | Criterion | Evidence |
 |---|---|
-| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe journal, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); per-process budgets with a policy API (`DCMD_MEMGOV_POLICY`); admission requests and verified reclaim between processes (held replies, `MsgDeliverEvent`, credit = observed private-memory drop); exact limit ownership with process identity (PID, program, start time); learned rules with target-side activation and demotion; target identification (CPUID, PCI server); a boot image customized from QNX's BSP and rebuilt from this repository (`image/`). 48/48 integration checks on a VirtualBox VM, in QEMU and on a physical laptop; engine, rule, agent and platform tests on host and target; 87 studio and evaluator tests; 151 AI-advisor tests; every test audited in docs/test-audit.md. The target code also builds for aarch64le with `-Werror` |
+| Technological Implementation | memgov resource manager, procmgr triggers and events, prlimit tiers and caps, control lease, crash-safe journal, memgov-guard with `TimerTimeout`; MILP solver (HiGHS); per-process budgets with a policy API (`DCMD_MEMGOV_POLICY`); admission requests and verified reclaim between processes (held replies, `MsgDeliverEvent`, credit = observed private-memory drop); exact limit ownership with process identity (PID, program, start time); learned rules with target-side activation and demotion; target identification (CPUID, PCI server); a boot image customized from QNX's BSP and rebuilt from this repository (`image/`). 48/48 integration checks on a VirtualBox VM, in QEMU and on a physical laptop; engine, rule, agent and platform tests on host and target; 87 studio and evaluator tests; 151 AI-advisor tests; every test audited in docs/test-audit.md. The same sources, built for aarch64le with `-Werror`, pass 48/48 checks and the cockpit A/B on QNX 8.0 for Arm in QEMU (`image/qemu-aarch64/`) |
 | Design | Fallback ladder with one-click fault injection, live UI with a who-was-in-control timeline, preloaded scenario battery that checks itself, record/replay/report/verify, dry-run, documented API and protocol, a one-command demonstration (`scripts\demo.ps1`) on a private QEMU guest; core scripts and docs at the top, the AI-advisor experiments in `scripts/advisor/` and `docs/advisor/` behind one index |
 | Potential Impact | README "Why QNX is the right foundation" (policy as a supervised process, kernel-enforced limits, freeze instead of kill, RAM cost). Cockpit A/B: 1,774 → 0 allocation failures in the cluster, 33.0 s → 0 s at CRITICAL, 0.114% of one core; on the laptop 1,733 → 0. Two counterbalanced pairs improved on-time frames by 48.56 and 49.41 percentage points. Less RAM for the same work: in a capacity sweep (VM rebooted at 1024/768/640/512/448 MiB, two rounds each, one contract, same answers in all 26 runs) the smallest guest RAM was 768 MiB with fixed budgets and 512 MiB with memgov grants and verified reclaim, 33.3% less; a budget-aware process verified the same 8 MiB image with 6.98x less private RAM (4/4 paired rounds, same CRC) |
 | Innovation & AI Creativity | A planner ladder (OpenAI advisor → MILP → kernel-side rules → plain QNX) where no level can leave the system worse than the one below it: the AI's plan is validated, re-scored by the same simulation and applied only if it beats the solver. Learned rules mined from investigated incidents, verified in shadow on the target before memgov activates them. **Weak spot:** in the recorded campaign all 10 OpenAI proposals were valid and none beat the solver, so the AI has not yet shown a benefit |
@@ -47,6 +47,14 @@ eligible at all.
 | Potential Impact | 22/25 | 19/25 | 20/25 | A real cockpit workload or SoC; the 768 → 512 MiB result on hardware |
 | Innovation & AI Creativity | 17/25 | 17/25 | 17/25 | An AI proposal that measurably beats the solver (for example a learned demand forecast), checked by the solver as designed |
 | **Total** | **86** | **76** | **80** | |
+
+Later on 2026-12-10 memgov ran on QNX 8.0 for Arm in QEMU:
+- 48/48 checks passed, and the cockpit lost 1,711 frames without memgov and 0 with it.
+- The drill passed in 2 of 3 runs; the failure is a margin in the drill
+  ([evidence](sessions/qemu-aarch64/)).
+
+That raises Technological Implementation to 24/25, for a total of 81. It is emulation, not an Arm
+board, so Potential Impact stays at 20.
 
 The cleanup on 2026-12-10 published the image recipe, added the Arm build, grouped the AI-advisor
 scripts and docs, removed internal roadmap numbering, and added the "Why QNX" case. Scores are
@@ -103,5 +111,6 @@ judgement, not a probability of winning.
 > - `src/memgov/memgov.c`: `resmgr_attach`, `procmgr_value_notify_add`, `procmgr_event_notify_add`, `prlimit`, `MsgDeliverEvent`, the control lease;
 > - `src/memgov/memgov_guard.c`: `TimerTimeout`, `posix_spawn`, stale-limit recovery;
 > - `src/libmemgov/libmemgov.h`;
-> - `scripts/build-qnx.ps1` (qcc, SDP 8.0; x86_64 and aarch64le);
+> - `scripts/build-qnx.ps1` (qcc, SDP 8.0; x86_64 and aarch64le), and QNX 8.0 for Arm in QEMU from
+>   `image/qemu-aarch64/` (mkqnximage);
 > - `image/scripts/configure.py`: the boot image's startup script, drivers, SSH and mDNS, applied to QNX's BSP.
