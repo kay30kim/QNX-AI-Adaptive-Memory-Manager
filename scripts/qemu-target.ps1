@@ -160,24 +160,25 @@ function Wait-QemuTarget($t, [int]$TimeoutSec = 420) {
         $line = Select-String -Path $t.serial_log -Pattern 'SSH host key: \d+ (SHA256:\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1
         if ($line) { $fp = $line.Matches[0].Groups[1].Value; $consoleS = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1) } else { Start-Sleep -Seconds 1 }
     }
-    # Fetch the key the SSH port presents and accept it only if it is the one on the console.
+    # Fetch the key the SSH port presents and accept it only if it is the one on the console. ssh itself
+    # records the key into a scratch file (no authentication is attempted); ssh-keyscan is not used because
+    # the Windows build (OpenSSH 9.5p2) offers a key exchange it cannot complete against the guest's sshd.
     $ErrorActionPreference = 'Continue'
+    $tmp = Join-Path $t.dir 'known_hosts.new'
     $accepted = $false
     while (-not $accepted) {
         if (((Get-Date) - $t0).TotalSeconds -gt $TimeoutSec) { throw "No SSH host key matching the console ($fp) on port $($t.port) within $TimeoutSec s (console: $($t.serial_log))" }
-        $keys = & ssh-keyscan -T 5 -t ed25519 -p $t.port 127.0.0.1 2>$null | Where-Object { $_ -and -not $_.StartsWith('#') }
-        if ($keys) {
-            $tmp = Join-Path $t.dir 'keyscan.tmp'
-            $keys | Set-Content -Encoding ASCII $tmp
-            $got = (& ssh-keygen -l -E sha256 -f $tmp 2>$null | Select-Object -First 1)
-            Remove-Item -Force $tmp
-            if ($got -match '(SHA256:\S+)' -and $matches[1] -eq $fp) {
-                # ssh_config sets HostKeyAlias, so the key is filed under the alias, not under 127.0.0.1:port
-                $keys | ForEach-Object { $_ -replace '^\S+', $t.alias } | Set-Content -Encoding ASCII $t.known_hosts
-                $accepted = $true
-                break
-            } elseif ($got) { throw "SSH host key on port $($t.port) ($got) does not match the guest console ($fp): refusing it" }
-        }
+        Remove-Item -Force $tmp -ErrorAction SilentlyContinue
+        & ssh -F none -o "UserKnownHostsFile=`"$($tmp -replace '\\', '/')`"" -o StrictHostKeyChecking=accept-new -o "HostKeyAlias=$($t.alias)" `
+            -o HostKeyAlgorithms=ssh-ed25519 -o PreferredAuthentications=none -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=QUIET `
+            -p $t.port root@127.0.0.1 exit 2>&1 | Out-Null
+        $got = if (Test-Path $tmp) { & ssh-keygen -l -E sha256 -f $tmp 2>$null | Select-Object -First 1 } else { '' }
+        if ($got -match '(SHA256:\S+)' -and $matches[1] -eq $fp) {
+            # ssh_config sets HostKeyAlias, so the key is filed under the alias, not under 127.0.0.1:port
+            Move-Item -Force $tmp $t.known_hosts
+            $accepted = $true
+            break
+        } elseif ($got) { Remove-Item -Force $tmp; throw "SSH host key on port $($t.port) ($got) does not match the guest console ($fp): refusing it" }
         Start-Sleep -Seconds 2
     }
     $uname = ''

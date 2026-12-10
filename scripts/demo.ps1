@@ -181,7 +181,7 @@ try {
     Step 'preflight' {
         param($log)
         $missing = @()
-        foreach ($tool in @('ssh', 'scp', 'ssh-keygen', 'ssh-keyscan')) { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { $missing += "$tool (Windows optional feature OpenSSH Client)" } }
+        foreach ($tool in @('ssh', 'scp', 'ssh-keygen')) { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { $missing += "$tool (Windows optional feature OpenSSH Client)" } }
         if (-not $NoBuild -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) { $missing += 'cargo (Rust toolchain, https://rustup.rs)' }
         if ($NoBuild -and -not (Test-Path $Studio)) { $missing += "memgov-studio ($Studio; run without -NoBuild)" }
         if ($UseQemu) {
