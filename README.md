@@ -45,8 +45,9 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 One command builds everything, boots a private QEMU guest from the QNX image, deploys memgov, checks
 that memgov identifies the guest as QEMU, runs the unit and integration tests, the cockpit A/B and the
 controller-failure drill, restarts the guest, and writes `sessions\demo-<stamp>\demo-report.md`. It
-needs Windows, the QNX SDP 8.0, QEMU, Rust and the QNX image (see [Build and run](#build-and-run)); no
-administrator rights, VirtualBox, hardware or AI credentials.
+needs Windows, the QNX SDP 8.0, QEMU, Rust and the QNX image, built once from the BSP with
+`image\build-image.ps1 -Build -Validate` ([image/](image/)); no administrator rights, VirtualBox,
+hardware or AI credentials.
 
 To drive it by hand, with applications started from the QNX shell and an **Ask AI once** button, follow
 the [manual demo](docs/manual-demo.md). Starting Studio never calls a paid API.
