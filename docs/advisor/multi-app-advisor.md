@@ -185,6 +185,6 @@ The evidence folders also retain the failed development attempts:
 
 Host coverage includes 13 multi-app guard/view tests and the existing 22 controller
 plus three transport tests. The 48-case QNX workload suite passes, including the
-new raw-request rolling-percentile checks in `tests/workload_telemetry.cpp`.
+new raw-request rolling-percentile checks in `tests/workload_telemetry.c`.
 The existing 15-case QNX cache budget/reclaim/fallback suite also passes with the
 reduced duplicate reporting (`measurements/cache-memgov/20261203-120949-f6bb44`).

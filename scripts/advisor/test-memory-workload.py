@@ -72,9 +72,21 @@ cases = {
     "bad_cache": "--mode cache --cache-bytes -1",
     "overflow_cache": "--mode cache --cache-bytes 4294967296",
 }
+# Captured from the pre-port C++ binary. Each stream crosses multiple MT19937
+# twists; seed boundaries, hot-key mapping and all pacing patterns are covered.
+sequence_cases = {
+    "compat_seed0": ("--seed 0 --pattern steady --keys 64", "f29804eab3a23a28"),
+    "compat_seed42": ("--seed 42 --pattern burst --keys 1000000", "9a055529d824aa4e"),
+    "compat_seed43": ("--seed 43 --pattern ramp --keys 7", "51bed7bf2c1485ab"),
+    "compat_seedmax": ("--seed 4294967295 --pattern steady --keys 1", "77b0d82bd56c3655"),
+}
+cases.update({name: options + " --requests 4096 --bytes 257 --trace-only"
+              for name, (options, _) in sequence_cases.items()})
 script = ["#!/bin/sh"]
 for name, options in cases.items():
-    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {options}",
+    # Keep the summary/hash on stderr without flooding the serial port.
+    redirect = " > /dev/null" if name in sequence_cases else ""
+    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {options}{redirect}",
                'echo EXIT=$?', f"echo END_{name}"]
 script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 10000 --interval-ms 10 --metrics-csv &",
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_interrupted",
@@ -88,13 +100,13 @@ script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 1000
 (BUILD / "cases.sh").write_text("\n".join(script) + "\n", encoding="ascii", newline="\n")
 batch = ["@echo off", f'call "{sdk_env}" >nul', "@echo off",
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.cpp"}" -o "{BUILD / "memory_workload"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.c"}" -o "{BUILD / "memory_workload"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/workload_telemetry.cpp"}" -o "{BUILD / "telemetry_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/workload_telemetry.c"}" -o "{BUILD / "telemetry_test"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/buffer_pool.cpp"}" -o "{BUILD / "pool_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/buffer_pool.c"}" -o "{BUILD / "pool_test"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.cpp"}" -o "{BUILD / "cache_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.c"}" -o "{BUILD / "cache_test"}"',
          "if errorlevel 1 exit /b 1"]
 (BUILD / "compile.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
 subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "compile.cmd")], check=True, env=qnx_ifs.without_key())
@@ -143,6 +155,9 @@ for name in list(cases) + ["interrupted", "pool_interrupted", "unit", "pool_unit
     chunks[name] = match.group(1)
     expected = 2 if name in {"zero", "overflow", "negative", "missing", "unknown", "pattern", "conflict", "bad_id", "bad_window", "bad_mode", "bad_pool", "large_pool", "bad_cache", "overflow_cache"} else (130 if name.endswith("interrupted") else 0)
     assert f"EXIT={expected}\n" in chunks[name], (name, chunks[name])
+
+for name, (_, expected_hash) in sequence_cases.items():
+    assert f"sequence_hash={expected_hash} " in chunks[name], (name, chunks[name])
 
 def rows(name):
     lines = [line for line in chunks[name].splitlines() if re.match(r"^\d+,", line)]

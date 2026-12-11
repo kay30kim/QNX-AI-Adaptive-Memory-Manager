@@ -1,9 +1,33 @@
-# C++ cache integration with memgov
+# C cache integration with memgov
 
 The existing `memory_workload` has an opt-in `--memgov` mode. It follows the
 process's QNX memory budget and releases cached results when another managed
 process requests memory. This is the application-side control connection;
 it does not call an AI API or request extra grants for itself.
+
+## Source map
+
+The workload is C11, built with `qcc -O2`; it needs no C++ runtime.
+Read the files in this order:
+
+| File in `src/workloads/` | Responsibility |
+| --- | --- |
+| `memory_workload.c` | Parse options, generate requests, run them, print results |
+| `buffer_pool.h` | Reuse fixed-size memory blocks within a fixed limit |
+| `bounded_cache.h` | Keep computed results; evict the least recently used result |
+| `memgov_cache.h` | Follow QNX budgets and acknowledge memory reclamation |
+| `telemetry.h` | Calculate latency/throughput and write the existing CSV schema |
+| `mt19937.h` | Preserve the original deterministic request sequence |
+
+Each pool/cache has one owning thread and explicit `init`/`destroy` functions.
+Payloads are allocated on demand and reused. Sample storage is reserved before
+the run; live health reports reuse sorting space instead of allocating it every
+ten requests. Full-run sorting space is allocated after measurement. The CSV's
+`measurement_storage_bytes` continues to count the sample array, not sorting
+space, metadata, or total process RAM.
+
+This conversion covers our workload, its unit tests, and the image smoke test.
+The optional host-side HiGHS dependency still requires its own C++ toolchain.
 
 ## Verify from Windows
 
@@ -78,6 +102,18 @@ capacity, and `--trace-only`. Ordinary modes and their existing CSV remain intac
 Live dashboard visualization and a dynamic-capacity CSV schema are separate work.
 
 ## Validation evidence
+
+The C conversion was checked on 2026-12-10: 52 workload cases and 17 live
+budget/reclaim checks passed on QNX x86-64 in QEMU, as did the image smoke test
+with its required pipe service. Both x86-64 and Arm builds passed; Arm execution
+was not repeated for this conversion. All 159 host Python tests passed.
+
+Against the saved C++ binary, four 4,096-request traces matched exactly, as did
+the non-timing CSV fields in baseline, pool, cache and bypass modes. Both binaries
+used `-O2`. Five measured runs per mode after warmup (20,000 requests, 4 KiB blocks,
+no pacing, alternating order) gave median C elapsed times within 4% of C++, in
+both directions. This QEMU check establishes comparable speed for those inputs,
+not a general speed advantage from changing language.
 
 The local integration run `measurements/cache-memgov/20261201-235917-c66f4e`
 passed all 15 checks. The cache reported 7,602,176 payload bytes released;

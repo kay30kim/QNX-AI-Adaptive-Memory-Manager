@@ -1,4 +1,4 @@
-"""QNX integration checks for the C++ cache budget/reclaim client, without SSH."""
+"""QNX integration checks for the C cache budget/reclaim client, without SSH."""
 import json
 import os
 from pathlib import Path

@@ -43,7 +43,7 @@ $Programs = [ordered]@{
     'tile-service'       = 'src\demo\tile_service.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
-    'memory_workload'    = 'src\workloads\memory_workload.cpp'
+    'memory_workload'    = 'src\workloads\memory_workload.c'
 }
 # Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
 # it only as a shared library (every target image has /lib/libsocket.so.4 for sshd), so those
@@ -69,7 +69,6 @@ foreach ($name in $Programs.Keys) {
     $compiler = 'qcc'
     $flags = $Common
     if ($name -in $Dynamic) { $flags = $Common.Replace(' -static', '') }
-    if ($source.EndsWith('.cpp')) { $compiler = 'q++'; $flags = $Common.Replace('-std=gnu11', '-std=c++14') }
     $extraLibs = if ($Libs.ContainsKey($name)) { " " + $Libs[$name] } else { "" }
     $lines += "echo + $compiler $flags $($Programs[$name]) -o $OutRel\$name$extraLibs"
     $lines += "$compiler $flags `"$source`" -o `"$exe`"$extraLibs || set FAILED=1"
