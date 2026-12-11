@@ -1,8 +1,8 @@
 # Standalone QNX runtime
 
 `memgov-run` starts guard/memgov, agent and the local C supervisor in order.
-It uses `ai.provider=none`; no external PC, AI API, Python, Rust or PowerShell
-is needed at runtime.
+AI is optional and configured in `memgov-supervisor.conf` (default `none`).
+The C runtime needs no external PC, Python, Rust or PowerShell.
 
 ## Build and run
 
@@ -25,7 +25,7 @@ chmod +x memgov-run memgov memgovctl memgov-identify memgov-guard memgov-agent m
 
 `ready` means memgov responds and the local supervisor holds the control lease.
 Press **Ctrl+C** to stop. QNX needs `/bin/sh`, pipe, local sockets (`io-sock`)
-and the standard target libraries; external networking is not required.
+and the standard target libraries. Default local operation needs no network.
 
 ## Policy, data and status
 
@@ -33,8 +33,8 @@ Defaults are next to `memgov-run`:
 
 - `memgov-standalone.conf`: managed app names and budgets; `memory_workload`
   starts with 12 MiB. Add your real apps; unlisted apps are not managed.
-- `memgov-supervisor.conf`: planner and learning settings; the launcher selects
-  local communication, data paths and AI disabled.
+- `memgov-supervisor.conf`: planner, learning and AI settings; the launcher selects
+  local communication and data paths, preserving your AI settings.
 - `runtime/`: service logs, limit journal, socket and persistent knowledge.
 
 Use a persistent filesystem for data; QNX `/dev/shmem` lacks the required
@@ -56,6 +56,31 @@ From another QNX console, inspect status or run a managed workload:
 
 Apps start separately. Each service writes `runtime/<program>.log`.
 
+## Optional AI advisor
+
+Set `ai.provider` in `memgov-supervisor.conf` (or your `-s` configuration):
+
+| `ai.provider` | Required setup |
+| --- | --- |
+| `none` | Local forecasting and rule-based control; no AI calls (default). |
+| `openai` | QNX `curl` on `PATH`, its shared libraries, trusted CA certificates, DNS/network access and `OPENAI_API_KEY` in the target environment. Set `ai.model` if needed. |
+| `command` | Set `ai.command` to a local executable that reads one request from stdin, returns one JSON answer and exits; an on-device model is not bundled. |
+| `replay` | Set `ai.replay` to recorded test answers; records are labelled replay, not live AI. |
+
+Install OpenAI's curl/TLS dependencies through your QNX image setup; the bundle
+contains the C programs. Keep the key in the environment, not a config or command
+argument. Curl receives it over stdin and verifies TLS.
+
+An investigated memory incident triggers consultation within cooldown/hourly
+limits. AI runs separately; errors and timeouts leave local control running.
+
+Answers are validated before use. Proposed rules pass grammar, target-safety
+and incident replay checks, then shadow observation before promotion. This C
+rule advisor is separate from the Python Studio tier/cap and Rust solver path.
+
+Events: `runtime/memgov-supervisor.log`; answers/errors:
+`runtime/supervisor-kb/sup-ai.kb`.
+
 ## Shutdown and failures
 
 - Duplicate launchers and an existing controller/socket are refused.
@@ -76,9 +101,8 @@ This launcher runs in the foreground; boot-time installation is separate.
 scripts\advisor\test-cache-memgov.ps1
 ```
 
-The existing cache test command also runs `tests/memgov_run_test.c`: 44 checks
-for startup, ownership, budgets, shutdown, limit restoration and failures.
-It boots one isolated x86-64 QNX guest with no network and a private QNX6 test
-disk, then stops it. Results: `measurements/cache-memgov/<run>/report.json`
-and `guest.log`. Add `-Live` for serial progress. This development test uses
-Python; Arm and physical-laptop execution need separate target validation.
+This command uses Python to run the cache, lifecycle and C advisor tests in one
+isolated x86-64 QNX guest with a private disk. It uses labelled fixtures and mock
+curl, with no network or real API calls; it does not measure AI quality or savings.
+Results: `measurements/cache-memgov/<run>/report.json` and `guest.log`; add `-Live`
+for serial progress. Arm and physical-laptop execution need separate validation.

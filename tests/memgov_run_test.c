@@ -108,6 +108,45 @@ static void stop_runtime(int signal_number, int expected) {
     check(access("/testdata/run test's/agent.sock", F_OK) != 0, "owned agent socket removed");
 }
 
+static void advisor_case(const char *provider, const char *mode, const char *expected) {
+    char config[512], marker[64];
+    snprintf(config, sizeof config, "ai.provider=%s\nai.replay=/dev/shmem/advisor-replay.ndjson\n"
+             "ai.command=/proc/boot/memgov-advisor-test --provider %s\nai.timeout_s=5\n"
+             "ai.cooldown_s=0\nai.rounds=1\nminer=0\nplan=0\npromote=0\n", provider, mode);
+    write_text("/dev/shmem/advisor.conf", config);
+    start_runtime("/dev/shmem/advisor-policy.conf", "/dev/shmem/advisor.conf");
+    check(wait_running(0, 1), "standalone starts with the configured advisor provider");
+    mgu_sleep_ms(800);
+    int fd = open(MEMGOV_PATH, O_RDONLY);
+    memgov_request_msg_t request = {0};
+    request.in.bytes = request.in.min_bytes = 32 * 1024 * 1024;
+    request.in.timeout_ms = 100; request.in.hold_ms = 100;
+    uint64_t ns = 2000000000ull;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &ns, NULL);
+    int error = fd < 0 ? -1 : devctl(fd, DCMD_MEMGOV_REQUEST, &request, sizeof request, NULL);
+    if (fd >= 0) close(fd);
+    check(error == EOK && request.out.result != 0, "real grant denial triggers advisor incident analysis");
+    snprintf(marker, sizeof marker, "\"provider\":\"%s\"", provider);
+    const char *ai_log = "/testdata/run test's/supervisor-kb/sup-ai.kb";
+    uint64_t until = mgu_now_ms() + 22000;
+    int kept_control = 1, answered = 0;
+    do {
+        memgov_status_t status = {0};
+        if (!read_status(&status) || !status.lease_active) kept_control = 0;
+        answered = contains(ai_log, marker) && contains(ai_log, expected);
+        if (answered) break;
+        mgu_sleep_ms(100);
+    } while (mgu_now_ms() < until);
+    check(answered, "configured advisor produces the expected result or fallback");
+    check(kept_control, "local control and lease renewal continue while the advisor waits");
+    if (!strcmp(provider, "replay")) {
+        until = mgu_now_ms() + 5000;
+        while (!contains("/testdata/run test's/kb/ruleset.mgr", "shadow ai") && mgu_now_ms() < until) mgu_sleep_ms(100);
+        check(contains("/testdata/run test's/kb/ruleset.mgr", "shadow ai"), "validated AI proposal reaches QNX in shadow mode");
+    }
+    stop_runtime(SIGTERM, 0);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     atexit(emergency_stop);
@@ -205,6 +244,17 @@ int main(void) {
     if (code >= 0) runtime = -1;
     check(code == 1 && contains("/testdata/run test's/agent.sock", "do not delete"), "existing socket path is preserved");
     unlink("/testdata/run test's/agent.sock");
+    write_text("/dev/shmem/advisor-policy.conf", "rule=memgov-run-test:normal:budget=64\ngrant.reserve_pct=99\n");
+    write_text("/dev/shmem/advisor-replay.ndjson", "{\"fingerprint\":\"*\",\"round\":1,\"answer\":{"
+               "\"hypothesis\":\"Test fixture, not model output\",\"cause\":\"unexplained\",\"confidence\":70,"
+               "\"probes\":[],\"rules\":[\"when level >= low then note cooldown 60\"]}}\n");
+    advisor_case("replay", "good", "\"ok\":true");
+    advisor_case("command", "bad", "answer failed validation");
+    advisor_case("command", "silent", "timeout");
+    unsetenv("OPENAI_API_KEY");
+    advisor_case("openai", "good", "OPENAI_API_KEY is not set");
+    check(getrlimit(RLIMIT_DATA, &restored) == 0 && restored.rlim_cur == original.rlim_cur && restored.rlim_max == original.rlim_max,
+          "advisor runs restore the original process memory limit");
     printf("STANDALONE_PASS checks=%u\n", checks);
     return 0;
 }
