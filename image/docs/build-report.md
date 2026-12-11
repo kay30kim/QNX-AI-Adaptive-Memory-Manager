@@ -24,6 +24,9 @@ Windows 11 x64. Native QNX tools performed the build. Windows QEMU 11.1.0 and Vi
 
 The following build commands ran on Windows. logs/clean.txt and logs/compile.txt contain the expanded compiler invocations. scripts/image.cmd contains the ordered image-generation commands and working directory. Timestamped setup and flash transcripts record validation and physical deployment.
 
+The commands below are the original build record. The current smoke test is
+`tests/smoke_test.c`; `build-image.ps1` now compiles it with `qcc -std=gnu11 -O2`.
+
     "C:\QNX\QNX Software Center\qnxsoftwarecenter_clt.bat" -destination "%USERPROFILE%/qnx800" -installPackage com.qnx.qnx800.bsp.hw.x86_64
     call "%USERPROFILE%\qnx800\qnxsdp-env.bat"
     qcc -Vgcc_ntox86_64 tests/minimal.c -o artifacts/minimal

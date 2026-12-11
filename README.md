@@ -250,7 +250,7 @@ processes share one RAM pool.
 | [`src/libmemgov/libmemgov.h`](src/libmemgov/libmemgov.h) | QNX 8.0 | Client library: pressure warnings, own policy, admission requests, reclaim requests and acknowledgements |
 | [`src/agent/memgov_agent.c`](src/agent/memgov_agent.c) | QNX 8.0 (root) | memgov-agent: evidence, incidents, deterministic investigator, knowledge base, rule outcomes, protocol endpoint (`--link`) |
 | [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client, forecaster, planner, rule miner, verification pipeline, AI gate |
-| [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C++ cache service `memory_workload` used by the AI-advisor experiments |
+| [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C cache service `memory_workload` used by the AI-advisor experiments |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
 | [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks ([docs/advisor/](docs/advisor/)) |
 | [`image/`](image/) | Windows, for QNX 8.0 | Recipe for the x86-64 UEFI boot image used on the laptop and in QEMU: boot customization of QNX's stock BSP (PCI module, storage, SSH, mDNS, accounts), build checks and verified USB flashing. [`image/qemu-aarch64/`](image/qemu-aarch64/) builds QNX 8.0 for Arm in QEMU with `mkqnximage` and runs memgov's checks on it |
@@ -566,7 +566,7 @@ src/supervisor/    memgov-supervisor (portable C11: QNX and Windows)
 src/common/        bounded JSON, atomic CRC files, platform classification
 src/tools/         memgov-learn-report
 src/demo/          scenario workloads: cluster, tile-service, nav-cache, mem-hog, memload, ota-verify
-src/workloads/     C++ cache service (memory_workload) for the AI-advisor experiments
+src/workloads/     C cache service (memory_workload) for the AI-advisor experiments
 tools/research/    QNX primitive probe; retained research, not installed with memgov
 tools/experiments/ RAM sweeps and learned-policy experiments (opt-in developer tools)
 host/memgov-studio Rust host tool; live and benchmark views share web/index.html; src/experiments/ holds analysis
@@ -575,7 +575,7 @@ config/            memgov policies (cockpit, battery, minimum-RAM static/elastic
 scenarios/         battery.json: the preloaded scenarios
 scripts/           build, deploy, demo, target selection, battery, integration tests; common.ps1 resolves host Python
 scripts/advisor/   AI-advisor runners and benchmarks;  scripts/manual/  the manual demo
-tests/             C unit tests (host and target), C++ workload tests, Python AI-advisor tests, fixtures
+tests/             C unit tests (host and target), C workload tests, Python AI-advisor tests, fixtures
 image/             recipe for the QNX 8.0 boot image (BSP customization, build checks, QEMU launcher, USB flashing);
                    qemu-aarch64/ QNX 8.0 for Arm in QEMU (mkqnximage) and memgov's checks on it
 docs/              design, research, results, test audit, demo and submission notes; advisor/ the AI-advisor

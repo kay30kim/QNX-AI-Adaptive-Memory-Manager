@@ -83,7 +83,7 @@ validation, then these additional checks:
   not get worse. A tie keeps the solver.
 - Every managed noncritical service must have fresh health reports, at least
   five windows, zero allocation failures and positive throughput. Currently the
-  dedicated C++ cache workload supplies these reports. Missing health is not
+  dedicated C cache workload supplies these reports. Missing health is not
   interpreted as healthy and prevents AI application.
 - The final result must still be fresh, and current target preconditions must
   pass. No explanation/model text becomes a shell command.

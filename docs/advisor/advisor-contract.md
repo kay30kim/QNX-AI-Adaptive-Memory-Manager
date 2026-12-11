@@ -82,7 +82,7 @@ budget/leak/pressure caps, nonzero caps below 4 MiB or above guest total memory,
 and tiers outside the observed bounds. Cap zero or a remotely owned cap follows
 Studio's existing `Model::cappable` eligibility rule.
 
-The current C++ cache has a memgov-owned rule budget. This contract deliberately
+The current C cache has a memgov-owned rule budget. This contract deliberately
 does not let an advisor replace that budget. A later design must explicitly
 choose whether to tune the application cache within its budget or introduce a
 separate authorized actuator; connecting an API alone will not change this.
