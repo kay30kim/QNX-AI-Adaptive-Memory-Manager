@@ -171,3 +171,7 @@ def cli():
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f'Campaign failed: {type(error).__name__}; inspect the printed output directory.', file=sys.stderr)
     return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(cli())

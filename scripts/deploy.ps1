@@ -1,5 +1,6 @@
-# Builds everything and installs it on the QNX VM.
-#   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild] [-Arch x86_64|aarch64le]
+# Builds and installs QNX programs. PC Studio is built by its own launchers.
+#   scripts\deploy.ps1 [-HostAddress <ip>] [-NoBuild] [-Arch x86_64|aarch64le] [-Standalone]
+# -Standalone installs only the C runtime bundle; otherwise installs the demo/test payload below.
 # root:    /data/home/root/memgov   memgov, memgovctl, memgov-guard, memgov-agent, memgov-supervisor, the tests, configs
 #          /data/home/root/memgov/kb   the target's knowledge base (created empty, never overwritten here)
 # qnxuser: ~/memgov-demo            the workloads, installed under their use-case names:
@@ -7,7 +8,7 @@
 #   media-indexer, ota-update                   (copies of mem-hog)
 #   camera-pipeline, voice-assistant, hmi-app, telemetry-logger, browser, map-updater, plugin-host, ipc-broker
 #                                               (copies of memload; the pattern comes from the arguments)
-param([string]$HostAddress = '', [switch]$NoBuild, [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64')
+param([string]$HostAddress = '', [switch]$NoBuild, [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64', [switch]$Standalone)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -15,21 +16,41 @@ $Root = Split-Path $PSScriptRoot -Parent
 $HostAddress = Resolve-VmAddress $Root $HostAddress
 
 if (-not $NoBuild) {
-    Write-Host '== Build (qcc for QNX 8.0, cargo for the studio)' -ForegroundColor Cyan
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') -Arch $Arch | Select-Object -Last 1
+    Write-Host '== Build (qcc for QNX 8.0)' -ForegroundColor Cyan
+    $buildArgs = @('-Arch', $Arch)
+    if ($Standalone) { $buildArgs += '-Standalone' }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-qnx.ps1') @buildArgs | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { throw 'QNX build failed' }
-    # highs-sys generates its bindings with libclang the first time it builds
-    if (-not $env:LIBCLANG_PATH -and (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin' }
-    Push-Location (Join-Path $Root 'host\memgov-studio')
-    $ErrorActionPreference = 'Continue'
-    & cargo build --release 2>&1 | Where-Object { $_ -match '^(error|warning)|Finished' } | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
-    $ErrorActionPreference = 'Stop'
-    Pop-Location
-    if ($code -ne 0) { throw 'studio build failed' }
 }
 
 Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
+if ($Standalone) {
+    $bundle = Join-Path $Root ".build/standalone-$Arch"
+    $programs = @('memgov-run', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
+    $configs = @('memgov-standalone.conf', 'memgov-supervisor.conf')
+    foreach ($name in ($programs + $configs)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $bundle $name) -PathType Leaf)) {
+            throw "Missing bundle file: $bundle/$name. Run build-qnx.ps1 -Standalone -Arch $Arch."
+        }
+    }
+    $dir = '/data/home/root/memgov'
+    $prepare = 'set -e; if test -e /dev/memgov || test -e /dev/name/local/memgov-run; then ' +
+        'echo Stop the existing memgov runtime before deploying.; exit 1; fi; ' +
+        "mkdir -p $dir; chmod 700 $dir"
+    $result = Invoke-Vm $HostAddress 'root' $prepare
+    if ($LASTEXITCODE -ne 0) { throw "Cannot prepare standalone deployment: $result" }
+    Copy-ToVm $HostAddress 'root' @($programs | ForEach-Object { Join-Path $bundle $_ }) "$dir/"
+    foreach ($name in $configs) {
+        Copy-ToVm $HostAddress 'root' @((Join-Path $bundle $name)) "$dir/$name.dist"
+    }
+    # Keep the target's settings and runtime data; ship new defaults separately.
+    $install = "set -e; cd $dir; chmod 755 " + ($programs -join ' ') + '; for f in ' + ($configs -join ' ') +
+        '; do if ! test -e $f; then cp $f.dist $f; fi; done'
+    $result = Invoke-Vm $HostAddress 'root' $install
+    if ($LASTEXITCODE -ne 0) { throw "Installing standalone runtime failed: $result" }
+    Write-Host "Installed C runtime. On QNX as root: cd $dir; ./memgov-run"
+    return
+}
 $qnx = Join-Path $Root $(if ($Arch -eq 'x86_64') { '.build\qnx' } else { ".build\qnx-$Arch" })
 Invoke-Vm $HostAddress 'root' 'mkdir -p /data/home/root/memgov/kb; chmod 700 /data/home/root/memgov/kb' | Out-Null
 $rootPrograms = @('memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov_policy_test', 'memgov-agent', 'memgov-supervisor', 'memgov_rules_test', 'memgov_agent_test') |

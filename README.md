@@ -392,11 +392,13 @@ ssh -t qnxuser@<target> "su root -c 'mkdir -p /data/home/root/.ssh && cat /tmp/r
 ```powershell
 scripts\demo.ps1                                         # everything, on a private QEMU guest (see Quick start)
 scripts\target.ps1 start                            # just a QEMU guest; prints how to reach it
-scripts\deploy.ps1 -HostAddress <target>                 # build (qcc + cargo) and install on the target
+scripts\deploy.ps1 -HostAddress <target> -Standalone     # build/install the C runtime; no PC Studio required
+scripts\deploy.ps1 -HostAddress <target>                 # build/install QNX demo workloads and tests (qcc only)
 scripts\test-memgov.ps1 -HostAddress <target>            # 48 integration checks over SSH
 scripts\run-battery.ps1 -HostAddress <target> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
 tools\experiments\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
 scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
+scripts\test-host.ps1 -Rust                              # shared Python tests and optional PC Studio tests; no API/VM
 scripts\build-qnx.ps1 -Arch aarch64le                    # the target programs for 64-bit Arm -> .build\qnx-aarch64le
 image\build-image.ps1 -Build -Validate                   # the QNX boot image from the BSP (image/README.md)
 image\qemu-aarch64\build.ps1; image\qemu-aarch64\run.ps1 start; image\qemu-aarch64\test.ps1   # QNX 8.0 for Arm in QEMU, and the checks on it
@@ -414,7 +416,7 @@ ssh-keygen -R qnx-amd.local      # once after each reflash (new host key), then 
 ssh -o StrictHostKeyChecking=accept-new root@qnx-amd.local true
 scripts\deploy.ps1 -HostAddress qnx-amd.local
 scripts\test-memgov.ps1 -HostAddress qnx-amd.local -NoBuild
-scripts\run-battery.ps1 -HostAddress qnx-amd.local -NoBuild -NoDeploy
+scripts\run-battery.ps1 -HostAddress qnx-amd.local -NoDeploy  # builds PC Studio, reuses the deployed QNX programs
 ```
 
 Battery sizes are written for 1 GiB (`ram_scaling` in [scenarios/battery.json](scenarios/battery.json)).
@@ -476,7 +478,7 @@ shows and how to run it is in [docs/advisor/](docs/advisor/).
 | `scripts\build-host.ps1` (and the same tests on the target) | Rule language (grammar, evaluation, shadow vs active, activation guard, demotion, ruleset CRC); agent (strict JSON, knowledge-base CRC, investigator); target identification on probes recorded on the laptop and in QEMU | `MEMGOV_RULES_TEST_PASS`, `MEMGOV_AGENT_TEST_PASS`, `MEMGOV_PLATFORM_TEST_PASS` |
 | `cd host\memgov-studio; cargo test --release` | Simulation and grid, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation and the manual advisor, scenario expectations, paired scheduling, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, forecast error, archived-session verification, bench, recorder exactness; the shadow evaluator used by the AI advisor | 87 passed (61 studio, 26 shadow evaluator), 2 diagnostics ignored |
 | `scripts\test-memgov.ps1 -HostAddress <target>` | On QNX over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed (VM, QEMU, laptop) |
-| `python tests\test_<name>.py` (13 files) | AI advisor: request/candidate contract, OpenAI shadow comparison, guarded live trials and rollback, multi-app coordination, benchmark grouping, power audit, manual Studio adapter | 151 passed |
+| `scripts\test-host.ps1` | Python host tests: advisor contract, shadow comparison, guarded trials and rollback, benchmark analysis, power handling, manual Studio and QNX guest setup. Add `-Rust` for PC Studio tests. | 158 Python tests passed |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
 | `tools\experiments\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | capacity table above |
 | `tools\experiments\run-learning.ps1 -Mode <m>` | A learning experiment on the target (plain, rules, A–F); report from `memgov-learn-report` | [docs/experiments.md](docs/experiments.md) |
@@ -553,8 +555,8 @@ The disk image launcher and the manual lab retain their different storage and SS
 setup. Diskless advisor/test guests and the manual lab share `host/qnx_ifs.py` for
 IFS creation. Benchmark campaigns share one lifecycle, with separate small adapters
 for single-app and multi-app telemetry. Opening a benchmark recording makes no API
-request and does not control the target. The old `qemu-target.ps1` and benchmark
-PowerShell names are compatibility aliases. Research tools and experiment evidence
+request and does not control the target. Use `target.ps1` for target lifecycle and
+`advisor/benchmark-advisor.ps1 -Apps single|multi` for benchmark campaigns. Research tools and experiment evidence
 remain available; this cleanup does not change the implementation languages or
 make the host advisor run natively on QNX.
 

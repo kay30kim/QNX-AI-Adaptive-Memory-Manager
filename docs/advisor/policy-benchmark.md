@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single -NoBuild -Pattern burst
 
 # Offline analysis tests (no VM or API).
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-policy-benchmark.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
 `-Repeats` allows 1–10, `-Requests` 1,500–10,000, `-Pattern`

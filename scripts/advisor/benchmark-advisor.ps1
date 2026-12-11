@@ -18,16 +18,7 @@ $powerOptions = @()
 if ($duration -ge 600) { $powerOptions += '--require-ac' }
 & $PythonExe (Join-Path $repo 'host/power_activity.py') @powerOptions
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if (!$NoBuild) {
-    $campaignApiKey = $env:OPENAI_API_KEY
-    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
-    try {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-shadow-evaluator.ps1')
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts/build-qnx.ps1')
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally { $env:OPENAI_API_KEY = $campaignApiKey }
-}
+if (!$NoBuild) { Build-AdvisorTools -Root $repo -Qnx }
 if (!$NoApi) {
     Import-AdvisorKey
     if (!$env:OPENAI_API_KEY) { throw 'Set OPENAI_API_KEY or use -NoApi.' }
@@ -37,5 +28,5 @@ $options = @('--apps',$Apps,'--repeats',$Repeats,'--seed',$Seed,'--requests',$Re
 if ($NoApi) { $options += '--no-api' }
 if ($NoBrowser) { $options += '--no-browser' }
 if ($Model) { $options += @('--model',$Model) }
-& $PythonExe (Join-Path $PSScriptRoot 'benchmark-advisor.py') @options
+& $PythonExe (Join-Path $repo 'host/benchmark_campaign.py') @options
 exit $LASTEXITCODE

@@ -14,21 +14,13 @@ or apply a policy. Python's standard library is sufficient.
 From the repository directory:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-advisor-contract.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
-No VM or dashboard key is required. This runs the tests and writes a synthetic
-exchange under `measurements/advisor-contract/<run>/`:
-
-| File | What to inspect |
-| --- | --- |
-| `request.json` | Observation, current solver candidate, request identity and expiry |
-| `candidate.json` | A synthetic echo of the solver plan, explicitly not an AI result |
-| `validation.json` | `candidate_valid`, `applied: false`, `requires_solver_evaluation: true` |
-| `expired-validation.json` | A rejection with a simulated clock at the deadline |
-
-Old example requests expire intentionally. Generate a new exchange to see an
-accepted example; do not extend a stale response's timestamp to make it valid.
+No VM or API key is required. The shared host suite includes the contract tests:
+valid candidates stay unapplied, while expired or invalid answers are rejected.
+The synthetic inputs are in `tests/fixtures/advisor-observation.json` and
+`tests/fixtures/advisor-solver-plan.json`; no example-run files are generated.
 The fixture's weights/data are illustrative, not benchmark measurements or an
 assertion of Studio's current weight values.
 

@@ -48,10 +48,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-live-a
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-live-advisor.ps1 -FaultDrill
 
 # Host guards and asynchronous orchestration tests, with neither API nor VM:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-live-advisor.ps1
-
-# Include the QNX fault drill:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-live-advisor.ps1 -Qnx
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
 `-Seconds 20..600`, `-Model`, `-PythonExe` and `-NoBuild` are available. Use

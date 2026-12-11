@@ -1,5 +1,8 @@
 # AI advisor (OpenAI) on the fallback ladder
 
+This directory covers PC-side Studio/Python experiments. For local C control and
+the optional QNX rule advisor, see the [standalone runtime](../standalone.md).
+
 The top rung of memgov's planning ladder is an OpenAI model. It never controls QNX directly. It
 receives a measured QNX observation and the MILP solver's plan, and proposes a plan. That proposal is
 validated against a strict contract, re-scored by the same simulation on fresh measurements, and

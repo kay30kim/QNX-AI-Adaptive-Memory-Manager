@@ -65,9 +65,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-multi-
 # Explicit synthetic fault injection; no API calls.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-multi-advisor.ps1 -FaultDrill
 
-# Host tests, or host tests plus the QNX fault drill.
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-multi-advisor.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-multi-advisor.ps1 -Qnx
+# Host tests; the separate -FaultDrill command above runs the QNX checks.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
 Use `-NoBuild` only after building the current sources; use `-NoBrowser` for an

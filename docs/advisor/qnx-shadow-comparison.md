@@ -147,7 +147,7 @@ harness. Recorded-stream comparisons need neither the SDK nor a running VM.
 ## Validation
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-qnx-shadow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1 -Rust
 ```
 
 This runs the Rust bridge/simulator/solver tests and Python contract, API transport

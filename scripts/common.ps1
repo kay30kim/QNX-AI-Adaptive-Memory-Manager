@@ -1,4 +1,4 @@
-# Development-host helpers. Dot-source; never calls an API or builds a target.
+# Development-host helpers. Dot-sourcing only defines functions; it runs no tools.
 function Resolve-ProjectPython {
     param([string]$Root, [string]$PythonExe)
     if (-not $PythonExe) { $PythonExe = $env:QNX_PYTHON }
@@ -22,4 +22,46 @@ function Import-AdvisorKey {
     # No output: credentials must never enter a command line or build log.
     if (-not $env:OPENAI_API_KEY) { $env:OPENAI_API_KEY = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'User') }
     if (-not $env:OPENAI_API_KEY) { $env:OPENAI_API_KEY = [Environment]::GetEnvironmentVariable('OPENAI_API_KEY', 'Machine') }
+}
+
+function Build-Studio {
+    param([string]$Root, [string]$Binary = '',
+          [ValidateSet('microlp','highs')][string]$Engine = 'microlp', [switch]$Test)
+    $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
+    if ($cargo) { $cargoExe = $cargo.Source }
+    else {
+        $localRust = Join-Path $Root '.build/rust'
+        $cargoExe = Join-Path $localRust 'cargo/bin/cargo.exe'
+        if (-not (Test-Path -LiteralPath $cargoExe)) { throw 'Rust/Cargo is required for the PC Studio tools.' }
+        $env:CARGO_HOME = Join-Path $localRust 'cargo'
+        $env:RUSTUP_HOME = Join-Path $localRust 'rustup'
+    }
+    if ($Engine -eq 'highs' -and -not $env:LIBCLANG_PATH -and (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) {
+        $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+    }
+    $verb = if ($Test) { 'test' } else { 'build' }
+    $options = @($verb, '--release', '--locked', '--manifest-path', (Join-Path $Root 'host/memgov-studio/Cargo.toml'),
+                 '--no-default-features', '--features', $Engine)
+    if ($Binary) { $options += @('--bin', $Binary) }
+    $savedKey = $env:OPENAI_API_KEY
+    # Cargo discovers .cargo/config.toml from its working directory.
+    Push-Location (Join-Path $Root 'host/memgov-studio')
+    try {
+        Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+        & $cargoExe @options
+        if ($LASTEXITCODE -ne 0) { throw "Studio $verb failed (exit $LASTEXITCODE)." }
+    } finally { Pop-Location; $env:OPENAI_API_KEY = $savedKey }
+}
+
+function Build-AdvisorTools {
+    param([string]$Root, [switch]$Qnx)
+    $savedKey = $env:OPENAI_API_KEY
+    try {
+        Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+        Build-Studio -Root $Root -Binary memgov-shadow
+        if ($Qnx) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'scripts/build-qnx.ps1')
+            if ($LASTEXITCODE -ne 0) { throw 'QNX build failed.' }
+        }
+    } finally { $env:OPENAI_API_KEY = $savedKey }
 }

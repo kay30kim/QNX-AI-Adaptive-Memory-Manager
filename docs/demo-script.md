@@ -9,7 +9,8 @@ music you made yourself.
 
 1. Choose the target. The physical laptop booted from the QNX USB image (`qnx-amd.local`) is the
    strongest proof of "running on the device"; a QEMU guest (`scripts\target.ps1 start`) or the
-   VirtualBox VM also works. Deploy once: `scripts\deploy.ps1 -HostAddress <target>`.
+   VirtualBox VM also works. Build PC Studio once with `cargo build --release` from
+   `host/memgov-studio/`. Deploy QNX programs: `scripts\deploy.ps1 -HostAddress <target>`.
 2. Have three windows ready:
    - **A:** PowerShell in the repository.
    - **B:** an SSH terminal on the target as root (`cd /data/home/root/memgov`).

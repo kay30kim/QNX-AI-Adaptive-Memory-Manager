@@ -68,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-
 `-Repeats` supports 1–10, `-Seconds` 60–180, `-SoakSeconds` zero (omit) or 60–3600,
 and `-Profiles` selects steady/burst/pressure. Short preflights are not included in
 the full campaign's performance result. Run host tests using
-`scripts/advisor/test-multi-benchmark.ps1`.
+`scripts/test-host.ps1`.
 
 Artifacts are under `measurements/multi-benchmark/<run-id>/`. Open `report.html`
 again for saved charts; `report.json` contains all per-app comparisons,

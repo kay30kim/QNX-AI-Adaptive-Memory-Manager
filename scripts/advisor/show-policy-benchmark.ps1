@@ -1,4 +1,4 @@
-param([string]$Results, [switch]$NoBrowser, [ValidateRange(0,65535)][int]$Port=0, [string]$PythonExe)
+param([Alias('Run')][string]$Results, [switch]$NoBrowser, [ValidateRange(0,65535)][int]$Port=0, [string]$PythonExe)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $repo 'scripts/common.ps1')

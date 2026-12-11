@@ -62,6 +62,7 @@ $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'target.ps1') -MemoryMiB $MemoryMiB -Cpus $Cpus -IdentityFile $IdentityFile -ImageRepo $ImageRepo
 if (-not $HostAddress) { Remove-Item Env:MEMGOV_SSH_CONFIG -ErrorAction SilentlyContinue }
 . (Join-Path $PSScriptRoot 'vm-common.ps1')
+. (Join-Path $PSScriptRoot 'common.ps1')
 $Studio = Join-Path $Root 'host\memgov-studio\target\release\memgov-studio.exe'
 $Dir = '/data/home/root/memgov'
 $UseQemu = -not $HostAddress
@@ -182,7 +183,7 @@ try {
         param($log)
         $missing = @()
         foreach ($tool in @('ssh', 'scp', 'ssh-keygen')) { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { $missing += "$tool (Windows optional feature OpenSSH Client)" } }
-        if (-not $NoBuild -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) { $missing += 'cargo (Rust toolchain, https://rustup.rs)' }
+        if (-not $NoBuild -and -not (Get-Command cargo.exe -ErrorAction SilentlyContinue) -and -not (Test-Path (Join-Path $Root '.build/rust/cargo/bin/cargo.exe'))) { $missing += 'cargo (Rust toolchain, https://rustup.rs)' }
         if ($NoBuild -and -not (Test-Path $Studio)) { $missing += "memgov-studio ($Studio; run without -NoBuild)" }
         if ($UseQemu) {
             $repo = Find-ImageRepo $ImageRepo
@@ -201,10 +202,7 @@ try {
             param($log)
             $qa = @(); if ($SdkEnv) { $qa = @('-SdkEnv', $SdkEnv) }
             if ((Run-Script $log 'build-qnx.ps1' $qa) -ne 0) { Fail 'QNX build failed' }
-            if (-not $env:LIBCLANG_PATH -and (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) { $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin' }
-            Push-Location (Join-Path $Root 'host\memgov-studio')
-            try { $code = Invoke-Logged $log { & cargo build --release } } finally { Pop-Location }
-            if ($code -ne 0) { Fail 'memgov-studio build failed (cargo build --release)' }
+            if ((Invoke-Logged $log { Build-Studio -Root $Root -Engine highs }) -ne 0) { Fail 'memgov-studio build failed' }
             'QNX programs in .build\qnx, memgov-studio built'
         }
     } else { Skip 'build' '-NoBuild: using the existing binaries' }
@@ -305,9 +303,7 @@ try {
                 if ((Run-Script $log 'build-host.ps1' @()) -ne 0) { Fail 'host unit tests failed (build-host.ps1)' }
                 $counts.host_unit = 'rules, agent and platform suites pass on this PC'
             } else { $counts.host_unit = 'skipped: no MinGW-w64 gcc on PATH' }
-            Push-Location (Join-Path $Root 'host\memgov-studio')
-            try { $code = Invoke-Logged $log { & cargo test --release } } finally { Pop-Location }
-            if ($code -ne 0) { Fail 'memgov-studio tests failed (cargo test --release)' }
+            if ((Invoke-Logged $log { Build-Studio -Root $Root -Engine highs -Test }) -ne 0) { Fail 'memgov-studio tests failed' }
             $studioTests = (Get-Content $log | Select-String 'test result: ok\. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
             $counts.studio = "$studioTests passed"
             $code = Run-Script $log 'test-memgov.ps1' @('-HostAddress', $script:TargetHost, '-NoBuild')

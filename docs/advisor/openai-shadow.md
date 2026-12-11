@@ -98,10 +98,10 @@ explanations nor observation text is treated as executable instructions.
 ## Test without API calls
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-openai-shadow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
-The 12 contract tests and 9 transport/shadow tests use synthetic responses, not
+The host suite includes 12 contract tests and 9 transport/shadow tests using synthetic responses, not
 the network. They cover expiry, critical-process protection, malformed/refused
 responses, authentication errors, no retry, key redaction and non-application.
 

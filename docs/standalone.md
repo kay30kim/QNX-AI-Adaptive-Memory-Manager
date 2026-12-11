@@ -6,14 +6,23 @@ The C runtime needs no external PC, Python, Rust or PowerShell.
 
 ## Build and run
 
+From the development PC, with root SSH access already configured:
+
 ```powershell
-scripts\build-qnx.ps1 -Standalone
+scripts\deploy.ps1 -Standalone -HostAddress <target>
 ```
 
-Copy the contents of `.build/standalone-x86_64/` (eight QNX ELF executables and
-two configs) to `/data/home/root/memgov` on QNX. Stop an existing runtime before
-replacing its files. For Arm, build with `-Arch aarch64le` and copy
-`.build/standalone-aarch64le/` instead.
+This builds and copies eight QNX ELF executables and two default configs to
+`/data/home/root/memgov`. It needs the QNX SDK and SSH, not Rust or Python.
+Stop an existing runtime first; deployment refuses an active governor/launcher.
+Existing configs, logs and knowledge are kept. New defaults are saved as
+`*.conf.dist`; a missing config is initialized from its default.
+
+For offline transfer, run `scripts\build-qnx.ps1 -Standalone` and copy
+`.build/standalone-x86_64/` yourself, preserving any existing configs and data.
+Add `-Arch aarch64le` to either command for Arm (`.build/standalone-aarch64le/`).
+`deploy.ps1 -Standalone -NoBuild` reuses the bundle already built for that architecture.
+Without `-Standalone`, deployment installs the separate demo/test payload.
 
 On the QNX console, as root:
 
@@ -26,6 +35,14 @@ chmod +x memgov-run memgov memgovctl memgov-identify memgov-guard memgov-agent m
 `ready` means memgov responds and the local supervisor holds the control lease.
 Press **Ctrl+C** to stop. QNX needs `/bin/sh`, pipe, local sockets (`io-sock`)
 and the standard target libraries. Default local operation needs no network.
+
+| Location | Programs and tools |
+| --- | --- |
+| QNX laptop | C runtime bundle, configs and persistent `runtime/` data. |
+| Development PC (optional) | Rust Studio/viewer, Python experiments/tests, PowerShell build/deploy launchers. Studio is built by `run-battery.ps1`, `demo.ps1` or the manual Studio launcher. |
+
+PC tools are not copied by standalone deployment. Its launcher starts local
+control; it does not start a viewer or install a local model.
 
 ## Policy, data and status
 
@@ -119,6 +136,9 @@ SIGKILL cannot run cleanup; stop surviving services before restarting.
 This launcher runs in the foreground; boot-time installation is separate.
 
 ## Verification
+
+`powershell -NoProfile -File tests\test_deploy.ps1` checks bundle selection and
+deployment failure handling with fake SSH/SCP; it never connects to a target.
 
 ```powershell
 scripts\advisor\test-cache-memgov.ps1
