@@ -1,9 +1,11 @@
-/* QNX foreground launcher: guard/memgov -> agent -> local supervisor.
- * Ctrl+C stops only our children, in reverse order, restoring owned limits.
+/* QNX launcher: guard/memgov -> agent -> local supervisor.
+ * Detached by default; stop/restart use the existing QNX name registration.
+ * Shutdown stops only our children, in reverse order, restoring owned limits.
  * memgov-guard owns memgov's restart policy; this program does not duplicate it. */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -11,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/dispatch.h>
+#include <sys/iomsg.h>
 #include <sys/neutrino.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -23,6 +26,112 @@
 extern char **environ;
 static volatile sig_atomic_t stop_requested;
 static void on_signal(int sig) { (void)sig; stop_requested = 1; }
+static int ready_fd = -1;
+
+enum { RUN_MESSAGE = 0x4d47, RUN_STATUS = 1, RUN_STOP, RUN_RESTART };
+typedef struct { uint16_t type, command; } run_request_t;
+typedef struct { pid_t pid; int degraded; } run_reply_t;
+
+static void notify_start(int result) {
+    if (ready_fd < 0) return;
+    unsigned char code = result != 0;
+    ssize_t n;
+    do { n = write(ready_fd, &code, 1); } while (n < 0 && errno == EINTR);
+    close(ready_fd); ready_fd = -1;
+}
+
+/* Fork before creating QNX channels. The parent waits for actual service readiness;
+ * the child owns the lock, closes terminal descriptors and starts a new session. */
+static int detach_start(void) {
+    int p[2];
+    if (pipe(p) != 0) { perror("memgov-run: pipe"); return 1; }
+    for (int i = 0; i < 2; ++i) {
+        int fd = fcntl(p[i], F_DUPFD_CLOEXEC, 3);
+        close(p[i]); p[i] = fd;
+        if (fd < 0) { close(p[1 - i]); return 1; }
+    }
+    pid_t pid = fork();
+    if (pid < 0) { perror("memgov-run: fork"); close(p[0]); close(p[1]); return 1; }
+    if (!pid) {
+        close(p[0]); ready_fd = p[1];
+        if (setsid() < 0) { perror("memgov-run: setsid"); notify_start(1); _exit(1); }
+        signal(SIGHUP, SIG_IGN);
+        return -1;
+    }
+    close(p[1]);
+    struct pollfd wait = {.fd=p[0], .events=POLLIN};
+    unsigned char code = 1;
+    int polled = poll(&wait, 1, 30000);
+    bool received = polled > 0 && read(p[0], &code, 1) == 1;
+    close(p[0]);
+    if (received && code == 0) { printf("memgov-run: ready pid=%ld; use memgov-run stop to shut down\n", (long)pid); return 0; }
+    if (!received) kill(pid, SIGTERM);
+    uint64_t until = mgu_now_ms() + 15000;
+    while (waitpid(pid, NULL, WNOHANG) == 0 && mgu_now_ms() < until) mgu_sleep_ms(50);
+    fprintf(stderr, "memgov-run: startup failed or was interrupted; inspect memgov-run.log in the selected data directory\n");
+    return 1;
+}
+
+static bool detach_stdio(const char *data) {
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof path, "%s/memgov-run.log", data) >= (int)sizeof path) return false;
+    int log = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
+    if (log >= 0 && log < 3) { int copy = fcntl(log, F_DUPFD_CLOEXEC, 3); close(log); log = copy; }
+    int input = open("/dev/null", O_RDONLY);
+    bool ok = log >= 0 && input >= 0 && dup2(input, 0) >= 0 && dup2(log, 1) >= 0 && dup2(log, 2) >= 0;
+    if (log > 2) close(log);
+    if (input > 2) close(input);
+    return ok;
+}
+
+static int control(int command) {
+    uint64_t timeout = 2000000000ull;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout, NULL);
+    int coid = name_open("memgov-run", 0);
+    if (coid < 0) {
+        if (errno == ENOENT) { puts("memgov-run: not running"); return command == RUN_STOP ? 0 : 1; }
+        perror("memgov-run: control connection"); return 1;
+    }
+    run_request_t request = {.type=RUN_MESSAGE, .command=(uint16_t)command};
+    run_reply_t reply = {0};
+    timeout = command == RUN_STATUS ? 2000000000ull : 45000000000ull;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout, NULL);
+    int error = MsgSend(coid, &request, sizeof request, &reply, sizeof reply);
+    int saved_errno = errno;
+    name_close(coid);
+    if (error < 0) { errno = saved_errno; perror("memgov-run: command failed"); return 1; }
+    if (command == RUN_STOP) puts("memgov-run: stopped");
+    else printf("memgov-run: %s pid=%ld%s\n", command == RUN_RESTART ? "restarted" : "running", (long)reply.pid,
+                reply.degraded ? " (degraded; inspect service logs)" : "");
+    return reply.degraded ? 1 : 0;
+}
+
+/* Returns a held request only for stop/restart. Acknowledge it after cleanup or
+ * after the replacement stack is ready. No PID file or PID-based remote kill. */
+static int receive_control(name_attach_t *lock, bool degraded, int *command) {
+    union { struct _pulse pulse; run_request_t request; } message = {0};
+    struct _msg_info info;
+    uint64_t timeout = 500000000;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL);
+    int rcvid = MsgReceive(lock->chid, &message, sizeof message, &info);
+    if (rcvid < 0) return -1;
+    if (!rcvid) {
+        if (message.pulse.code == _PULSE_CODE_DISCONNECT) ConnectDetach(message.pulse.scoid);
+        else if (message.pulse.code == _PULSE_CODE_UNBLOCK) MsgError(message.pulse.value.sival_int, ETIMEDOUT);
+        return -1;
+    }
+    if (message.request.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); return -1; }
+    struct _client_info client;
+    if (ConnectClientInfo(info.scoid, &client, 0) != 0 || client.cred.euid != 0) { MsgError(rcvid, EPERM); return -1; }
+    if (info.srcmsglen != sizeof(run_request_t) || message.request.type != RUN_MESSAGE ||
+        message.request.command < RUN_STATUS || message.request.command > RUN_RESTART) { MsgError(rcvid, EINVAL); return -1; }
+    if (message.request.command == RUN_STATUS) {
+        run_reply_t reply = {.pid=getpid(), .degraded=degraded};
+        MsgReply(rcvid, EOK, &reply, sizeof reply); return -1;
+    }
+    *command = message.request.command;
+    return rcvid;
+}
 
 typedef struct { const char *name; pid_t pid; } service_t;
 static service_t guard = {"memgov-guard", -1}, agent = {"memgov-agent", -1}, supervisor = {"memgov-supervisor", -1};
@@ -176,17 +285,26 @@ static bool wait_ready(bool need_supervisor) {
 }
 
 static void usage(void) {
-    puts("Usage: memgov-run [-c policy.conf] [-s supervisor.conf] [-d data-directory]\n"
+    puts("Usage: memgov-run [--foreground] [-c policy.conf] [-s supervisor.conf] [-d data-directory]\n"
+         "       memgov-run stop|restart|status\n"
          "Run on QNX as root. Binaries and default configs are next to memgov-run.\n"
          "Relative option paths use the invoking directory; default data is ./runtime next to the binary.\n"
-         "Runs in the foreground; Ctrl+C stops services and restores memory limits.\n"
+         "Starts detached and waits for readiness. Logs: <data-directory>/memgov-run.log.\n"
+         "stop restores owned limits; restart keeps the running configuration paths and environment.\n"
+         "--foreground keeps Ctrl+C/terminal-hangup shutdown for debugging. No boot registration.\n"
          "AI settings come from supervisor.conf; the default provider is none.");
 }
 
 int main(int argc, char **argv) {
     const char *policy_arg = NULL, *supervisor_arg = NULL, *data_arg = NULL;
+    bool foreground = false;
+    if (argc == 2 && (!strcmp(argv[1], "stop") || !strcmp(argv[1], "restart") || !strcmp(argv[1], "status"))) {
+        if (geteuid() != 0) { fprintf(stderr, "memgov-run: run as root on QNX\n"); return 1; }
+        return control(!strcmp(argv[1], "stop") ? RUN_STOP : !strcmp(argv[1], "restart") ? RUN_RESTART : RUN_STATUS);
+    }
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(); return 0; }
+        if (!strcmp(argv[i], "--foreground")) { foreground = true; continue; }
         const char *flag = argv[i];
         if (i + 1 == argc || (strcmp(flag, "-c") && strcmp(flag, "-s") && strcmp(flag, "-d"))) { usage(); return 2; }
         if (!strcmp(flag, "-c")) policy_arg = argv[++i];
@@ -211,15 +329,21 @@ int main(int argc, char **argv) {
         fprintf(stderr, "memgov-run: cannot read supervisor configuration\n"); return 1;
     }
     if (!path_join(tmp, sizeof tmp, bin, "runtime")) return 1;
+    if (!foreground) {
+        int code = detach_start();
+        if (code >= 0) return code;
+    }
     /* A QNX name registration disappears with the process; no stale PID lock. */
     name_attach_t *lock = name_attach(NULL, "memgov-run", 0);
-    if (!lock) { fprintf(stderr, "memgov-run: another launcher is running or the QNX name service is unavailable\n"); return 1; }
-    int result = 1;
+    if (!lock) { fprintf(stderr, "memgov-run: another launcher is running or the QNX name service is unavailable\n"); notify_start(1); return 1; }
+    int result = 1, pending = -1, command = 0;
+    bool cleanup_ok = true;
     rpc_timeout();
     if (access(MEMGOV_PATH, F_OK) == 0 || errno != ENOENT) {
         fprintf(stderr, "memgov-run: /dev/memgov is already present or unavailable; leaving it unchanged\n"); goto unlock;
     }
     if (!private_directory(data_arg ? data_arg : tmp) || !realpath(data_arg ? data_arg : tmp, data)) goto unlock;
+    if (!foreground && !detach_stdio(data)) { perror("memgov-run: detach log"); goto unlock; }
     char kb[256], sup_kb[256], socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     char state[PATH_MAX], guard_status[PATH_MAX], rules[PATH_MAX];
     if (!path_join(kb, sizeof kb, data, "kb") || !path_join(sup_kb, sizeof sup_kb, data, "supervisor-kb") ||
@@ -247,9 +371,16 @@ int main(int argc, char **argv) {
     char *sup_args[] = {"./memgov-supervisor", "-c", sup_config, "-v", link, kb_arg, "name=local", "role=primary",
                        "log=", "stop_file=", "run_s=0", NULL};
     printf("memgov-run: data=%s\n", data);
+start:
+    result = 1;
     if (!start_service(&guard, guard_args, data) || !wait_ready(false) ||
         !start_service(&agent, agent_args, data) || !start_service(&supervisor, sup_args, data) || !wait_ready(true)) goto cleanup;
-    printf("memgov-run: ready; local supervisor holds the lease; AI settings: %s; Ctrl+C to stop\n", sup_config);
+    printf("memgov-run: ready; local supervisor holds the lease; AI settings: %s\n", sup_config);
+    notify_start(0);
+    if (pending >= 0) {
+        run_reply_t reply = {.pid=getpid()};
+        MsgReply(pending, EOK, &reply, sizeof reply); pending = -1;
+    }
     result = 0;
     bool degraded = false;
     uint64_t unavailable_since = 0;
@@ -269,7 +400,8 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "memgov-run: memgov recovery timed out; shutting down\n"); result = 1; break;
             }
         }
-        mgu_sleep_ms(500);
+        pending = receive_control(lock, degraded, &command);
+        if (pending >= 0) break;
     }
 cleanup:
     puts("memgov-run: stopping services");
@@ -283,19 +415,29 @@ cleanup:
      * exited before recovering limits; never race a still-running memgov. */
     if (guard_group > 0 && (kill(-guard_group, 0) == 0 || errno != ESRCH)) {
         fprintf(stderr, "memgov-run: memgov group still present; keeping journal: %s\n", state);
-        result = 1;
+        result = 1; cleanup_ok = false;
     } else {
         mg_recovery recovery = mg_recover_journal(state);
         if (recovery.failed || recovery.unreadable || recovery.damaged) {
             fprintf(stderr, "memgov-run: journal recovery needs inspection: %s\n", state);
-            result = 1;
+            result = 1; cleanup_ok = false;
         }
     }
     /* Only our agent could have created this previously absent socket. */
     unlink(socket_path);
     unlink(guard_status);
     puts("memgov-run: stopped");
+    if (pending >= 0 && command == RUN_RESTART && cleanup_ok && !stop_requested) { command = 0; goto start; }
 unlock:
-    name_detach(lock, 0);
+    if (pending >= 0) {
+        /* Unregister before acknowledging stop, so the next start cannot race this lock. */
+        dispatch_t *dpp = lock->dpp;
+        name_detach(lock, NAME_FLAG_DETACH_SAVEDPP);
+        run_reply_t reply = {.pid=getpid()};
+        if (command == RUN_STOP && cleanup_ok) MsgReply(pending, EOK, &reply, sizeof reply);
+        else MsgError(pending, EIO);
+        dispatch_destroy(dpp);
+    } else name_detach(lock, 0);
+    notify_start(result);
     return result;
 }

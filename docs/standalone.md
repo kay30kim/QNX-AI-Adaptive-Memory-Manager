@@ -33,7 +33,25 @@ chmod +x memgov-run memgov memgovctl memgov-identify memgov-guard memgov-agent m
 ```
 
 `ready` means memgov responds and the local supervisor holds the control lease.
-Press **Ctrl+C** to stop. QNX needs `/bin/sh`, pipe, local sockets (`io-sock`)
+The start command then returns; the C launcher runs in its own session with logs in
+`runtime/memgov-run.log`. Closing SSH or the terminal leaves it running. Manage it
+from a QNX console or a new root SSH session:
+
+```sh
+./memgov-run status
+./memgov-run restart
+./memgov-run stop
+```
+
+`restart` stops the owned services, restores their limits, and starts them again using
+the same config paths, data directory and environment. It returns after the new local
+supervisor is ready. Changed config contents are read again; to change paths or the
+API-key environment, stop and start explicitly. Restart requires a running launcher.
+`stop` waits for cleanup and also succeeds if already stopped. These commands need no
+`-c`, `-s` or `-d` options. Failed startup/restart returns a nonzero status.
+
+For foreground debugging, use `./memgov-run --foreground`; **Ctrl+C** stops that run.
+QNX needs `/bin/sh`, pipe, local sockets (`io-sock`)
 and the standard target libraries. Default local operation needs no network.
 
 | Location | Programs and tools |
@@ -124,16 +142,18 @@ Events: `runtime/memgov-supervisor.log`; answers/errors:
 ## Shutdown and failures
 
 - Duplicate launchers and an existing controller/socket are refused.
-- Ctrl+C, SIGTERM or terminal hangup stops services in reverse order and
-  restores owned limits. Logs and knowledge remain.
+- `stop` or SIGTERM stops services in reverse order and restores owned limits.
+  Logs and knowledge remain. Detached mode ignores terminal hangup; `--foreground`
+  retains Ctrl+C and terminal-hangup shutdown.
 - The guard restarts memgov after failure; recovery exceeding ten seconds or
   guard exit shuts the stack down and recovers the journal.
 - Agent/supervisor exit reports **degraded**; basic memgov policy continues.
   Stop and restart to restore the full stack.
-- Exit status: `0` normal stop, `1` failure/degraded, `2` invalid arguments.
+- Exit status: `0` success, `1` failure/degraded/not running for status or restart,
+  `2` invalid arguments. After detached startup, use `status` and the logs for health.
 
 SIGKILL cannot run cleanup; stop surviving services before restarting.
-This launcher runs in the foreground; boot-time installation is separate.
+No boot settings are installed or changed. After reboot, start `./memgov-run` manually.
 
 ## Verification
 
@@ -149,5 +169,7 @@ isolated x86-64 QNX guest with a private disk. It uses labelled fixtures and moc
 curl, with no network or real API calls; it does not measure AI quality or savings.
 Results: `measurements/cache-memgov/<run>/report.json` and `guest.log`; add `-Live`
 for serial progress. Arm and physical-laptop execution need separate validation.
+Lifecycle tests cover detached startup, terminal hangup, status/stop/restart,
+failed startup/restart cleanup, retained knowledge and restored memory limits.
 Solver tests retain Rust reference scores and check real QNX cap enforcement,
 identity/staleness rejection, preemption and restoration of the original limits.

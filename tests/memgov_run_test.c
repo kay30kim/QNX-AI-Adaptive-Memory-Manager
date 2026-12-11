@@ -10,6 +10,8 @@
 
 extern char **environ;
 static pid_t runtime = -1;
+static int detached_running;
+static int control(const char *command);
 static unsigned checks;
 static const char *data = "/testdata/run test's";
 static const char *run_log = "/dev/shmem/launcher.log";
@@ -28,6 +30,7 @@ static int wait_code(pid_t pid, unsigned ms) {
 }
 static void emergency_stop(void) {
     if (runtime > 0) { kill(runtime, SIGTERM); wait_code(runtime, 15000); }
+    if (detached_running) control("stop");
 }
 static void check(int ok, const char *name) {
     printf("%s: %s\n", ok ? "PASS" : "FAIL", name);
@@ -88,12 +91,75 @@ static pid_t service_pid(const char *name) {
     if (mgu_read_file(run_log, text, sizeof text) < 0) return -1;
     char marker[80];
     snprintf(marker, sizeof marker, "started %s pid=", name);
-    char *p = strstr(text, marker);
+    char *p = NULL, *next = text;
+    while ((next = strstr(next, marker))) { p = next; next += strlen(marker); }
     return p ? (pid_t)strtol(p + strlen(marker), NULL, 10) : -1;
 }
 static void start_runtime(const char *policy, const char *sup) {
-    char *args[] = {"/proc/boot/memgov-run", "-d", (char *)data, "-c", (char *)policy, "-s", (char *)sup, NULL};
+    char *args[] = {"/proc/boot/memgov-run", "--foreground", "-d", (char *)data, "-c", (char *)policy, "-s", (char *)sup, NULL};
     runtime = launch(args, run_log);
+}
+
+static int control(const char *command) {
+    char *args[] = {"/proc/boot/memgov-run", (char *)command, NULL};
+    return wait_code(launch(args, "/dev/shmem/control.log"), 50000);
+}
+
+static void detached_case(void) {
+    const char *previous_log = run_log;
+    run_log = "/testdata/detached/memgov-run.log";
+    const char *policy = "/dev/shmem/detached-policy.conf", *sup = "/dev/shmem/detached-supervisor.conf";
+    write_text(policy, "rule=memgov-run-test:normal:budget=64\n");
+    write_text(sup, "ai.provider=none\nsolver=0\nplan=0\nminer=0\n");
+    check(control("status") == 1 && contains("/dev/shmem/control.log", "not running"), "status reports a stopped launcher");
+    check(control("stop") == 0 && control("restart") == 1, "stop is idempotent and restart requires a running launcher");
+    struct rlimit original, limit;
+    check(getrlimit(RLIMIT_DATA, &original) == 0, "capture limit before detached startup");
+    char *args[] = {"/proc/boot/memgov-run", "-c", (char *)policy, "-s", (char *)sup, "-d", "/testdata/detached", NULL};
+    detached_running = 1;
+    check(wait_code(launch(args, "/dev/shmem/detach-start.log"), 25000) == 0 && wait_running(0, 1),
+          "default startup returns only after the detached services are ready");
+    check(control("status") == 0 && contains("/dev/shmem/control.log", "running pid="), "status finds the daemon without its config paths");
+    long daemon = 0;
+    sscanf(text, "memgov-run: running pid=%ld", &daemon);
+    check(daemon > 0 && getsid((pid_t)daemon) == daemon && getpgid((pid_t)daemon) == daemon,
+          "daemon has its own session and process group after the caller exits");
+    check(kill((pid_t)daemon, SIGHUP) == 0, "deliver terminal hangup to detached launcher");
+    mgu_sleep_ms(700);
+    check(control("status") == 0 && wait_running(0, 1), "terminal hangup leaves detached control running");
+    check(getrlimit(RLIMIT_DATA, &limit) == 0 && limit.rlim_cur == 64 * 1024 * 1024, "detached runtime enforces its chosen policy");
+    write_text("/testdata/detached/kb/keep.txt", "keep across restart\n");
+    memgov_status_t before = {0}, after = {0};
+    check(read_status(&before), "read controller before command restart");
+    check(control("restart") == 0 && read_status(&after) && after.pid != before.pid && after.lease_active,
+          "restart acknowledges a fresh controller with an active local lease");
+    check(getrlimit(RLIMIT_DATA, &limit) == 0 && limit.rlim_cur == 64 * 1024 * 1024 &&
+          contains("/testdata/detached/kb/keep.txt", "keep across restart"), "restart retains config paths and persistent knowledge");
+    pid_t agent_pid = service_pid("memgov-agent");
+    check(agent_pid > 0 && kill(agent_pid, SIGKILL) == 0, "inject detached agent failure");
+    uint64_t until = mgu_now_ms() + 8000;
+    while (!contains(run_log, "degraded;") && mgu_now_ms() < until) mgu_sleep_ms(100);
+    check(control("status") == 1 && contains("/dev/shmem/control.log", "degraded"), "status exposes degraded service health");
+    check(control("restart") == 0 && control("status") == 0, "restart restores a degraded stack");
+    unlink(policy);
+    check(control("stop") == 0, "stop works even if the startup config was removed");
+    detached_running = 0;
+    check(access(MEMGOV_PATH, F_OK) != 0 && access("/dev/name/local/memgov-run", F_OK) != 0 &&
+          access("/testdata/detached/agent.sock", F_OK) != 0, "stop acknowledges after services and registration are removed");
+    check(getrlimit(RLIMIT_DATA, &limit) == 0 && limit.rlim_cur == original.rlim_cur && limit.rlim_max == original.rlim_max,
+          "command stop restores the exact original process limit");
+    write_text(policy, "rule=memgov-run-test:normal:budget=64\n");
+    write_text(sup, "unknown-setting=1\n");
+    check(wait_code(launch(args, "/dev/shmem/detach-failed.log"), 25000) == 1 && access(MEMGOV_PATH, F_OK) != 0,
+          "detached startup failure is returned to its caller after cleanup");
+    write_text(sup, "ai.provider=none\nsolver=0\nplan=0\nminer=0\n");
+    detached_running = 1;
+    check(wait_code(launch(args, "/dev/shmem/detach-start.log"), 25000) == 0, "start detached stack after startup failure");
+    write_text(sup, "unknown-setting=1\n");
+    check(control("restart") == 1 && access(MEMGOV_PATH, F_OK) != 0 && access("/dev/name/local/memgov-run", F_OK) != 0,
+          "failed restart reports failure and leaves no partial controller");
+    detached_running = 0;
+    run_log = previous_log;
 }
 static void stop_runtime(int signal_number, int expected) {
     pid_t g = service_pid("memgov-guard"), a = service_pid("memgov-agent"), s = service_pid("memgov-supervisor");
@@ -170,12 +236,14 @@ static void solver_case(void) {
         memgov_status_t status = {0};
         if (!read_status(&status) || !status.lease_active) kept_lease = 0;
         if (n < 128) {
-            void *p = malloc(512*1024);
-            if (p) { memset(p,0xa5,512*1024); blocks[n++] = p; }
+            /* Leave room for a 500 ms telemetry tick within the solver's 1 MiB
+             * headroom; faster growth can legitimately fail live preflight. */
+            void *p = malloc(256*1024);
+            if (p) { memset(p,0xa5,256*1024); blocks[n++] = p; }
         }
         capped = getrlimit(RLIMIT_DATA,&limit) == 0 && limit.rlim_cur != original.rlim_cur;
         if (capped) break;
-        mgu_sleep_ms(100);
+        mgu_sleep_ms(180);
     } while (mgu_now_ms()<until);
     const char *log = "/testdata/run test's/memgov-supervisor.log";
     if (!capped && mgu_read_file(log,text,sizeof text)>=0) puts(text);
@@ -326,6 +394,7 @@ int main(void) {
     advisor_case("openai", "good", "OPENAI_API_KEY is not set");
     check(getrlimit(RLIMIT_DATA, &restored) == 0 && restored.rlim_cur == original.rlim_cur && restored.rlim_max == original.rlim_max,
           "advisor runs restore the original process memory limit");
+    detached_case();
     solver_case();
     printf("STANDALONE_PASS checks=%u\n", checks);
     return 0;
