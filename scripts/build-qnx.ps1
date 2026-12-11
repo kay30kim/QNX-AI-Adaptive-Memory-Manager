@@ -1,12 +1,13 @@
 # Builds memgov, memgovctl, the demo workloads and the QNX-side tests with the QNX SDP 8.0 toolchain
 # (qcc) into .build\qnx (x86_64) or .build\qnx-aarch64le (64-bit Arm).
 #   scripts\build-qnx.ps1 [-Target memgov,cluster,...] [-Arch x86_64|aarch64le] [-SdkEnv <path to qnxsdp-env.bat>]
+#   scripts\build-qnx.ps1 -Standalone [-Arch ...] builds a ready-to-copy C runtime bundle.
 # The same sources build for both: the only architecture-specific code is the CPUID probe of
 # memgov-identify (src/common/mg_platform.h), which other architectures compile out.
 # The SDP environment comes from, in order: -SdkEnv; $env:QNX_SDP_ENV; "SdkEnv" in qnx.local.json;
 # a shell where qnxsdp-env.bat already ran (QNX_HOST set and qcc on PATH); the SDP installer's
 # default location, %USERPROFILE%\qnx800\qnxsdp-env.bat.
-param([string[]]$Target = @(), [string]$SdkEnv = '', [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64')
+param([string[]]$Target = @(), [string]$SdkEnv = '', [ValidateSet('x86_64', 'aarch64le')][string]$Arch = 'x86_64', [switch]$Standalone)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -34,6 +35,7 @@ $Programs = [ordered]@{
     'memgov-guard'       = 'src\memgov\memgov_guard.c'
     'memgov-agent'       = 'src\agent\memgov_agent.c'
     'memgov-supervisor'  = 'src\supervisor\memgov_supervisor.c'
+    'memgov-run'         = 'src\runtime\memgov_run.c'
     'memgov_rules_test'  = 'tests\memgov_rules_test.c'
     'memgov_agent_test'  = 'tests\memgov_agent_test.c'
     'memload'            = 'src\demo\memload.c'
@@ -43,7 +45,7 @@ $Programs = [ordered]@{
     'tile-service'       = 'src\demo\tile_service.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
-    'memory_workload'    = 'src\workloads\memory_workload.cpp'
+    'memory_workload'    = 'src\workloads\memory_workload.c'
 }
 # Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
 # it only as a shared library (every target image has /lib/libsocket.so.4 for sshd), so those
@@ -53,6 +55,10 @@ $Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_age
 # runs memgov-identify once at start.
 $Dynamic = @('memgov-agent', 'memgov-identify')
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($Standalone) {
+    if ($selected) { throw '-Standalone builds the complete runtime; do not combine it with -Target.' }
+    $selected = @('memgov-run', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
+}
 if ($selected) {
     $unknown = @($selected | Where-Object { -not $Programs.Contains($_) })
     if ($unknown) { throw "Unknown target(s): $($unknown -join ', '). Known: $($Programs.Keys -join ', ')" }
@@ -69,7 +75,6 @@ foreach ($name in $Programs.Keys) {
     $compiler = 'qcc'
     $flags = $Common
     if ($name -in $Dynamic) { $flags = $Common.Replace(' -static', '') }
-    if ($source.EndsWith('.cpp')) { $compiler = 'q++'; $flags = $Common.Replace('-std=gnu11', '-std=c++14') }
     $extraLibs = if ($Libs.ContainsKey($name)) { " " + $Libs[$name] } else { "" }
     $lines += "echo + $compiler $flags $($Programs[$name]) -o $OutRel\$name$extraLibs"
     $lines += "$compiler $flags `"$source`" -o `"$exe`"$extraLibs || set FAILED=1"
@@ -85,3 +90,12 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($code -ne 0) { throw 'QNX build failed' }
 Write-Output "Built into $Out"
+if ($Standalone) {
+    $bundle = Join-Path $Root ".build\standalone-$Arch"
+    New-Item -ItemType Directory -Force $bundle | Out-Null
+    foreach ($name in $selected) { Copy-Item -LiteralPath (Join-Path $Out $name) -Destination $bundle -Force }
+    foreach ($name in @('memgov-standalone.conf', 'memgov-supervisor.conf')) {
+        Copy-Item -LiteralPath (Join-Path $Root "config\$name") -Destination $bundle -Force
+    }
+    Write-Output "Standalone bundle: $bundle (on QNX: chmod +x memgov* memory_workload; ./memgov-run)"
+}

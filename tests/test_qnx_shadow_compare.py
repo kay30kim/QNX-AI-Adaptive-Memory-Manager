@@ -107,10 +107,6 @@ class ComparisonTests(unittest.TestCase):
                 p.write_text(bad, encoding='utf-8')
                 with self.assertRaises(ValueError): qc.read_stream(p)
 
-    def test_child_processes_do_not_inherit_api_key(self):
-        with patch.dict(qc.os.environ, {'OPENAI_API_KEY': 'test-secret'}):
-            self.assertNotIn('OPENAI_API_KEY', qc.without_key())
-
     def test_observed_workload_results_are_bound_to_the_stream_and_separate_from_prediction(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)

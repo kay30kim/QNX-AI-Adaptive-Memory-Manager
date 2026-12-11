@@ -1,5 +1,6 @@
 """Compile and test workload + telemetry in QNX/QEMU using the sibling SDP/VM."""
 import argparse
+import sys
 import json
 import uuid
 import csv
@@ -12,8 +13,8 @@ import time
 from collections import OrderedDict
 
 ROOT = Path(__file__).resolve().parents[2]
-VM = ROOT.parent / "qnx-hello-vm"
-SDK = ROOT.parent / "qnx800"
+sys.path.insert(0, str(ROOT/"host"))
+import qnx_ifs
 BUILD = ROOT / ".build" / "workload-tests"
 QEMU = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "qemu/qemu-system-x86_64.exe"
 if not __debug__:
@@ -24,10 +25,7 @@ parser.add_argument("--sdk-env", type=Path)
 args = parser.parse_args()
 if args.host and (args.host.startswith("-") or not re.fullmatch(r"[A-Za-z0-9.:-]+", args.host)):
     parser.error("invalid target host")
-sdk_env = args.sdk_env or SDK / "qnxsdp-env.bat"
-if args.host and not args.sdk_env and (ROOT / "qnx.local.json").exists():
-    config = json.loads((ROOT / "qnx.local.json").read_text(encoding="utf-8-sig"))
-    sdk_env = Path(config.get("SdkEnv") or sdk_env)
+sdk_env = args.sdk_env or qnx_ifs.sdk_environment()
 BUILD.mkdir(parents=True, exist_ok=True)
 
 cases = {
@@ -74,9 +72,21 @@ cases = {
     "bad_cache": "--mode cache --cache-bytes -1",
     "overflow_cache": "--mode cache --cache-bytes 4294967296",
 }
+# Captured from the pre-port C++ binary. Each stream crosses multiple MT19937
+# twists; seed boundaries, hot-key mapping and all pacing patterns are covered.
+sequence_cases = {
+    "compat_seed0": ("--seed 0 --pattern steady --keys 64", "f29804eab3a23a28"),
+    "compat_seed42": ("--seed 42 --pattern burst --keys 1000000", "9a055529d824aa4e"),
+    "compat_seed43": ("--seed 43 --pattern ramp --keys 7", "51bed7bf2c1485ab"),
+    "compat_seedmax": ("--seed 4294967295 --pattern steady --keys 1", "77b0d82bd56c3655"),
+}
+cases.update({name: options + " --requests 4096 --bytes 257 --trace-only"
+              for name, (options, _) in sequence_cases.items()})
 script = ["#!/bin/sh"]
 for name, options in cases.items():
-    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {options}",
+    # Keep the summary/hash on stderr without flooding the serial port.
+    redirect = " > /dev/null" if name in sequence_cases else ""
+    script += [f"echo BEGIN_{name}", f"/proc/boot/memory_workload {options}{redirect}",
                'echo EXIT=$?', f"echo END_{name}"]
 script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 10000 --interval-ms 10 --metrics-csv &",
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_interrupted",
@@ -88,34 +98,22 @@ script += ["echo BEGIN_interrupted", "/proc/boot/memory_workload --requests 1000
            "child=$!", "sleep 1", "kill -INT $child", "wait $child", "echo EXIT=$?", "echo END_cache_interrupted",
            "echo BEGIN_cache_unit", "/proc/boot/cache_test", "echo EXIT=$?", "echo END_cache_unit", "echo STEP1_TESTS_DONE"]
 (BUILD / "cases.sh").write_text("\n".join(script) + "\n", encoding="ascii", newline="\n")
-if not args.host:
-    base = (VM / "output/build/ifs.build").read_text()
-    assert "\n/proc/boot/hello\n" in base, "Expected Hello World startup entry"
-    base = base.replace("\n/proc/boot/hello\n", "\n/proc/boot/sh /proc/boot/cases.sh\n", 1)
-    base += (f"\n[uid=0 gid=0 perms=0755] /proc/boot/memory_workload={BUILD.as_posix()}/memory_workload\n"
-             f"[uid=0 gid=0 perms=0444] /proc/boot/cases.sh={BUILD.as_posix()}/cases.sh\n")
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/telemetry_test={BUILD.as_posix()}/telemetry_test\n"
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/pool_test={BUILD.as_posix()}/pool_test\n"
-    base += f"[uid=0 gid=0 perms=0755] /proc/boot/cache_test={BUILD.as_posix()}/cache_test\n"
-    (BUILD / "test.build").write_text(base, encoding="ascii")
 batch = ["@echo off", f'call "{sdk_env}" >nul', "@echo off",
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.cpp"}" -o "{BUILD / "memory_workload"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "src/workloads/memory_workload.c"}" -o "{BUILD / "memory_workload"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/workload_telemetry.cpp"}" -o "{BUILD / "telemetry_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/workload_telemetry.c"}" -o "{BUILD / "telemetry_test"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/buffer_pool.cpp"}" -o "{BUILD / "pool_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/buffer_pool.c"}" -o "{BUILD / "pool_test"}"',
          "if errorlevel 1 exit /b 1",
-         f'q++ -Vgcc_ntox86_64 -std=c++11 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.cpp"}" -o "{BUILD / "cache_test"}"',
+         f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/bounded_cache.c"}" -o "{BUILD / "cache_test"}"',
          "if errorlevel 1 exit /b 1"]
+(BUILD / "compile.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
+subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "compile.cmd")], check=True, env=qnx_ifs.without_key())
 if not args.host:
-    batch += [f'cd /d "{VM}"',
-         'set "MKFS_PATH=../qnx800/target/qnx/x86_64;../qnx800/target/qnx/x86_64/boot/sys;../qnx800/target/qnx;."',
-         'set "PROCESSOR=x86_64"',
-         f'mkifs -o "{BUILD}" "{BUILD / "test.build"}" "{BUILD / "test.bin"}"',
-         "exit /b %errorlevel%"]
-(BUILD / "build.cmd").write_text("\n".join(batch) + "\n", encoding="ascii")
-subprocess.run(["cmd.exe", "/d", "/c", str(BUILD / "build.cmd")], check=True)
+    files = {n:BUILD/n for n in ('memory_workload', 'telemetry_test', 'pool_test', 'cache_test')}
+    files['cases.sh'] = (BUILD/'cases.sh', '0444')
+    qnx_ifs.build(BUILD, 'test', files, entry='cases.sh', sdk=sdk_env)
 log_path = BUILD / "qnx-test.log"
 if args.host:
     remote_dir = "/tmp/memgov-workload-test-" + uuid.uuid4().hex
@@ -133,10 +131,8 @@ if args.host:
         subprocess.run([*ssh, "cd " + remote_dir + " && rm -f " + " ".join(files) + " && rmdir " + remote_dir], check=True, timeout=10)
 else:
     with log_path.open("wb") as log:
-        proc = subprocess.Popen([str(QEMU), "-cpu", "max", "-m", "1024", "-smp", "2",
-                                 "-display", "none", "-serial", "stdio", "-monitor", "none",
-                                 "-nic", "none", "-kernel", str(BUILD / "test.bin")],
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(qnx_ifs.qemu_arguments(QEMU, BUILD/'test.bin', ram=1024),
+                                env=qnx_ifs.without_key(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
@@ -159,6 +155,9 @@ for name in list(cases) + ["interrupted", "pool_interrupted", "unit", "pool_unit
     chunks[name] = match.group(1)
     expected = 2 if name in {"zero", "overflow", "negative", "missing", "unknown", "pattern", "conflict", "bad_id", "bad_window", "bad_mode", "bad_pool", "large_pool", "bad_cache", "overflow_cache"} else (130 if name.endswith("interrupted") else 0)
     assert f"EXIT={expected}\n" in chunks[name], (name, chunks[name])
+
+for name, (_, expected_hash) in sequence_cases.items():
+    assert f"sequence_hash={expected_hash} " in chunks[name], (name, chunks[name])
 
 def rows(name):
     lines = [line for line in chunks[name].splitlines() if re.match(r"^\d+,", line)]

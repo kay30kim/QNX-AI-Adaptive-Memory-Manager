@@ -352,7 +352,7 @@ battery is embedded in the executable and can be run from the UI or with `memgov
 
 A scenario can define its own modes as variants of a base mode (`baseline`, `rules`, `managed`), each
 with its memgov config, workload variables and whether the expectations judge it; `ram-contract` judges
-`plain`, `static` and `adaptive` with one service contract. `scripts/ram-sweep.ps1` runs it at several
+`plain`, `static` and `adaptive` with one service contract. `tools/experiments/ram-sweep.ps1` runs it at several
 guest RAM sizes (the VM is reconfigured and rebooted for each, and what QNX reports is recorded), and
 `memgov-studio capacity` finds the lowest size at which every run of each strategy met the contract,
 keeping infrastructure errors apart from policy failures
@@ -382,6 +382,6 @@ keeping infrastructure errors apart from policy failures
 | Studio | `cargo test` (45 tests) | Simulation and grid search, MILP (quiet, leak, never worse than the grid, never caps critical or memgov-capped processes, objective vs simulation, 40 processes within the time limit), ladder (fail, probe, backoff), deadlines (hang, panic, error) and the hung-thread limit, advisor validation, scenario file and expectations, paired statistics, elastic services and the reclaim ledger, capacity analysis, bench, recorder exactness |
 | Integration on the VM | [`scripts/test-memgov.ps1`](../scripts/test-memgov.ps1) | 48 checks over SSH, including lease expiry and release, crash recovery, memgov-guard, budgets and `DCMD_MEMGOV_POLICY`, original limits, PID reuse, torn journal, and admission with verified reclaim between two real processes |
 | Scenarios on the VM | [`scripts/run-battery.ps1`](../scripts/run-battery.ps1) | 10 scenarios, recorded, checked, re-judged offline with `verify`; `--repeat N` for paired rounds |
-| Minimum RAM | [`scripts/ram-sweep.ps1`](../scripts/ram-sweep.ps1) | `ram-contract` at several guest RAM sizes; `memgov-studio capacity` |
+| Minimum RAM | [`tools/experiments/ram-sweep.ps1`](../tools/experiments/ram-sweep.ps1) | `ram-contract` at several guest RAM sizes; `memgov-studio capacity` |
 
 What each test measures, how it could pass wrongly and what guards against it: [test-audit.md](test-audit.md).

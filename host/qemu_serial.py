@@ -6,6 +6,7 @@ The guest still uses its serial driver; no guest network stack is enabled.
 """
 import socket
 import subprocess
+from qnx_ifs import qemu_arguments
 
 
 class SerialGuest:
@@ -21,12 +22,10 @@ class SerialGuest:
                 listener.settimeout(10)
                 port = listener.getsockname()[1]
                 # The parent owns the port before launch: no reserve/rebind race.
-                self.proc = subprocess.Popen([
-                    str(qemu), '-cpu', 'max', '-m', '512', '-smp', '2', '-display', 'none',
-                    '-serial', 'file:'+str(out/'boot.log'),
-                    '-chardev', f'socket,id=control,host=127.0.0.1,port={port},server=off,nodelay=on',
-                    '-serial', 'chardev:control', '-monitor', 'none', '-nic', 'none',
-                    '-kernel', str(out/'live.bin')],
+                command = qemu_arguments(qemu, out/'live.bin', serial='file:'+str(out/'boot.log'))
+                command += ['-chardev', f'socket,id=control,host=127.0.0.1,port={port},server=off,nodelay=on',
+                            '-serial', 'chardev:control']
+                self.proc = subprocess.Popen(command,
                     stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, env=env)
                 self.connection, _ = listener.accept()
                 self.connection.settimeout(1)

@@ -1,4 +1,4 @@
-"""QNX integration checks for the C++ cache budget/reclaim client, without SSH."""
+"""QNX integration checks for the C cache client and standalone runtime, without SSH."""
 import json
 import os
 from pathlib import Path
@@ -7,8 +7,11 @@ import subprocess
 import time
 import uuid
 import argparse
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/"host"))
+import qnx_ifs
 
 
 def main():
@@ -49,35 +52,59 @@ def main():
             lines += ['cat /dev/shmem/stream.log', 'cat /dev/shmem/governor.log']
         lines += [f'echo END_{case}']
     lines += ['/proc/boot/memory_workload --memgov --mode pool', 'echo BAD_MODE_EXIT=$?',
-              '/proc/boot/memory_workload --memgov --mode cache --metrics-csv', 'echo BAD_CSV_EXIT=$?', 'echo CACHE_TEST_DONE']
+              '/proc/boot/memory_workload --memgov --mode cache --metrics-csv', 'echo BAD_CSV_EXIT=$?',
+              'setup_runtime() {',
+              'slogger2', 'waitfor /dev/slog 5 || return 1',
+              'pci-server --aspace-enable --config=/proc/boot/pci_server.cfg',
+              'waitfor /dev/pci/server_id_1 5 || return 1',
+              'devb-eide blk cache=16M,auto=none', 'waitfor /dev/hd0 5 || return 1',
+              'mount -t qnx6 /dev/hd0 /testdata || return 1',
+              '/proc/boot/pipe &', 'waitfor /dev/pipe 5 || return 1',
+              '/proc/boot/random -s /testdata/random-seed', 'waitfor /dev/random 5 || return 1',
+              '/proc/boot/io-sock || { slog2info; return 1; }', 'sleep 1', '}',
+              'setup_runtime && /proc/boot/memgov-run-test', 'echo STANDALONE_EXIT=$?',
+              '/proc/boot/memgov-advisor-test', 'echo ADVISOR_EXIT=$?',
+              '/proc/boot/memgov-solver-test', 'echo SOLVER_EXIT=$?', 'echo CACHE_TEST_DONE']
     (out / 'cases.sh').write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
-    vm = ROOT.parent / 'qnx-hello-vm'
-    sdk = Path(json.loads((ROOT / 'qnx.local.json').read_text(encoding='utf-8-sig'))['SdkEnv'])
-    base = (vm / 'output/build/ifs.build').read_text()
-    if base.count('/proc/boot/hello\n') != 1:
-        raise RuntimeError('Expected one hello startup entry')
-    base = base.replace('/proc/boot/hello\n', '/proc/boot/sh /proc/boot/cases.sh\n', 1)
-    files = {n: ROOT / '.build/qnx' / n for n in ('memgov', 'memgovctl', 'memory_workload')}
-    files.update({'cache-grant-request': out / 'cache-grant-request', 'cases.sh': out / 'cases.sh',
-                  'memgov-cache-test.conf': ROOT / 'config/memgov-cache-test.conf'})
-    for name, path in files.items():
-        base += f'\n[uid=0 gid=0 perms=0755] /proc/boot/{name}={path.as_posix()}\n'
-    (out / 'test.build').write_text(base, encoding='ascii')
-    target = sdk.parent / 'target/qnx'
+    sdk = qnx_ifs.sdk_environment()
+    # The runtime's knowledge base needs a real filesystem. Attach a fresh private
+    # QNX6 image to this test guest; no physical disk or network is used.
+    disk = out / 'test-data.img'
+    (out / 'data.build').write_text('[num_sectors=131072]\n[blksize=4096]\n[uid=0 gid=0 dperms=0700]\n'
+                                    '/test-volume={\nstandalone test data\n}\n', encoding='ascii')
     batch = (f'@echo off\ncall "{sdk}" >nul\n@echo off\nif errorlevel 1 exit /b 1\n'
              f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/cache_grant_request.c"}" -o "{out / "cache-grant-request"}"\n'
-             f'if errorlevel 1 exit /b 1\ncd /d "{vm}"\nset "MKFS_PATH={target}/x86_64;{target}/x86_64/boot/sys;{target};."\n'
-             f'set "PROCESSOR=x86_64"\nmkifs -o "{out}" "{out / "test.build"}" "{out / "test.bin"}"\nexit /b %errorlevel%\n')
-    (out / 'build.cmd').write_text(batch, encoding='ascii')
-    subprocess.run(['cmd', '/d', '/c', str(out / 'build.cmd')], check=True)
+             'if errorlevel 1 exit /b 1\n'
+             f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/memgov_run_test.c"}" -o "{out / "memgov-run-test"}"\n'
+             'if errorlevel 1 exit /b 1\n'
+             f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-truncation -static "{ROOT / "tests/memgov_advisor_test.c"}" -lm -o "{out / "memgov-advisor-test"}"\n'
+             'if errorlevel 1 exit /b 1\n'
+             f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/memgov_solver_test.c"}" -lm -o "{out / "memgov-solver-test"}"\n'
+             'if errorlevel 1 exit /b 1\n'
+             f'mkqnx6fsimg "{out / "data.build"}" "{disk}"\n'
+             'exit /b %errorlevel%\n')
+    (out/'compile.cmd').write_text(batch, encoding='ascii')
+    subprocess.run(['cmd', '/d', '/c', str(out/'compile.cmd')], check=True, env=qnx_ifs.without_key())
+    files = {n: ROOT/'.build/qnx'/n for n in ('memgov', 'memgovctl', 'memory_workload', 'memgov-identify',
+                                            'memgov-run', 'memgov-guard', 'memgov-agent', 'memgov-supervisor')}
+    files.update({'cache-grant-request':out/'cache-grant-request', 'cases.sh':out/'cases.sh',
+                  'memgov-run-test':out/'memgov-run-test',
+                  'memgov-advisor-test':out/'memgov-advisor-test', 'curl':out/'memgov-advisor-test',
+                  'memgov-solver-test':out/'memgov-solver-test',
+                  'pipe':sdk.parent/'target/qnx/x86_64/sbin/pipe',
+                  'random':sdk.parent/'target/qnx/x86_64/usr/sbin/random',
+                  'io-sock':sdk.parent/'target/qnx/x86_64/sbin/io-sock'})
+    files.update({n: ROOT/'config'/n for n in ('memgov-cache-test.conf', 'memgov-standalone.conf', 'memgov-supervisor.conf')})
+    qnx_ifs.build(out, 'test', files, entry='cases.sh', sdk=sdk)
     log_path = out / 'guest.log'
     qemu = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'qemu/qemu-system-x86_64.exe'
     with log_path.open('wb') as log:
-        process = subprocess.Popen([str(qemu), '-cpu', 'max', '-m', '256', '-smp', '2', '-display', 'none',
-                                    '-serial', 'stdio', '-monitor', 'none', '-nic', 'none', '-kernel', str(out / 'test.bin')],
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        qemu_args = qnx_ifs.qemu_arguments(qemu, out/'test.bin', ram=256)
+        qemu_args += ['-drive', f'file={disk.as_posix()},format=raw,if=ide,index=0', '-snapshot']
+        process = subprocess.Popen(qemu_args,
+                                   env=qnx_ifs.without_key(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + 150
+            deadline = time.monotonic() + 300
             printed = 0
             while time.monotonic() < deadline:
                 text = log_path.read_text(errors='replace')
@@ -97,6 +124,12 @@ def main():
     text = log_path.read_text(errors='replace')
     checks = {'guest_completed': 'CACHE_TEST_DONE' in text,
               'reject_wrong_mode': 'BAD_MODE_EXIT=2' in text, 'reject_misleading_csv': 'BAD_CSV_EXIT=2' in text}
+    standalone = re.search(r'^STANDALONE_PASS checks=(\d+)\r?$', text, re.M)
+    checks['standalone_lifecycle'] = bool(standalone) and 'STANDALONE_EXIT=0' in text
+    advisor = re.search(r'^ADVISOR_PASS checks=(\d+)\r?$', text, re.M)
+    checks['advisor_validation'] = bool(advisor) and 'ADVISOR_EXIT=0' in text
+    solver = re.search(r'^SOLVER_PASS checks=(\d+)\r?$', text, re.M)
+    checks['solver_regression'] = bool(solver) and 'SOLVER_EXIT=0' in text
     if args.live:
         checks['live_samples'] = len(re.findall(r'^@@CACHE state=running ', text, re.M)) >= 50
         checks['live_completions'] = len(re.findall(r'^@@CACHE state=complete ', text, re.M)) == 5
@@ -126,10 +159,16 @@ def main():
             checks['no_over_credit'] = bool(events) and all(e.get('credited', 0) <= min(e.get('acked', 0), e.get('observed', 0)) for e in events)
             checks['no_immediate_refill'] = 'cache_effective_capacity_bytes=0' in body
     checks['same_results'] = len(fingerprints) == len(cases) and len(set(fingerprints)) == 1 and fingerprints[0][1] == '200'
-    report = {'checks': checks, 'passed': all(checks.values()), 'log': str(log_path)}
+    report = {'checks': checks, 'passed': all(checks.values()), 'log': str(log_path),
+              'standalone_checks': int(standalone[1]) if standalone else 0,
+              'advisor_checks': int(advisor[1]) if advisor else 0,
+              'solver_checks': int(solver[1]) if solver else 0}
     (out / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     for key, passed in checks.items():
         print(f'{"PASS" if passed else "FAIL"}: {key}')
+    print(f'Standalone lifecycle checks passed: {report["standalone_checks"]}')
+    print(f'Advisor checks passed: {report["advisor_checks"]}')
+    print(f'C solver checks passed: {report["solver_checks"]}')
     print(f'Report: {out / "report.json"}')
     return 0 if report['passed'] else 1
 

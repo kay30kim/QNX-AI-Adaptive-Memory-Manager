@@ -19,7 +19,7 @@ policy. An API response alone is not counted as an applied AI policy.
 Open PowerShell in the repository, then run:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-live-advisor.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single
 ```
 
 The PowerShell launcher resolves the saved Python runtime, builds the QNX
@@ -73,19 +73,19 @@ Useful variants:
 
 ```powershell
 # After a successful build; same full experiment.
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-live-advisor.ps1 -NoBuild
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single -NoBuild
 
 # No API traffic. Two modes only; this is explicitly not an AI comparison.
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-live-advisor.ps1 -NoBuild -NoApi
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single -NoBuild -NoApi
 
 # One matched smoke test, not repeated evidence.
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-live-advisor.ps1 -NoBuild -NoApi -Repeats 1 -Requests 1500
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single -NoBuild -NoApi -Repeats 1 -Requests 1500
 
 # A separate burst experiment; never pool it with the steady experiment.
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-live-advisor.ps1 -NoBuild -Pattern burst
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\benchmark-advisor.ps1 -Apps single -NoBuild -Pattern burst
 
 # Offline analysis tests (no VM or API).
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-policy-benchmark.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
 `-Repeats` allows 1–10, `-Requests` 1,500–10,000, `-Pattern`
@@ -136,8 +136,8 @@ settings. This benchmark measures that outcome rather than forcing a win.
 
 ## Files and remaining work
 
-- `scripts/advisor/benchmark-live-advisor.ps1`: normal user entry point.
-- `scripts/advisor/benchmark-live-advisor.py`: isolated VM runs, bounded API use, cleanup
+- `scripts/advisor/benchmark-advisor.ps1 -Apps single`: normal user entry point.
+- `host/benchmark_campaign.py`: isolated VM runs, bounded API use, cleanup
   and artifact collection; reuses the live advisor's controller and boot builder.
 - `host/policy_benchmark.py`: validation, time-weighted memory, paired analysis
   and the local HTML report.

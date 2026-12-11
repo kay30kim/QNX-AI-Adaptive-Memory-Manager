@@ -23,7 +23,7 @@ try {
         Checked { python scripts/configure.py }
     }
     if ($Build -or $All) {
-        Checked { cmd /d /c 'call "%USERPROFILE%\qnx800\qnxsdp-env.bat" >nul && q++ -Vgcc_ntox86_64 -Wall -Wextra tests/smoke_test.cpp -o artifacts/smoke_test && make -C bsp install' }
+        Checked { cmd /d /c 'call "%USERPROFILE%\qnx800\qnxsdp-env.bat" >nul && qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra tests/smoke_test.c -o artifacts/smoke_test && make -C bsp install' }
         Checked { cmd /d /c scripts\image.cmd }
     }
     if ($Validate -or $All -or $Flash) { Checked { python scripts/audit_elf.py }; Checked { python scripts/validate_image.py } }

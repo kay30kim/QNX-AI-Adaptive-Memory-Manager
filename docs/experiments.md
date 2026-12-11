@@ -19,7 +19,7 @@ Every number in this document is an exact value computed from memgov's own telem
 | PC | Windows 11, same LAN; the supervisor is built with MinGW gcc 16.1 |
 | memgov policy | [`config/memgov-learned.conf`](../config/memgov-learned.conf): LOW below 25 % free (exit 30 %), CRITICAL below 12 % (exit 15 %); the tile services have a 16 MiB budget and run on grants |
 | Workload | [`scripts/target/burst-scenario.sh`](../scripts/target/burst-scenario.sh), described below |
-| Harness | [`scripts/run-learning.ps1`](../scripts/run-learning.ps1) `-Mode <m>`; one fresh knowledge base per run unless `-Kb` names one |
+| Harness | [`tools/experiments/run-learning.ps1`](../tools/experiments/run-learning.ps1) `-Mode <m>`; one fresh knowledge base per run unless `-Kb` names one |
 
 ### The workload: a recurring incident
 

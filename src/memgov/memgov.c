@@ -557,6 +557,10 @@ static void emit_sample(uint64_t now) {
        mg_level_names[st.level], dry_run ? "true" : "false");
     jb(&j, ",\"tiers\":{\"normal\":%u,\"background\":%u}", cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND]);
     jb(&j, ",\"governor_start_ns\":%llu", (unsigned long long)governor_start_ns);
+    /* A controller joining after startup still needs the actual configured bounds. */
+    jb(&j, ",\"config\":{\"tier_bounds\":{\"normal\":[%u,%u],\"background\":[%u,%u]},\"levels_pct_free\":{\"critical_exit\":%u},\"cap_min\":%llu}",
+       cfg.tier_min[MG_NORMAL], cfg.tier_max[MG_NORMAL], cfg.tier_min[MG_BACKGROUND], cfg.tier_max[MG_BACKGROUND],
+       cfg.crit_exit_pct, (unsigned long long)cfg.cap_min);
     {
         /* totals over every process, so that a reader can account for memory even when the list
          * below is cut short (procs_listed < procs_total) */
@@ -1657,6 +1661,27 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
                 run_rules(now, "command", now);
                 applied = 1;
             }
+        } else if (req.op == MEMGOV_OP_SET_CAP) {
+            int i = find_proc(req.cap.pid);
+            if (i < 0 || !req.cap.start_ns || mg_read_start_ns(req.cap.pid) != req.cap.start_ns) err = ESTALE;
+            else {
+                recheck_name(i);
+                mg_proc *p = &procs[i];
+                long long used = value_now(qs[i].read_id);
+                if (p->protected_ || (p->cls != MG_NORMAL && p->cls != MG_BACKGROUND) || mg_budget(p) ||
+                    (p->cap && p->cap_reason != MG_CAP_REMOTE)) err = EPERM;
+                else if (p->cls != req.cls || p->cap != req.cap.expected_cap ||
+                         mg_crc32(p->name, strlen(p->name)) != req.cap.name_crc) err = ESTALE;
+                else if (used < 0 || req.bytes > st.total || (req.bytes &&
+                         (req.bytes < cfg.cap_min || req.bytes < (uint64_t)used))) err = EINVAL;
+                else {
+                    mg_action action;
+                    int has = 0;
+                    err = mg_remote_set_proc(&cfg, &st, p, -1, (int64_t)req.bytes, 0, now, &action, &has, msgtxt, sizeof msgtxt);
+                    if (!err && has) { apply_action(&action, source, "command", now, reason); applied = 1; }
+                }
+            }
+            if (err && !msgtxt[0]) snprintf(msgtxt, sizeof msgtxt, "cap preflight rejected: %s", strerror(err));
         } else if (req.op == MEMGOV_OP_RECLAIM) {
             int okglob = glob[0] && !mgr_only_wildcards(glob);
             for (const char *q = glob; *q && okglob; ++q) okglob = strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-*?+", *q) != NULL;

@@ -48,10 +48,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-live-a
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\run-live-advisor.ps1 -FaultDrill
 
 # Host guards and asynchronous orchestration tests, with neither API nor VM:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-live-advisor.ps1
-
-# Include the QNX fault drill:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-live-advisor.ps1 -Qnx
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-host.ps1
 ```
 
 `-Seconds 20..600`, `-Model`, `-PythonExe` and `-NoBuild` are available. Use
@@ -83,7 +80,7 @@ validation, then these additional checks:
   not get worse. A tie keeps the solver.
 - Every managed noncritical service must have fresh health reports, at least
   five windows, zero allocation failures and positive throughput. Currently the
-  dedicated C++ cache workload supplies these reports. Missing health is not
+  dedicated C cache workload supplies these reports. Missing health is not
   interpreted as healthy and prevents AI application.
 - The final result must still be fresh, and current target preconditions must
   pass. No explanation/model text becomes a shell command.

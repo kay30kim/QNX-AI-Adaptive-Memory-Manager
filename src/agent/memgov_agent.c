@@ -1285,11 +1285,19 @@ static void handle_request(client_t *c, char *line, size_t len) {
         char op[16], cls[16];
         mj_str(&d, mj_get(&d, 0, "op"), op, sizeof op);
         mj_str(&d, mj_get(&d, 0, "cls"), cls, sizeof cls);
-        m.in.op = !strcmp(op, "set_tier") ? MEMGOV_OP_SET_TIER : !strcmp(op, "reclaim") ? MEMGOV_OP_RECLAIM : !strcmp(op, "ping") ? MEMGOV_OP_PING : 99;
+        m.in.op = !strcmp(op, "set_tier") ? MEMGOV_OP_SET_TIER : !strcmp(op, "set_cap") ? MEMGOV_OP_SET_CAP :
+                  !strcmp(op, "reclaim") ? MEMGOV_OP_RECLAIM : !strcmp(op, "ping") ? MEMGOV_OP_PING : 99;
         m.in.cls = class_of(cls);
         m.in.tier = (uint32_t)mj_int(&d, mj_get(&d, 0, "tier"), 0);
         m.in.bytes = (uint64_t)mj_u64(&d, mj_get(&d, 0, "mib"), 0) * 1024ull * 1024ull;
         mj_str(&d, mj_get(&d, 0, "glob"), m.in.glob, sizeof m.in.glob);
+        if (m.in.op == MEMGOV_OP_SET_CAP) {
+            m.in.bytes = mj_u64(&d, mj_get(&d, 0, "cap"), UINT64_MAX);
+            m.in.cap.pid = (int32_t)mj_int(&d, mj_get(&d, 0, "pid"), 0);
+            m.in.cap.name_crc = (uint32_t)mj_u64(&d, mj_get(&d, 0, "name_crc"), 0);
+            m.in.cap.start_ns = mj_u64(&d, mj_get(&d, 0, "start_ns"), 0);
+            m.in.cap.expected_cap = mj_u64(&d, mj_get(&d, 0, "expected_cap"), UINT64_MAX);
+        }
         snprintf(m.in.source, sizeof m.in.source, "%s", c->controller);
         mj_str(&d, mj_get(&d, 0, "reason"), m.in.reason, sizeof m.in.reason);
         int err = memgov_devctl(DCMD_MEMGOV_COMMAND, &m, sizeof m);

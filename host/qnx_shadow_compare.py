@@ -18,15 +18,12 @@ import uuid
 
 import advisor_contract as contract
 import openai_shadow as shadow
+from qnx_ifs import without_key
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_STREAM = 64 * 1024 * 1024
 MAX_BRIDGE = 16 * 1024 * 1024
 DEFAULT_EVALUATOR = ROOT / 'host/memgov-studio/target/release' / ('memgov-shadow.exe' if os.name == 'nt' else 'memgov-shadow')
-
-
-def without_key():
-    return {k: v for k, v in os.environ.items() if k.upper() != 'OPENAI_API_KEY'}
 
 
 def write_json(path, value):

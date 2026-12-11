@@ -34,6 +34,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,7 @@
 #include <direct.h>
 #else
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -55,6 +57,7 @@ extern char **environ;
 #include "../common/mg_json.h"
 #include "../common/mg_util.h"
 #include "../agent/memgov_invest.h"
+#include "memgov_solver.h"
 
 #define SUP_VERSION     "memgov-supervisor 1"
 #define LINE_MAX_IN     (128 * 1024)
@@ -74,6 +77,7 @@ static struct {
     int priority, lease_ms, run_s;
     int standby_takeover_ms, primary_preempt_ms;
     int plan, plan_horizon_ms, plan_low_pct, plan_margin_pct, plan_cooldown_ms, plan_max_mib;
+    int solver, solver_reserve_mib;
     char plan_donors[48];
     int miner, miner_min_support, miner_window_ms;
     int deploy, promote, promote_min_hits, promote_max_false;
@@ -96,6 +100,7 @@ static void cfg_defaults(void) {
     cfg.standby_takeover_ms = 2000;
     cfg.primary_preempt_ms = 5000;
     cfg.plan = 1; cfg.plan_horizon_ms = 5000; cfg.plan_low_pct = 25; cfg.plan_margin_pct = 3; cfg.plan_cooldown_ms = 5000; cfg.plan_max_mib = 512;
+    cfg.solver = 1; cfg.solver_reserve_mib = 128;
     cfg.miner = 1; cfg.miner_min_support = 2; cfg.miner_window_ms = 5000;
     cfg.deploy = 1; cfg.promote = 1; cfg.promote_min_hits = 1; cfg.promote_max_false = 0;
     snprintf(cfg.ai_provider, sizeof cfg.ai_provider, "none");
@@ -117,9 +122,10 @@ static int cfg_set(const char *k, const char *v) {
         { "standby.takeover_ms", &cfg.standby_takeover_ms, 0, 600000 }, { "primary.preempt_after_ms", &cfg.primary_preempt_ms, 0, 600000 },
         { "plan", &cfg.plan, 0, 1 }, { "plan.horizon_ms", &cfg.plan_horizon_ms, 500, 60000 }, { "plan.low_pct", &cfg.plan_low_pct, 1, 90 },
         { "plan.margin_pct", &cfg.plan_margin_pct, 0, 50 }, { "plan.cooldown_ms", &cfg.plan_cooldown_ms, 500, 600000 }, { "plan.max_mib", &cfg.plan_max_mib, 1, 65536 },
+        { "solver", &cfg.solver, 0, 1 }, { "solver.reserve_mib", &cfg.solver_reserve_mib, 0, 65536 },
         { "miner", &cfg.miner, 0, 1 }, { "miner.min_support", &cfg.miner_min_support, 1, 100 }, { "miner.window_ms", &cfg.miner_window_ms, 500, 600000 },
         { "deploy", &cfg.deploy, 0, 1 }, { "promote", &cfg.promote, 0, 1 }, { "promote.min_shadow_hits", &cfg.promote_min_hits, 1, 1000 },
-        { "promote.max_false", &cfg.promote_max_false, 0, 1000 }, { "ai.max_per_hour", &cfg.ai_max_per_hour, 0, 1000 },
+        { "promote.max_false", &cfg.promote_max_false, 0, 1000 }, { "ai.max_per_hour", &cfg.ai_max_per_hour, 0, 64 },
         { "ai.cooldown_s", &cfg.ai_cooldown_s, 0, 86400 * 30 }, { "ai.rounds", &cfg.ai_rounds, 1, 2 }, { "ai.timeout_s", &cfg.ai_timeout_s, 5, 600 },
         { "log.forecast", &cfg.log_forecast, 0, 1 } };
     for (size_t i = 0; i < sizeof ints / sizeof ints[0]; ++i)
@@ -686,6 +692,53 @@ static void plan_step(void) {
          (unsigned long long)last_free, last_forecast, low, cfg.plan_donors, (unsigned long long)mib);
 }
 
+/* ================= local tier/cap solver (Studio's C grid port) ================= */
+
+static mgs_state solver_state;
+static uint64_t solver_last_ms, solver_changed_ms;
+
+static void solver_step(void) {
+    mgs_state *s = &solver_state;
+    uint64_t now = mgu_now_ms();
+    if (!cfg.solver || !S.connected || !S.holds || s->obs.epoch != S.epoch || !s->n ||
+        s->samples < 6 || s->obs.t - s->first_t < 5000000000ull || last_level == MG_CRIT ||
+        now - s->received_ms > 2000 || now - solver_last_ms < 5000 || now - solver_changed_ms < 15000) return;
+    /* Finish one decision before considering another; recompute on fresh telemetry. */
+    for (int i = 0; i < MAX_REQ; ++i) if (reqs[i].used && reqs[i].kind == RQ_COMMAND) return;
+    solver_last_ms = now;
+    mgs_model models[MGS_PROCS];
+    for (int i = 0; i < s->n; ++i) models[i] = mgs_fit(&s->procs[i]);
+    mgs_result r = mgs_optimize(&s->obs, models, s->n, now + 50);
+    logj("solver", "\"engine\":\"c-grid\",\"candidates\":%u,\"elapsed_ms\":%llu,\"timed_out\":%s,\"current_cost\":%.6f,\"best_cost\":%.6f,\"applied\":false",
+         r.candidates, (unsigned long long)(mgu_now_ms() - now), r.timed_out ? "true" : "false", r.before.cost, r.after.cost);
+    if (!mgs_improves(&r) || !mgs_valid(&s->obs, models, s->n, &r.best)) return;
+    char fields[384];
+    fields[0] = 0;
+    /* Contain growth first; recomputing after acknowledgement prevents a later
+     * relaxation from relying on a cap that was refused or a process that exited. */
+    for (int k = 0; k < r.best.ncap && !fields[0]; ++k) {
+        for (int i = 0; i < s->n; ++i) if (models[i].pid == r.best.caps[k].pid && models[i].cap != r.best.caps[k].cap) {
+            snprintf(fields, sizeof fields, "\"op\":\"set_cap\",\"pid\":%d,\"cls\":\"%s\",\"name_crc\":%u,\"start_ns\":%llu,\"expected_cap\":%llu,\"cap\":%llu",
+                     models[i].pid, mg_class_names[models[i].cls], mg_crc32(models[i].name,strlen(models[i].name)), (unsigned long long)models[i].start,
+                     (unsigned long long)models[i].cap, (unsigned long long)r.best.caps[k].cap);
+        }
+    }
+    if (!fields[0]) {
+        int pick = -1, delta = INT_MAX;
+        for (int k = 0; k < 2; ++k) {
+            int change = (int)r.best.tier[k] - (int)r.current.tier[k];
+            if (change && change < delta) { pick = k; delta = change; }
+        }
+        if (pick >= 0) snprintf(fields, sizeof fields, "\"op\":\"set_tier\",\"cls\":\"%s\",\"tier\":%u", mg_class_names[pick+1], r.best.tier[pick]);
+    }
+    if (!fields[0]) return;
+    send_req(RQ_COMMAND, 0, "\"type\":\"command\",\"epoch\":%llu,%s,\"basis_t_ns\":%llu,\"ttl_ms\":2000,\"reason\":\"c-grid predicted cost %.1f -> %.1f\"",
+             (unsigned long long)S.epoch, fields, (unsigned long long)s->obs.t, r.before.cost, r.after.cost);
+    solver_changed_ms = now;
+    S.commands_sent++;
+    logj("solver_command", "%s,\"basis_t_ns\":%llu", fields, (unsigned long long)s->obs.t);
+}
+
 /* ================= knowledge (supervisor side) ================= */
 
 enum { C_PROPOSED, C_REJECTED, C_SHADOW, C_ACTIVE, C_DISABLED };
@@ -956,8 +1009,13 @@ static cand_t *cand_add(const char *id, int origin, const char *body, uint32_t s
     int ok = verify_candidate(c);
     c->state = ok ? C_SHADOW : C_REJECTED;
     if (ok) S.deploy_dirty = 1;
-    logj("candidate", "\"id\":\"%s\",\"origin\":\"%s\",\"state\":\"%s\",\"support\":%u,\"body\":\"%s\",\"reason\":\"%s\"", c->id, mgr_origin_names[origin],
-         cstate_names[c->state], support, c->body, c->reason);
+    char detail[2 * MGR_LINE + 512];
+    mw_buf dw;
+    mw_init(&dw, detail, sizeof detail);
+    mw(&dw, "\"body\":"); mw_str(&dw, c->body);
+    mw(&dw, ",\"reason\":"); mw_str(&dw, c->reason);
+    logj("candidate", "\"id\":\"%s\",\"origin\":\"%s\",\"state\":\"%s\",\"support\":%u,%s", c->id, mgr_origin_names[origin],
+         cstate_names[c->state], support, detail);
     kb_save();
     return c;
 }
@@ -1171,11 +1229,12 @@ static void mine(void) {
 enum { AJ_IDLE, AJ_RUNNING, AJ_DONE, AJ_PROBING };
 
 static struct {
-    int state, round;
+    atomic_int state;
+    int round;
     char *request;                  /* provider-neutral request JSON */
     char *answer;                   /* provider's answer text (JSON) */
     char error[96];
-    uint64_t started_ms, latency_ms;
+    uint64_t latency_ms;
     char fp[128], det_cause[32];
     uint64_t incident_id;
     char *incident;
@@ -1225,32 +1284,81 @@ static const char *ai_instructions =
     "nothing rather than a guess. Do not claim measured savings.";
 
 static void *ai_worker(void *arg);
+static pthread_t ai_thread;
+static int ai_started;
 
 static void ai_init(void) {
     pthread_mutex_init(&AJ.mu, NULL);
     pthread_cond_init(&AJ.cv, NULL);
-    pthread_t th;
-    pthread_create(&th, NULL, ai_worker, NULL);
-    pthread_detach(th);
+    ai_started = pthread_create(&ai_thread, NULL, ai_worker, NULL) == 0;
+    if (!ai_started) {
+        snprintf(cfg.ai_provider, sizeof cfg.ai_provider, "none");
+        logj("ai_error", "\"error\":\"cannot start worker; local policy continues\"");
+    }
+}
+
+static void ai_shutdown(void) {
+    stop_flag = 1;
+    pthread_mutex_lock(&AJ.mu);
+    pthread_cond_signal(&AJ.cv);
+    pthread_mutex_unlock(&AJ.mu);
+    if (ai_started) pthread_join(ai_thread, NULL);
+    ai_started = 0;
 }
 
 /* --- providers (run on the worker thread) --- */
 
-static char *read_all_child(child_t *c, size_t cap, int timeout_s, int *timed_out) {
+/* One deadline covers sending the request and receiving the complete answer.
+ * On QNX, nonblocking pipes also bound a provider that never reads its input. */
+static char *ai_exchange(child_t *c, const char *input, size_t len, size_t cap, int *timed_out) {
     char *buf = malloc(cap + 1);
-    size_t n = 0;
-    uint64_t deadline = mgu_now_ms() + (uint64_t)timeout_s * 1000;
+    size_t n = 0, sent = 0;
+    uint64_t deadline = mgu_now_ms() + (uint64_t)cfg.ai_timeout_s * 1000;
     *timed_out = 0;
     if (!buf) return NULL;
+#ifdef _WIN32
+    /* Anonymous Windows pipes have a 64 KiB buffer (child_spawn). Bound the
+     * single write below that size so an unread request cannot fill it. */
+    if (len > 32768 || child_write(c, input, len) != 0) goto fail;
+    child_close_in(c);
+    sent = len;
+#else
+    if (fcntl(c->in_w, F_SETFL, O_NONBLOCK) < 0 || fcntl(c->out_r, F_SETFL, O_NONBLOCK) < 0) goto fail;
+#endif
     for (;;) {
-        long got = child_read(c, buf + n, cap - n);
+        if (stop_flag || mgu_now_ms() >= deadline) { *timed_out = 1; goto fail; }
+#ifdef _WIN32
+        DWORD available = 0;
+        if (!PeekNamedPipe(c->out_r, NULL, 0, NULL, &available, NULL)) break;
+        if (!available) { mgu_sleep_ms(20); continue; }
+        long got = child_read(c, buf + n, available < cap - n ? available : cap - n);
         if (got <= 0) break;
+#else
+        struct pollfd fds[] = {{c->out_r, POLLIN, 0}, {c->in_w, POLLOUT, 0}};
+        int ready = poll(fds, 2, 100);
+        if (ready < 0) { if (errno == EINTR) continue; goto fail; }
+        if (c->in_w >= 0 && fds[1].revents) {
+            ssize_t wrote = write(c->in_w, input + sent, len - sent);
+            if (wrote > 0) sent += (size_t)wrote;
+            else if (wrote < 0 && errno != EAGAIN && errno != EINTR) goto fail;
+            if (sent == len) child_close_in(c);
+        }
+        if (!fds[0].revents) continue;
+        ssize_t got = read(c->out_r, buf + n, cap - n);
+        if (got < 0) { if (errno == EAGAIN || errno == EINTR) continue; goto fail; }
+        if (!got) break;
+#endif
+        if (memchr(buf + n, 0, (size_t)got)) goto fail;
         n += (size_t)got;
-        if (n >= cap) break;
-        if (mgu_now_ms() > deadline) { *timed_out = 1; break; }
+        if (n == cap) goto fail; /* Never accept a truncated document. */
     }
+    if (sent != len) goto fail;
     buf[n] = 0;
     return buf;
+fail:
+    child_kill(c);
+    free(buf);
+    return NULL;
 }
 
 /* Extracts the single output_text of a Responses API reply (same checks as host/openai_shadow.py). */
@@ -1291,7 +1399,11 @@ static char *openai_extract(const char *resp, char *err, size_t errn) {
 static char *provider_openai(const char *request, char *err, size_t errn) {
     const char *key = getenv("OPENAI_API_KEY");
     if (!key || !*key) { snprintf(err, errn, "OPENAI_API_KEY is not set"); return NULL; }
-    for (const char *p = key; *p; ++p) if (*p == '"' || *p == '\\' || *p == '\n' || *p == ' ') { snprintf(err, errn, "OPENAI_API_KEY has an invalid format"); return NULL; }
+    if (strlen(key) > 512) { snprintf(err, errn, "OPENAI_API_KEY is too long"); return NULL; }
+    for (const char *p = key; *p; ++p)
+        if ((unsigned char)*p <= 0x20 || (unsigned char)*p >= 0x7f || *p == '"' || *p == '\\') {
+            snprintf(err, errn, "OPENAI_API_KEY has an invalid format"); return NULL;
+        }
     const char *model = cfg.ai_model[0] ? cfg.ai_model : getenv("OPENAI_MODEL") && *getenv("OPENAI_MODEL") ? getenv("OPENAI_MODEL") : "gpt-6.1-terra";
     static mj_tok t[512];
     mj_doc d;
@@ -1318,25 +1430,26 @@ static char *provider_openai(const char *request, char *err, size_t errn) {
      * appears in a command line, a file or this program's output. curl's own messages are discarded. */
     char path[300];
     kb_path(path, sizeof path, "ai-request.json");
+    for (const char *p = path; *p; ++p) if ((unsigned char)*p < 0x20 || *p == '"') {
+        free(body); snprintf(err, errn, "unsupported AI data path"); return NULL;
+    }
     if (mgu_write_atomic(path, body, w.len) != 0) { free(body); snprintf(err, errn, "cannot write the request file"); return NULL; }
     free(body);
     for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';
     char cmd[256];
-    snprintf(cmd, sizeof cmd, "curl --silent --show-error --proto =https --max-redirs 0 --max-time %d --config -", cfg.ai_timeout_s);
+    snprintf(cmd, sizeof cmd, "curl -q --silent --show-error --proto =https --max-redirs 0 --connect-timeout 5 --max-time %d --config -", cfg.ai_timeout_s);
     child_t c;
     if (child_spawn(&c, cmd, 0) != 0) { remove(path); snprintf(err, errn, "cannot run curl"); return NULL; }
     char conf[1024];
     int n = snprintf(conf, sizeof conf,
                      "url = \"https://api.openai.com/v1/responses\"\nheader = \"Authorization: Bearer %s\"\nheader = \"Content-Type: application/json\"\n"
                      "data-binary = \"@%s\"\nwrite-out = \"\\n@@http %%{http_code}\\n\"\n", key, path);
-    child_write(&c, conf, (size_t)n);
+    int to = 0;
+    char *out = n > 0 && (size_t)n < sizeof conf ? ai_exchange(&c, conf, (size_t)n, 4 * 1024 * 1024, &to) : NULL;
     memset(conf, 0, sizeof conf);
-    child_close_in(&c);
-    int to;
-    char *out = read_all_child(&c, 4 * 1024 * 1024, cfg.ai_timeout_s + 5, &to);
     int code = child_reap(&c, 2000);
     remove(path);
-    if (!out) { snprintf(err, errn, "no memory"); return NULL; }
+    if (!out) { snprintf(err, errn, "openai transport failed%s", to ? " (timeout/cancelled)" : ""); return NULL; }
     char *mark = strstr(out, "\n@@http ");
     int http = mark ? atoi(mark + 8) : 0;
     if (mark) *mark = 0;
@@ -1355,11 +1468,12 @@ static char *provider_command(const char *request, char *err, size_t errn) {
     if (!cfg.ai_command[0]) { snprintf(err, errn, "ai.command is empty"); return NULL; }
     child_t c;
     if (child_spawn(&c, cfg.ai_command, 0) != 0) { snprintf(err, errn, "cannot run ai.command"); return NULL; }
-    child_write(&c, request, strlen(request));
-    child_write(&c, "\n", 1);
-    child_close_in(&c);
-    int to;
-    char *out = read_all_child(&c, 1024 * 1024, cfg.ai_timeout_s, &to);
+    size_t len = strlen(request);
+    char *input = malloc(len + 2);
+    int to = 0;
+    if (input) { memcpy(input, request, len); input[len++] = '\n'; input[len] = 0; }
+    char *out = input ? ai_exchange(&c, input, len, 1024 * 1024, &to) : NULL;
+    free(input);
     int code = child_reap(&c, 2000);
     if (!out || to || code != 0) { free(out); snprintf(err, errn, "ai.command failed (exit %d%s)", code, to ? ", timeout" : ""); return NULL; }
     return out;
@@ -1395,7 +1509,8 @@ static void *ai_worker(void *arg) {
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&AJ.mu);
-        while (!AJ.work) pthread_cond_wait(&AJ.cv, &AJ.mu);
+        while (!AJ.work && !stop_flag) pthread_cond_wait(&AJ.cv, &AJ.mu);
+        if (stop_flag) { pthread_mutex_unlock(&AJ.mu); break; }
         AJ.work = 0;
         char *req = AJ.request ? strdup(AJ.request) : NULL;
         char fp[128];
@@ -1453,7 +1568,6 @@ static void ai_submit(void) {
     AJ.request = req;
     AJ.state = AJ_RUNNING;
     AJ.work = 1;
-    AJ.started_ms = mgu_now_ms();
     pthread_cond_signal(&AJ.cv);
     pthread_mutex_unlock(&AJ.mu);
 }
@@ -1501,6 +1615,84 @@ static int glob_chars_ok(const char *g) {
     return 1;
 }
 
+/* Validate the complete answer before allowing any probe or candidate. The
+ * shared JSON reader is intentionally permissive about numbers and escapes. */
+static int ai_keys(const mj_doc *d, int obj, const char *const *keys, int count) {
+    if (obj < 0 || d->t[obj].type != MJ_OBJ || d->t[obj].size != count * 2) return 0;
+    unsigned seen_keys = 0;
+    for (int k = obj + 1, i = 0; i < count; ++i) {
+        int match = -1;
+        for (int j = 0; j < count; ++j) if (mj_eq(d, k, keys[j])) match = j;
+        if (match < 0 || (seen_keys & (1u << match))) return 0;
+        seen_keys |= 1u << match;
+        k = mj_skip(d, k + 1);
+    }
+    return 1;
+}
+
+static int ai_integer(const mj_doc *d, int tok, int lo, int hi) {
+    if (tok < 0 || d->t[tok].type != MJ_PRIM) return 0;
+    int n = d->t[tok].end - d->t[tok].start;
+    const char *s = d->js + d->t[tok].start;
+    if (n < 1 || n > 3 || (n > 1 && s[0] == '0')) return 0;
+    int value = 0;
+    for (int i = 0; i < n; ++i) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        value = value * 10 + s[i] - '0';
+    }
+    return value >= lo && value <= hi;
+}
+
+static int ai_string(const mj_doc *d, int tok, char *out, size_t size) {
+    if (tok < 0 || d->t[tok].type != MJ_STR) return 0;
+    for (int i = d->t[tok].start; i < d->t[tok].end; ++i) {
+        if (d->js[i] != '\\') continue;
+        char e = d->js[++i];
+        if (e == 'u') {
+            unsigned value = 0;
+            for (int j = 0; j < 4; ++j) {
+                if (++i >= d->t[tok].end) return 0;
+                char c = d->js[i];
+                int h = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                if (h < 0) return 0;
+                value = value * 16 + (unsigned)h;
+            }
+            /* mj_str cannot decode non-ASCII escapes losslessly. Reject them
+             * instead of changing a process glob into '?' or truncating it. */
+            if (!value || value >= 128) return 0;
+        } else if (!strchr("\"\\/bfnrt", e)) return 0;
+    }
+    return mj_str(d, tok, out, size);
+}
+
+static int ai_validate_answer(const mj_doc *d) {
+    static const char *const keys[] = {"hypothesis", "cause", "confidence", "probes", "rules"};
+    static const char *const probe_keys[] = {"probe", "glob", "seconds"};
+    static const char *const allowed[] = {"accounting", "shm", "vmstat", "history", "profiles", "heap"};
+    char hyp[601], cause[32], body[241], name[24], glob[41];
+    if (!ai_keys(d, 0, keys, 5) || !ai_string(d, mj_get(d, 0, "hypothesis"), hyp, sizeof hyp) ||
+        !ai_string(d, mj_get(d, 0, "cause"), cause, sizeof cause) ||
+        !ai_integer(d, mj_get(d, 0, "confidence"), 0, 100)) return 0;
+    int known = 0;
+    for (int i = 0; i < MGI_NCAUSE; ++i) if (!strcmp(cause, mgi_cause_names[i])) known = 1;
+    if (!known) return 0;
+    int probes = mj_get(d, 0, "probes"), rules = mj_get(d, 0, "rules");
+    if (probes < 0 || rules < 0 || d->t[probes].type != MJ_ARR || d->t[rules].type != MJ_ARR ||
+        mj_len(d, probes) > 3 || mj_len(d, rules) > 2) return 0;
+    for (int i = 0; i < mj_len(d, probes); ++i) {
+        int p = mj_at(d, probes, i);
+        if (!ai_keys(d, p, probe_keys, 3) || !ai_string(d, mj_get(d, p, "probe"), name, sizeof name) ||
+            !ai_string(d, mj_get(d, p, "glob"), glob, sizeof glob) || !glob_chars_ok(glob) ||
+            !ai_integer(d, mj_get(d, p, "seconds"), 1, 40)) return 0;
+        known = 0;
+        for (size_t k = 0; k < sizeof allowed / sizeof *allowed; ++k) if (!strcmp(name, allowed[k])) known = 1;
+        if (!known) return 0;
+    }
+    for (int i = 0; i < mj_len(d, rules); ++i)
+        if (!ai_string(d, mj_at(d, rules, i), body, sizeof body)) return 0;
+    return 1;
+}
+
 /* Validates the answer and acts on it: record, probes (round 1), candidate rules. */
 static void ai_finish(void) {
     pthread_mutex_lock(&AJ.mu);
@@ -1524,26 +1716,22 @@ static void ai_finish(void) {
     mw(&w, ",\"round\":%d,\"latency_ms\":%llu,\"deterministic_cause\":\"%s\"", AJ.round, (unsigned long long)lat, AJ.det_cause);
     static mj_tok t[1024];
     mj_doc d;
-    int valid = ans && mj_parse(&d, ans, strlen(ans), t, 1024) >= 0 && d.t[0].type == MJ_OBJ;
-    char hyp[640] = "", cause[32] = "";
-    int conf = -1;
-    if (valid) {
-        valid = mj_str(&d, mj_get(&d, 0, "hypothesis"), hyp, sizeof hyp) && mj_str(&d, mj_get(&d, 0, "cause"), cause, sizeof cause);
-        conf = (int)mj_int(&d, mj_get(&d, 0, "confidence"), -1);
-        int known = 0;
-        for (int i = 0; i < MGI_NCAUSE; ++i) if (!strcmp(cause, mgi_cause_names[i])) known = 1;
-        if (!known || conf < 0 || conf > 100) valid = 0;
-    }
-    if (!valid) {
+    if (!ans || mj_parse(&d, ans, strlen(ans), t, 1024) < 0 || !ai_validate_answer(&d)) {
         ai_errors++;
         mw(&w, ",\"ok\":false,\"error\":");
         mw_str(&w, ans ? "answer failed validation (schema)" : err);
         mw(&w, "}");
         free(ans);
-        if (!w.overflow) { ailog_add(rec); logj("ai_answer", "%s", rec + 1 > rec ? "\"ok\":false" : ""); }
+        if (!w.overflow) { ailog_add(rec); logj("ai_answer", "\"ok\":false,\"fallback\":\"local_policy\""); }
         AJ.state = AJ_IDLE;
         return;
     }
+    /* The complete document is validated above; only live connection and rule
+     * safety checks remain below. */
+    char hyp[601], cause[32];
+    mj_str(&d, mj_get(&d, 0, "hypothesis"), hyp, sizeof hyp);
+    mj_str(&d, mj_get(&d, 0, "cause"), cause, sizeof cause);
+    int conf = (int)mj_int(&d, mj_get(&d, 0, "confidence"), 0);
     int agree = !strcmp(cause, AJ.det_cause);
     mw(&w, ",\"ok\":true,\"ai_cause\":\"%s\",\"agrees\":%s,\"confidence\":%d,\"hypothesis\":", cause, agree ? "true" : "false", conf);
     mw_str(&w, hyp);
@@ -1551,17 +1739,13 @@ static void ai_finish(void) {
     int probes = mj_get(&d, 0, "probes");
     int nprobe = 0;
     mw(&w, ",\"probes\":[");
-    if (AJ.round == 1 && cfg.ai_rounds > 1) {
-        for (int i = 0; i < mj_len(&d, probes) && i < 3; ++i) {
+    if (AJ.round == 1 && cfg.ai_rounds > 1 && S.connected) {
+        for (int i = 0; i < mj_len(&d, probes); ++i) {
             int p = mj_at(&d, probes, i);
             char name[24], glob[48];
             mj_str(&d, mj_get(&d, p, "probe"), name, sizeof name);
             mj_str(&d, mj_get(&d, p, "glob"), glob, sizeof glob);
-            int secs = (int)mj_int(&d, mj_get(&d, p, "seconds"), 10);
-            static const char *const allowed[] = { "accounting", "shm", "vmstat", "history", "profiles", "heap" };
-            int ok = 0;
-            for (size_t k = 0; k < 6; ++k) if (!strcmp(name, allowed[k])) ok = 1;
-            if (!ok || !glob_chars_ok(glob) || secs < 1 || secs > 40 || !S.connected) continue;
+            int secs = (int)mj_int(&d, mj_get(&d, p, "seconds"), 0);
             char rq[256];
             mw_buf pw;
             mw_init(&pw, rq, sizeof rq);
@@ -1579,9 +1763,9 @@ static void ai_finish(void) {
     /* R3: rule proposals, through the same pipeline as everything else */
     if (!nprobe) {
         int rules = mj_get(&d, 0, "rules");
-        for (int i = 0; i < mj_len(&d, rules) && i < 2; ++i) {
+        for (int i = 0; i < mj_len(&d, rules); ++i) {
             char body[MGR_LINE];
-            if (!mj_str(&d, mj_at(&d, rules, i), body, sizeof body)) continue;
+            mj_str(&d, mj_at(&d, rules, i), body, sizeof body);
             int printable = 1;
             for (const char *p = body; *p; ++p) if (*p < 0x20 || *p > 0x7e) printable = 0;
             char id[MGR_ID];
@@ -1625,6 +1809,7 @@ static void ai_probe_result(const char *raw, size_t n) {
 static mj_tok toks[16384];
 
 static void on_sample(const mj_doc *d, int rec) {
+    if (cfg.solver) mgs_sample(&solver_state, d, rec, (unsigned)cfg.solver_reserve_mib);
     uint64_t t = (uint64_t)mj_u64(d, mj_get(d, rec, "t_ns"), 0);
     char lv[16];
     mj_str(d, mj_get(d, rec, "level"), lv, sizeof lv);
@@ -1673,6 +1858,9 @@ static void on_tel(const mj_doc *d) {
     if (strcmp(type, "event")) return;
     char kind[32];
     mj_str(d, mj_get(d, rec, "kind"), kind, sizeof kind);
+    if (!strcmp(kind, "start")) memset(&solver_state, 0, sizeof solver_state);
+    if (!strcmp(kind, "process_exec") || !strcmp(kind, "process_exit") || !strcmp(kind, "process_death"))
+        mgs_forget(&solver_state, (int)mj_int(d, mj_get(d, rec, "pid"), 0));
     if (!strcmp(kind, "rule_demoted")) {
         char id[MGR_ID];
         mj_str(d, mj_get(d, rec, "rule"), id, sizeof id);
@@ -1867,6 +2055,7 @@ static void on_line(char *line) {
         char kind[24];
         mj_str(&d, mj_get(&d, 0, "kind"), kind, sizeof kind);
         logj("agent", "\"kind\":\"%s\"", kind);
+        if (!strcmp(kind, "memgov_up") || !strcmp(kind, "memgov_down")) memset(&solver_state, 0, sizeof solver_state);
         if (!strcmp(kind, "memgov_up")) send_req(RQ_PROBE_RULESET, 0, "\"type\":\"probe\",\"probe\":\"ruleset\"");
     } else if (!strcmp(type, "error")) {
         char code[24], msg[160];
@@ -1968,6 +2157,7 @@ int main(int argc, char **argv) {
             memset(&S.connected, 0, sizeof S.connected);
             S.connected = 0; S.holds = 0; S.lease_pending = 0; S.deploy_pending = 0; S.lease_holder_known = 0; S.lease_free_since_ms = 0;
             memset(reqs, 0, sizeof reqs);
+            memset(&solver_state, 0, sizeof solver_state);
             if (link_open() != 0) {
                 logj("link_failed", "\"command\":\"%s\"", cfg.link);
                 S.link_retry_ms = now + (uint64_t)S.link_backoff_ms;
@@ -2007,13 +2197,12 @@ int main(int argc, char **argv) {
                 reqs[i].used = 0;
             }
         lease_step();
+        solver_step();
         deploy_step();
-        pthread_mutex_lock(&AJ.mu);
-        int done = AJ.state == AJ_DONE;
-        pthread_mutex_unlock(&AJ.mu);
-        if (done) ai_finish();
+        if (AJ.state == AJ_DONE) ai_finish();
         if (now - last_save > 60000) { kb_save(); last_save = now; }
     }
+    ai_shutdown(); /* Cancel/reap the provider before the supervisor exits. */
     /* leaving: give the lease back so that memgov (or a standby) takes over immediately */
     if (L.up && S.holds) {
         send_req(RQ_BYE, 0, "\"type\":\"bye\"");
