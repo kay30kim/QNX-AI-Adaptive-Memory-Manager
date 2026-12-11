@@ -1,13 +1,7 @@
-//! In-memory record store shared by the link, the optimizer and the web server.
-//!
-//! Every record is kept as the exact NDJSON line received from memgov (or written by the studio),
-//! so what the browser sees and what is recorded are byte-for-byte the same data.
-
+//! Bounded C record store. Status is PC UI state; record data is owned by C.
+use crate::native as c;
 use serde_json::Value;
-use std::collections::VecDeque;
-
-const MAX_RECORDS: usize = 200_000;
-const MAX_SAMPLES: usize = 360; // 3 minutes at 2 Hz, enough for the optimizer window
+use std::io;
 
 #[derive(Default, Clone)]
 pub struct Status {
@@ -21,56 +15,41 @@ pub struct Status {
     pub replay_done: bool,
 }
 
-pub struct Store {
-    records: VecDeque<String>,
-    base: usize,
-    pub samples: VecDeque<Value>,
-    pub start_event: Option<Value>,
-    pub hello: Option<Value>,
-    pub status: Status,
-}
-
+pub struct Store { handle: c::Handle, pub status: Status }
+// All accesses are protected by Shared.store's mutex; there is no C global state.
+unsafe impl Send for Store {}
 impl Store {
     pub fn new(status: Status) -> Self {
-        Store { records: VecDeque::new(), base: 0, samples: VecDeque::new(), start_event: None, hello: None, status }
+        let handle = unsafe { c::mgs_store_new() };
+        assert!(!handle.is_null(), "cannot allocate C record store");
+        Self { handle, status }
     }
-
-    /// Adds one record (the raw line and its parsed form).
-    pub fn push(&mut self, line: &str, v: &Value) {
-        match v.get("type").and_then(Value::as_str) {
-            Some("sample") => {
-                self.samples.push_back(v.clone());
-                if self.samples.len() > MAX_SAMPLES {
-                    self.samples.pop_front();
-                }
-            }
-            Some("hello") => self.hello = Some(v.clone()),
-            Some("event") if v.get("kind").and_then(Value::as_str) == Some("start") => self.start_event = Some(v.clone()),
-            _ => {}
-        }
-        self.records.push_back(line.trim_end().to_string());
-        if self.records.len() > MAX_RECORDS {
-            self.records.pop_front();
-            self.base += 1;
-        }
+    pub fn push(&mut self, line: &str, _value: &Value) -> io::Result<()> {
+        let line = c::text(line)?; let mut error = [0; 256];
+        c::check(unsafe { c::mgs_store_push(self.handle, line.as_ptr(), error.as_mut_ptr()) }, &error)
     }
-
-    /// Records with index >= after (at most limit), and the index to ask for next.
     pub fn after(&self, after: usize, limit: usize) -> (Vec<&str>, usize) {
-        let start = after.max(self.base);
-        let end = (self.base + self.records.len()).min(start + limit);
-        let out = (start..end).map(|i| self.records[i - self.base].as_str()).collect();
-        (out, end)
+        let end = self.len();
+        let start = after.max(unsafe { c::mgs_store_base(self.handle) } as usize).min(end);
+        let next = start.saturating_add(limit).min(end);
+        ((start..next).map(|i| unsafe { c::borrowed(c::mgs_store_at(self.handle, i as u64)) }).collect(), next)
     }
-
-    pub fn len(&self) -> usize {
-        self.base + self.records.len()
+    pub fn len(&self) -> usize { unsafe { c::mgs_store_end(self.handle) as usize } }
+    pub fn latest_t_ns(&self) -> u64 { unsafe { c::mgs_store_time(self.handle) } }
+    fn value(&self, p: *const std::ffi::c_char) -> Option<Value> {
+        if p.is_null() { None } else { serde_json::from_str(unsafe { c::borrowed(p) }).ok() }
     }
-
-    pub fn latest_t_ns(&self) -> u64 {
-        self.samples.back().and_then(|s| s.get("t_ns")).and_then(Value::as_u64).unwrap_or(0)
+    pub fn samples(&self) -> Vec<Value> {
+        (0..unsafe { c::mgs_store_samples(self.handle) }).filter_map(|i| self.value(unsafe { c::mgs_store_sample(self.handle, i) })).collect()
     }
+    pub fn latest_sample(&self) -> Option<Value> {
+        let n = unsafe { c::mgs_store_samples(self.handle) };
+        n.checked_sub(1).and_then(|i| self.value(unsafe { c::mgs_store_sample(self.handle, i) }))
+    }
+    pub fn hello(&self) -> Option<Value> { self.value(unsafe { c::mgs_store_hello(self.handle) }) }
+    pub fn start_event(&self) -> Option<Value> { self.value(unsafe { c::mgs_store_start(self.handle) }) }
 }
+impl Drop for Store { fn drop(&mut self) { unsafe { c::mgs_store_free(self.handle) } } }
 
 #[cfg(test)]
 mod tests {
@@ -82,13 +61,13 @@ mod tests {
         for i in 0..5 {
             let line = format!("{{\"type\":\"sample\",\"seq\":{},\"t_ns\":{}}}\n", i, 1000 + i);
             let v: Value = serde_json::from_str(&line).unwrap();
-            s.push(&line, &v);
+            s.push(&line, &v).unwrap();
         }
         let (recs, next) = s.after(2, 2);
         assert_eq!(recs, vec!["{\"type\":\"sample\",\"seq\":2,\"t_ns\":1002}", "{\"type\":\"sample\",\"seq\":3,\"t_ns\":1003}"]);
         assert_eq!(next, 4);
         assert_eq!(s.latest_t_ns(), 1004);
-        assert_eq!(s.samples.len(), 5);
+        assert_eq!(s.samples().len(), 5);
         let (rest, next) = s.after(next, 100);
         assert_eq!(rest.len(), 1);
         assert_eq!(next, 5);

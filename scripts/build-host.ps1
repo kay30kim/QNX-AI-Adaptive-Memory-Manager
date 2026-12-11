@@ -15,6 +15,8 @@ $flags = @('-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-format-trun
 $programs = [ordered]@{
     'memgov-supervisor'   = @('src\supervisor\memgov_supervisor.c', '-lpthread', '-lm')
     'memgov-learn-report' = @('src\tools\memgov_learn_report.c')
+    'memgov-session'      = @('src\tools\memgov_session_main.c')
+    'memgov_session_test' = @('tests\memgov_session_test.c')
     'memgov_rules_test'   = @('tests\memgov_rules_test.c')
     'memgov_agent_test'   = @('tests\memgov_agent_test.c', '-lm')
     'memgov-identify'     = @('src\memgov\memgov_identify.c')
@@ -43,5 +45,7 @@ if (-not $NoTest) {
         Write-Host "$t : $result"
         if ($LASTEXITCODE -ne 0) { throw "$t failed" }
     }
+    & (Join-Path $Out 'memgov_session_test.exe') (Join-Path $Out 'session-tests')
+    if ($LASTEXITCODE -ne 0) { throw 'memgov_session_test failed' }
 }
 Write-Output "Built into $Out"

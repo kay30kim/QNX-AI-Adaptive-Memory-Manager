@@ -26,7 +26,7 @@ if (-not $NoBuild) {
 Write-Host "== Deploy to $HostAddress" -ForegroundColor Cyan
 if ($Standalone) {
     $bundle = Join-Path $Root ".build/standalone-$Arch"
-    $programs = @('memgov-run', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
+    $programs = @('memgov-run', 'memgov-session', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
     $configs = @('memgov-standalone.conf', 'memgov-supervisor.conf')
     foreach ($name in ($programs + $configs)) {
         if (-not (Test-Path -LiteralPath (Join-Path $bundle $name) -PathType Leaf)) {

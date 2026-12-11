@@ -460,6 +460,10 @@ by hand, and `memgov -n` runs in dry-run.
 `meta.json`; `stream.ndjson`, every record exactly as received; `system.csv` and `processes.csv` with
 exact bytes and ns; `summary.json`; for scenarios also `scenario.json` and the workload logs.
 
+The shared recording, replay, history and common report code is now C. On QNX,
+`memgov-session` collects locally without Studio; see [standalone session commands](docs/standalone.md#collect-record-replay-and-report-in-c).
+Studio still adds the PC screen and experiment-specific reports; its build now needs a C compiler on PATH or selected with `CC`.
+
 ```powershell
 memgov-studio replay docs\sessions\battery\cockpit-managed --speed 2 --open
 memgov-studio report docs\sessions\battery\cockpit-baseline docs\sessions\battery\cockpit-managed

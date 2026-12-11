@@ -84,7 +84,7 @@ fn fresh(shared: &Shared) -> bool {
     shared.latest_sample_at.lock().unwrap().map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false)
 }
 
-fn latest(shared: &Shared) -> Option<Value> { shared.store.lock().unwrap().samples.back().cloned() }
+fn latest(shared: &Shared) -> Option<Value> { shared.store.lock().unwrap().latest_sample() }
 
 fn identity(sample: &Value, ownership: bool) -> Result<Value, String> {
     let governor = sample["governor_start_ns"].as_u64().filter(|v| *v > 0).ok_or("missing_governor_identity")?;

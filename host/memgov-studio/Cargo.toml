@@ -14,7 +14,8 @@ path = "src/shadow_main.rs"
 default = ["highs"]
 # HiGHS (MIT, C++) is the MILP solver. It is built from source with CMake and a C++ compiler.
 highs = ["good_lp/highs"]
-# Pure-Rust fallback for machines without CMake: `cargo build --release --no-default-features --features microlp`
+# Rust MILP fallback without CMake/C++; session I/O still needs a C compiler.
+# `cargo build --release --no-default-features --features microlp`
 microlp = ["good_lp/microlp"]
 
 [dependencies]

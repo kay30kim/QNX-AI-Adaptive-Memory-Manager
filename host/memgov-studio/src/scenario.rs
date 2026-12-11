@@ -352,8 +352,8 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         loop {
             {
                 let st = shared.store.lock().unwrap();
-                let streaming = st.hello.as_ref().and_then(|h| h["memgov_pid"].as_i64()) == Some(pid);
-                let started = st.start_event.as_ref().and_then(|e| e["pid"].as_i64()) == Some(pid);
+                let streaming = st.hello().as_ref().and_then(|h| h["memgov_pid"].as_i64()) == Some(pid);
+                let started = st.start_event().as_ref().and_then(|e| e["pid"].as_i64()) == Some(pid);
                 if st.status.connected && streaming && (started || t0.elapsed() > Duration::from_secs(8)) {
                     break; // normally the start event (config) arrives with the backlog; do not wait forever for it
                 }
@@ -379,7 +379,7 @@ pub fn run(shared: &Arc<Shared>, a: &Args, host: &str, battery: &Value, sc: &Val
         {
             let st = shared.store.lock().unwrap();
             let mut rec = rec;
-            for v in [st.start_event.clone(), st.hello.clone()].into_iter().flatten() {
+            for v in [st.start_event(), st.hello()].into_iter().flatten() {
                 let _ = rec.write(&v.to_string(), &v);
             }
             drop(st);

@@ -62,7 +62,8 @@ def main():
               '/proc/boot/pipe &', 'waitfor /dev/pipe 5 || return 1',
               '/proc/boot/random -s /testdata/random-seed', 'waitfor /dev/random 5 || return 1',
               '/proc/boot/io-sock || { slog2info; return 1; }', 'sleep 1', '}',
-              'setup_runtime && /proc/boot/memgov-run-test', 'echo STANDALONE_EXIT=$?',
+              'setup_runtime && /proc/boot/memgov_session_test /testdata/session-tests --live', 'echo SESSION_EXIT=$?',
+              '/proc/boot/memgov-run-test', 'echo STANDALONE_EXIT=$?',
               '/proc/boot/memgov-advisor-test', 'echo ADVISOR_EXIT=$?',
               '/proc/boot/memgov-solver-test', 'echo SOLVER_EXIT=$?', 'echo CACHE_TEST_DONE']
     (out / 'cases.sh').write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
@@ -86,7 +87,7 @@ def main():
     (out/'compile.cmd').write_text(batch, encoding='ascii')
     subprocess.run(['cmd', '/d', '/c', str(out/'compile.cmd')], check=True, env=qnx_ifs.without_key())
     files = {n: ROOT/'.build/qnx'/n for n in ('memgov', 'memgovctl', 'memory_workload', 'memgov-identify',
-                                            'memgov-run', 'memgov-guard', 'memgov-agent', 'memgov-supervisor')}
+                                            'memgov-run', 'memgov-session', 'memgov_session_test', 'memgov-guard', 'memgov-agent', 'memgov-supervisor')}
     files.update({'cache-grant-request':out/'cache-grant-request', 'cases.sh':out/'cases.sh',
                   'memgov-run-test':out/'memgov-run-test',
                   'memgov-advisor-test':out/'memgov-advisor-test', 'curl':out/'memgov-advisor-test',
@@ -124,6 +125,8 @@ def main():
     text = log_path.read_text(errors='replace')
     checks = {'guest_completed': 'CACHE_TEST_DONE' in text,
               'reject_wrong_mode': 'BAD_MODE_EXIT=2' in text, 'reject_misleading_csv': 'BAD_CSV_EXIT=2' in text}
+    session = re.search(r'^SESSION_PASS checks=(\d+)\r?$', text, re.M)
+    checks['session_io'] = bool(session) and 'SESSION_EXIT=0' in text
     standalone = re.search(r'^STANDALONE_PASS checks=(\d+)\r?$', text, re.M)
     checks['standalone_lifecycle'] = bool(standalone) and 'STANDALONE_EXIT=0' in text
     advisor = re.search(r'^ADVISOR_PASS checks=(\d+)\r?$', text, re.M)
@@ -160,12 +163,14 @@ def main():
             checks['no_immediate_refill'] = 'cache_effective_capacity_bytes=0' in body
     checks['same_results'] = len(fingerprints) == len(cases) and len(set(fingerprints)) == 1 and fingerprints[0][1] == '200'
     report = {'checks': checks, 'passed': all(checks.values()), 'log': str(log_path),
+              'session_checks': int(session[1]) if session else 0,
               'standalone_checks': int(standalone[1]) if standalone else 0,
               'advisor_checks': int(advisor[1]) if advisor else 0,
               'solver_checks': int(solver[1]) if solver else 0}
     (out / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     for key, passed in checks.items():
         print(f'{"PASS" if passed else "FAIL"}: {key}')
+    print(f'C session checks passed: {report["session_checks"]}')
     print(f'Standalone lifecycle checks passed: {report["standalone_checks"]}')
     print(f'Advisor checks passed: {report["advisor_checks"]}')
     print(f'C solver checks passed: {report["solver_checks"]}')

@@ -32,6 +32,7 @@ mod optimizer;
 mod report;
 mod scenario;
 mod session;
+mod native;
 mod solver;
 mod store;
 
@@ -97,7 +98,10 @@ impl Shared {
         }
         if v["type"] == "sample" { *self.latest_sample_at.lock().unwrap() = Some(Instant::now()); }
         manual_advisor::observe(self, &v);
-        self.store.lock().unwrap().push(line, &v);
+        {
+            let mut store = self.store.lock().unwrap();
+            if let Err(e) = store.push(line, &v) { store.status.last_error = Some(e.to_string()); return; }
+        }
         if let Some(r) = self.recorder.lock().unwrap().as_mut() {
             if let Err(e) = r.write(line, &v) {
                 self.store.lock().unwrap().status.last_error = Some(format!("recording failed: {e}"));
@@ -534,7 +538,7 @@ fn control_event(shared: &Shared, event: &str, from: Level, to: Level, reason: &
 fn cycle(shared: &Arc<Shared>, guards: &mut Guards, started: Instant) -> Option<Value> {
     let (samples, start) = {
         let st = shared.store.lock().unwrap();
-        (st.samples.iter().cloned().collect::<Vec<Value>>(), st.start_event.clone())
+        (st.samples(), st.start_event())
     };
     if samples.len() < 6 {
         return None; // need a few seconds of history
@@ -953,10 +957,6 @@ fn battery(a: Arc<Args>) {
 
 fn replay(a: Arc<Args>) {
     let dir = PathBuf::from(a.pos.clone().unwrap_or_else(|| usage()));
-    let lines = session::read_stream(&dir).unwrap_or_else(|e| {
-        eprintln!("memgov-studio: cannot read {}: {e}", dir.display());
-        std::process::exit(1)
-    });
     let status = Status { mode: "replay".into(), target: dir.display().to_string(), optimizer: a.optimizer, ..Default::default() };
     let battery = load_battery(&a);
     let shared = new_shared(status, a.clone(), battery);
@@ -965,17 +965,18 @@ fn replay(a: Arc<Args>) {
         let speed = a.speed.max(0.01);
         thread::spawn(move || {
             let mut last_t = 0u64;
-            for line in lines {
-                let t = serde_json::from_str::<Value>(&line).ok().and_then(|v| v.get("t_ns").and_then(Value::as_u64)).unwrap_or(0);
-                if t > last_t && last_t > 0 {
-                    let wait = ((t - last_t) as f64 / 1e9 / speed).min(2.0);
-                    thread::sleep(Duration::from_secs_f64(wait));
+            let result = (|| -> std::io::Result<()> {
+                let mut reader = session::Reader::open(&dir)?;
+                while !s.stop.load(Ordering::Relaxed) {
+                    let Some((line, t)) = reader.next()? else { break };
+                    let delay = unsafe { native::mgs_replay_delay(last_t, t, speed) };
+                    thread::sleep(Duration::from_millis(delay));
+                    last_t = last_t.max(t);
+                    s.ingest(&line);
                 }
-                if t > last_t {
-                    last_t = t;
-                }
-                s.ingest(&line);
-            }
+                Ok(())
+            })();
+            if let Err(e) = result { s.store.lock().unwrap().status.last_error = Some(format!("replay failed: {e}")); }
             s.store.lock().unwrap().status.replay_done = true;
         });
     }
@@ -1008,7 +1009,9 @@ fn optimize_offline(a: Arc<Args>) {
         if matches!(v.get("type").and_then(Value::as_str), Some("optimizer" | "command" | "control" | "fault")) {
             continue; // re-decide, do not reuse the recorded decisions
         }
-        shared.store.lock().unwrap().push(&line, &v);
+        if let Err(e) = shared.store.lock().unwrap().push(&line, &v) {
+            eprintln!("memgov-studio: {e}"); std::process::exit(1);
+        }
         if v.get("type").and_then(Value::as_str) != Some("sample") {
             continue;
         }

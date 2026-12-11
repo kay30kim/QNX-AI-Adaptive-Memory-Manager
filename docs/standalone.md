@@ -12,7 +12,7 @@ From the development PC, with root SSH access already configured:
 scripts\deploy.ps1 -Standalone -HostAddress <target>
 ```
 
-This builds and copies eight QNX ELF executables and two default configs to
+This builds and copies nine QNX ELF executables and two default configs to
 `/data/home/root/memgov`. It needs the QNX SDK and SSH, not Rust or Python.
 Stop an existing runtime first; deployment refuses an active governor/launcher.
 Existing configs, logs and knowledge are kept. New defaults are saved as
@@ -28,7 +28,7 @@ On the QNX console, as root:
 
 ```sh
 cd /data/home/root/memgov
-chmod +x memgov-run memgov memgovctl memgov-identify memgov-guard memgov-agent memgov-supervisor memory_workload
+chmod +x memgov-run memgov-session memgov memgovctl memgov-identify memgov-guard memgov-agent memgov-supervisor memory_workload
 ./memgov-run
 ```
 
@@ -91,6 +91,53 @@ From another QNX console, inspect status or run a managed workload:
 
 Apps start separately. Each service writes `runtime/<program>.log`.
 
+## Collect, record, replay and report in C
+
+After starting `memgov-run`, run these on QNX:
+
+```sh
+./memgov-session status
+./memgov-session record runtime/sessions --name demo --duration 60
+```
+
+The recorder prints the new session directory. Use that path below:
+
+```sh
+./memgov-session replay <session-directory> --speed 2
+./memgov-session report <session-directory>
+./memgov-session report <baseline-directory> <managed-directory> --json
+```
+
+Recording is explicit; `memgov-run` does not automatically record to disk.
+Without `--duration`, Ctrl+C or SIGTERM finishes the recording and its summary.
+This recorder runs in the foreground; closing its terminal ends recording, while
+the detached memory manager continues. Reconnection after a governor restart
+keeps recording and removes duplicate backlog records.
+
+Each session contains `meta.json`, `stream.ndjson`, `system.csv`, `processes.csv`
+and `summary.json`. New sessions never overwrite existing ones. CSV preserves
+64-bit byte/time values. Write failures return an error; partial streams remain
+available for inspection. The parent of the session base must already exist.
+
+Replay prints telemetry, including recorded decisions, without applying any
+commands. `--speed 0` skips delays. This is a data replay, not a QNX GUI.
+Reports include memory pressure, sampling gaps, CPU across governor restarts,
+decisions, reaction latency, planner forecasts and final cluster counters.
+OTA footprint and elastic-service experiment judgements remain PC Studio tools.
+
+The same C module supplies Studio's history, recording, replay and common report
+metrics. Studio still provides the PC screen, SSH transport, MILP and experiment
+extensions. Building Studio now requires a C compiler (`gcc`/MSVC on PATH, or
+`CC` set to the compiler executable; `AR` may select its archiver). No new Rust
+crate is needed. `scripts/build-host.ps1` builds the portable C command and test.
+On the development PC, `record ... --stdin` accepts piped NDJSON; replay and
+report read copied QNX recordings without a QNX OS.
+
+The viewer keeps at most 16 MiB of raw records and 8 MiB of recent samples
+(also capped at 200,000 records and 360 samples). Recording streams to disk;
+replay reads one line at a time. Reports stop with an error above one million
+samples/values per metric, or a 256 KiB record/report, rather than truncate data.
+
 ## Local C solver
 
 `solver=1` (default) runs the port of Studio's trend/peak model, 30-second
@@ -109,7 +156,7 @@ the lease token, sample age, process identity and current policy before enforcin
 This ports the fast Rust grid planner, not HiGHS MILP: it considers tier pairs and
 freezing up to three growing background processes. It does not search all normal
 process budgets or remove old remote caps. Lease loss/release restores those caps.
-Rust Studio, its MILP experiments, screen, recorder and tests remain PC tools;
+Rust Studio, its MILP experiments, screen and experiment tests remain PC tools;
 they are not needed by this standalone runtime. Predicted scores are not measured
 memory savings. Inspect `solver`, `solver_command` and `command_ack` in the supervisor log.
 
@@ -164,12 +211,14 @@ deployment failure handling with fake SSH/SCP; it never connects to a target.
 scripts\advisor\test-cache-memgov.ps1
 ```
 
-This command uses Python to run the cache, lifecycle, C advisor and solver tests in one
+This command uses Python to run the cache, lifecycle, C session, advisor and solver tests in one
 isolated x86-64 QNX guest with a private disk. It uses labelled fixtures and mock
 curl, with no network or real API calls; it does not measure AI quality or savings.
 Results: `measurements/cache-memgov/<run>/report.json` and `guest.log`; add `-Live`
 for serial progress. Arm and physical-laptop execution need separate validation.
 Lifecycle tests cover detached startup, terminal hangup, status/stop/restart,
 failed startup/restart cleanup, retained knowledge and restored memory limits.
+Session tests cover exact CSV/NDJSON, invalid files, bounded history, report
+metrics and local QNX collection/reconnection/replay, including signal shutdown.
 Solver tests retain Rust reference scores and check real QNX cap enforcement,
 identity/staleness rejection, preemption and restoration of the original limits.

@@ -36,6 +36,8 @@ $Programs = [ordered]@{
     'memgov-agent'       = 'src\agent\memgov_agent.c'
     'memgov-supervisor'  = 'src\supervisor\memgov_supervisor.c'
     'memgov-run'         = 'src\runtime\memgov_run.c'
+    'memgov-session'     = 'src\tools\memgov_session_main.c'
+    'memgov_session_test' = 'tests\memgov_session_test.c'
     'memgov_rules_test'  = 'tests\memgov_rules_test.c'
     'memgov_agent_test'  = 'tests\memgov_agent_test.c'
     'memload'            = 'src\demo\memload.c'
@@ -58,7 +60,7 @@ $Dynamic = @('memgov-agent', 'memgov-identify')
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($Standalone) {
     if ($selected) { throw '-Standalone builds the complete runtime; do not combine it with -Target.' }
-    $selected = @('memgov-run', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
+    $selected = @('memgov-run', 'memgov-session', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
 }
 if ($selected) {
     $unknown = @($selected | Where-Object { -not $Programs.Contains($_) })
