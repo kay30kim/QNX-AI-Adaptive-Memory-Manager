@@ -63,7 +63,8 @@ def main():
               '/proc/boot/random -s /testdata/random-seed', 'waitfor /dev/random 5 || return 1',
               '/proc/boot/io-sock || { slog2info; return 1; }', 'sleep 1', '}',
               'setup_runtime && /proc/boot/memgov-run-test', 'echo STANDALONE_EXIT=$?',
-              '/proc/boot/memgov-advisor-test', 'echo ADVISOR_EXIT=$?', 'echo CACHE_TEST_DONE']
+              '/proc/boot/memgov-advisor-test', 'echo ADVISOR_EXIT=$?',
+              '/proc/boot/memgov-solver-test', 'echo SOLVER_EXIT=$?', 'echo CACHE_TEST_DONE']
     (out / 'cases.sh').write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
     sdk = qnx_ifs.sdk_environment()
     # The runtime's knowledge base needs a real filesystem. Attach a fresh private
@@ -78,6 +79,8 @@ def main():
              'if errorlevel 1 exit /b 1\n'
              f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-format-truncation -static "{ROOT / "tests/memgov_advisor_test.c"}" -lm -o "{out / "memgov-advisor-test"}"\n'
              'if errorlevel 1 exit /b 1\n'
+             f'qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -Wextra -Werror -static "{ROOT / "tests/memgov_solver_test.c"}" -lm -o "{out / "memgov-solver-test"}"\n'
+             'if errorlevel 1 exit /b 1\n'
              f'mkqnx6fsimg "{out / "data.build"}" "{disk}"\n'
              'exit /b %errorlevel%\n')
     (out/'compile.cmd').write_text(batch, encoding='ascii')
@@ -87,6 +90,7 @@ def main():
     files.update({'cache-grant-request':out/'cache-grant-request', 'cases.sh':out/'cases.sh',
                   'memgov-run-test':out/'memgov-run-test',
                   'memgov-advisor-test':out/'memgov-advisor-test', 'curl':out/'memgov-advisor-test',
+                  'memgov-solver-test':out/'memgov-solver-test',
                   'pipe':sdk.parent/'target/qnx/x86_64/sbin/pipe',
                   'random':sdk.parent/'target/qnx/x86_64/usr/sbin/random',
                   'io-sock':sdk.parent/'target/qnx/x86_64/sbin/io-sock'})
@@ -124,6 +128,8 @@ def main():
     checks['standalone_lifecycle'] = bool(standalone) and 'STANDALONE_EXIT=0' in text
     advisor = re.search(r'^ADVISOR_PASS checks=(\d+)\r?$', text, re.M)
     checks['advisor_validation'] = bool(advisor) and 'ADVISOR_EXIT=0' in text
+    solver = re.search(r'^SOLVER_PASS checks=(\d+)\r?$', text, re.M)
+    checks['solver_regression'] = bool(solver) and 'SOLVER_EXIT=0' in text
     if args.live:
         checks['live_samples'] = len(re.findall(r'^@@CACHE state=running ', text, re.M)) >= 50
         checks['live_completions'] = len(re.findall(r'^@@CACHE state=complete ', text, re.M)) == 5
@@ -155,12 +161,14 @@ def main():
     checks['same_results'] = len(fingerprints) == len(cases) and len(set(fingerprints)) == 1 and fingerprints[0][1] == '200'
     report = {'checks': checks, 'passed': all(checks.values()), 'log': str(log_path),
               'standalone_checks': int(standalone[1]) if standalone else 0,
-              'advisor_checks': int(advisor[1]) if advisor else 0}
+              'advisor_checks': int(advisor[1]) if advisor else 0,
+              'solver_checks': int(solver[1]) if solver else 0}
     (out / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     for key, passed in checks.items():
         print(f'{"PASS" if passed else "FAIL"}: {key}')
     print(f'Standalone lifecycle checks passed: {report["standalone_checks"]}')
     print(f'Advisor checks passed: {report["advisor_checks"]}')
+    print(f'C solver checks passed: {report["solver_checks"]}')
     print(f'Report: {out / "report.json"}')
     return 0 if report['passed'] else 1
 

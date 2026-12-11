@@ -249,7 +249,7 @@ processes share one RAM pool.
 | [`src/memgov/memgov_identify.c`](src/memgov/memgov_identify.c) | QNX 8.0 and host | Where the target runs (QEMU, bare metal or unknown) and why, from CPUID, the PCI server and the RAM |
 | [`src/libmemgov/libmemgov.h`](src/libmemgov/libmemgov.h) | QNX 8.0 | Client library: pressure warnings, own policy, admission requests, reclaim requests and acknowledgements |
 | [`src/agent/memgov_agent.c`](src/agent/memgov_agent.c) | QNX 8.0 (root) | memgov-agent: evidence, incidents, deterministic investigator, knowledge base, rule outcomes, protocol endpoint (`--link`) |
-| [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client, forecaster, planner, rule miner, verification pipeline, AI gate |
+| [`src/supervisor/memgov_supervisor.c`](src/supervisor/memgov_supervisor.c) | QNX or Windows (same C) | memgov-supervisor: fenced lease client, forecaster, C grid solver, rule miner, verification pipeline, AI gate |
 | [`src/demo/`](src/demo/), [`src/workloads/`](src/workloads/) | QNX 8.0 | Workloads: `cluster`, `tile-service`, `nav-cache`, `mem-hog`, `ota-verify`, `memload` (7 RAM patterns), and the C cache service `memory_workload` used by the AI-advisor experiments |
 | [`host/memgov-studio/`](host/memgov-studio/) | Windows | Rust: live UI, fallback ladder, MILP solver, advisor slot, scenario battery, capacity analysis, bench, record/replay, `report`, `verify`, PLMS export |
 | [`host/*.py`](host/) | Windows | Python: OpenAI advisor (contract, shadow comparison, guarded live trials, multi-app coordination) and its benchmarks ([docs/advisor/](docs/advisor/)) |

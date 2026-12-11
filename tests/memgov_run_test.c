@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include "../src/common/mg_util.h"
 #include "../src/memgov/memgov_api.h"
+#include "../src/memgov/memgov_proc.h"
 
 extern char **environ;
 static pid_t runtime = -1;
@@ -147,6 +148,76 @@ static void advisor_case(const char *provider, const char *mode, const char *exp
     stop_runtime(SIGTERM, 0);
 }
 
+static int cap_command(int fd, memgov_command_t request) {
+    memgov_command_msg_t m = {.in=request};
+    uint64_t ns = 2000000000ull;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &ns, NULL);
+    int err = devctl(fd, DCMD_MEMGOV_COMMAND, &m, sizeof m, NULL);
+    return err ? err : m.out.result;
+}
+
+static void solver_case(void) {
+    struct rlimit original, limit;
+    check(getrlimit(RLIMIT_DATA,&original) == 0,"capture limit before C solver test");
+    write_text("/dev/shmem/solver-policy.conf", "rule=memgov-run-test:background\nleak.growth_mib=1024\n"
+               "tier_min.normal=900\ntier_max.normal=900\ntier_min.background=750\ntier_max.background=750\n");
+    write_text("/dev/shmem/solver.conf", "solver=1\nsolver.reserve_mib=160\nplan=0\nminer=0\nai.provider=none\n");
+    start_runtime("/dev/shmem/solver-policy.conf","/dev/shmem/solver.conf");
+    check(wait_running(0,1),"standalone C solver starts without Rust or an advisor");
+    void *blocks[128] = {0}; int n = 0, capped = 0, kept_lease = 1;
+    uint64_t until = mgu_now_ms()+22000;
+    do {
+        memgov_status_t status = {0};
+        if (!read_status(&status) || !status.lease_active) kept_lease = 0;
+        if (n < 128) {
+            void *p = malloc(512*1024);
+            if (p) { memset(p,0xa5,512*1024); blocks[n++] = p; }
+        }
+        capped = getrlimit(RLIMIT_DATA,&limit) == 0 && limit.rlim_cur != original.rlim_cur;
+        if (capped) break;
+        mgu_sleep_ms(100);
+    } while (mgu_now_ms()<until);
+    const char *log = "/testdata/run test's/memgov-supervisor.log";
+    if (!capped && mgu_read_file(log,text,sizeof text)>=0) puts(text);
+    check(capped && contains(log,"\"engine\":\"c-grid\"") && contains(log,"\"op\":\"set_cap\""),
+          "C solver contains real growth through the agent and QNX RLIMIT_DATA");
+    check(kept_lease,"solver computation keeps lease renewal running");
+    for (int i = 0; i < n; ++i) free(blocks[i]);
+
+    /* Preempt the supervisor to exercise the governor's final checks directly. */
+    int fd = open(MEMGOV_PATH,O_RDONLY);
+    memgov_lease2_msg_t lease = {.in={.ms=60000,.priority=9,.holder="solver-test",.mode="test"}};
+    check(fd>=0 && devctl(fd,DCMD_MEMGOV_LEASE2,&lease,sizeof lease,NULL)==0 && !lease.out.result,
+          "fenced test controller preempts the solver");
+    check(getrlimit(RLIMIT_DATA,&limit)==0 && limit.rlim_cur==original.rlim_cur,"preemption removes solver caps");
+    memgov_status_t status = {0}; check(read_status(&status),"read fresh command timestamp");
+    memgov_command_t cmd = {.epoch=lease.out.epoch,.nonce=lease.out.nonce,.basis_t_ns=status.t_ns,
+        .ttl_ms=2000,.op=MEMGOV_OP_SET_CAP,.cls=MEMGOV_CLASS_BACKGROUND,.bytes=128ull*1024*1024,
+        .cap={.pid=getpid(),.name_crc=mg_crc32("memgov-run-test",strlen("memgov-run-test")),.start_ns=mg_read_start_ns(getpid()),.expected_cap=0}};
+    memgov_command_t bad = cmd; bad.epoch++;
+    check(cap_command(fd,bad)==ESTALE,"cap command rejects an old fencing token");
+    bad=cmd; bad.basis_t_ns=0;
+    check(cap_command(fd,bad)==ESTALE,"cap command rejects stale telemetry");
+    bad=cmd; bad.cap.start_ns++;
+    check(cap_command(fd,bad)==ESTALE,"cap command rejects reused process identity");
+    bad=cmd; bad.cap.name_crc++;
+    check(cap_command(fd,bad)==ESTALE,"cap command rejects a changed executable");
+    bad=cmd; bad.cap.expected_cap=1;
+    check(cap_command(fd,bad)==ESTALE,"cap command rejects a changed policy");
+    bad=cmd; bad.bytes=1;
+    check(cap_command(fd,bad)==EINVAL,"cap command rejects a limit below current usage");
+    bad=cmd; bad.cap.pid=service_pid("memgov-supervisor"); bad.cap.start_ns=mg_read_start_ns(bad.cap.pid);
+    check(cap_command(fd,bad)==EPERM,"cap command leaves protected or unmanaged services alone");
+    check(cap_command(fd,cmd)==0 && getrlimit(RLIMIT_DATA,&limit)==0 && limit.rlim_cur==128ull*1024*1024,
+          "fresh fenced command enforces the requested cap");
+    memgov_lease2_msg_t release = {.in={.priority=9,.epoch=cmd.epoch,.nonce=cmd.nonce}};
+    check(devctl(fd,DCMD_MEMGOV_LEASE2,&release,sizeof release,NULL)==0 && !release.out.result,
+          "test controller releases its lease");
+    close(fd);
+    check(getrlimit(RLIMIT_DATA,&limit)==0 && limit.rlim_cur==original.rlim_cur,"lease release restores the exact original limit");
+    stop_runtime(SIGTERM,0);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     atexit(emergency_stop);
@@ -255,6 +326,7 @@ int main(void) {
     advisor_case("openai", "good", "OPENAI_API_KEY is not set");
     check(getrlimit(RLIMIT_DATA, &restored) == 0 && restored.rlim_cur == original.rlim_cur && restored.rlim_max == original.rlim_max,
           "advisor runs restore the original process memory limit");
+    solver_case();
     printf("STANDALONE_PASS checks=%u\n", checks);
     return 0;
 }

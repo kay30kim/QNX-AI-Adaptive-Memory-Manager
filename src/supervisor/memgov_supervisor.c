@@ -57,6 +57,7 @@ extern char **environ;
 #include "../common/mg_json.h"
 #include "../common/mg_util.h"
 #include "../agent/memgov_invest.h"
+#include "memgov_solver.h"
 
 #define SUP_VERSION     "memgov-supervisor 1"
 #define LINE_MAX_IN     (128 * 1024)
@@ -76,6 +77,7 @@ static struct {
     int priority, lease_ms, run_s;
     int standby_takeover_ms, primary_preempt_ms;
     int plan, plan_horizon_ms, plan_low_pct, plan_margin_pct, plan_cooldown_ms, plan_max_mib;
+    int solver, solver_reserve_mib;
     char plan_donors[48];
     int miner, miner_min_support, miner_window_ms;
     int deploy, promote, promote_min_hits, promote_max_false;
@@ -98,6 +100,7 @@ static void cfg_defaults(void) {
     cfg.standby_takeover_ms = 2000;
     cfg.primary_preempt_ms = 5000;
     cfg.plan = 1; cfg.plan_horizon_ms = 5000; cfg.plan_low_pct = 25; cfg.plan_margin_pct = 3; cfg.plan_cooldown_ms = 5000; cfg.plan_max_mib = 512;
+    cfg.solver = 1; cfg.solver_reserve_mib = 128;
     cfg.miner = 1; cfg.miner_min_support = 2; cfg.miner_window_ms = 5000;
     cfg.deploy = 1; cfg.promote = 1; cfg.promote_min_hits = 1; cfg.promote_max_false = 0;
     snprintf(cfg.ai_provider, sizeof cfg.ai_provider, "none");
@@ -119,6 +122,7 @@ static int cfg_set(const char *k, const char *v) {
         { "standby.takeover_ms", &cfg.standby_takeover_ms, 0, 600000 }, { "primary.preempt_after_ms", &cfg.primary_preempt_ms, 0, 600000 },
         { "plan", &cfg.plan, 0, 1 }, { "plan.horizon_ms", &cfg.plan_horizon_ms, 500, 60000 }, { "plan.low_pct", &cfg.plan_low_pct, 1, 90 },
         { "plan.margin_pct", &cfg.plan_margin_pct, 0, 50 }, { "plan.cooldown_ms", &cfg.plan_cooldown_ms, 500, 600000 }, { "plan.max_mib", &cfg.plan_max_mib, 1, 65536 },
+        { "solver", &cfg.solver, 0, 1 }, { "solver.reserve_mib", &cfg.solver_reserve_mib, 0, 65536 },
         { "miner", &cfg.miner, 0, 1 }, { "miner.min_support", &cfg.miner_min_support, 1, 100 }, { "miner.window_ms", &cfg.miner_window_ms, 500, 600000 },
         { "deploy", &cfg.deploy, 0, 1 }, { "promote", &cfg.promote, 0, 1 }, { "promote.min_shadow_hits", &cfg.promote_min_hits, 1, 1000 },
         { "promote.max_false", &cfg.promote_max_false, 0, 1000 }, { "ai.max_per_hour", &cfg.ai_max_per_hour, 0, 64 },
@@ -686,6 +690,53 @@ static void plan_step(void) {
     S.commands_sent++;
     logj("plan", "\"t_ns\":%llu,\"free\":%llu,\"forecast\":%.0f,\"threshold\":%.0f,\"op\":\"reclaim\",\"glob\":\"%s\",\"mib\":%llu", (unsigned long long)last_t,
          (unsigned long long)last_free, last_forecast, low, cfg.plan_donors, (unsigned long long)mib);
+}
+
+/* ================= local tier/cap solver (Studio's C grid port) ================= */
+
+static mgs_state solver_state;
+static uint64_t solver_last_ms, solver_changed_ms;
+
+static void solver_step(void) {
+    mgs_state *s = &solver_state;
+    uint64_t now = mgu_now_ms();
+    if (!cfg.solver || !S.connected || !S.holds || s->obs.epoch != S.epoch || !s->n ||
+        s->samples < 6 || s->obs.t - s->first_t < 5000000000ull || last_level == MG_CRIT ||
+        now - s->received_ms > 2000 || now - solver_last_ms < 5000 || now - solver_changed_ms < 15000) return;
+    /* Finish one decision before considering another; recompute on fresh telemetry. */
+    for (int i = 0; i < MAX_REQ; ++i) if (reqs[i].used && reqs[i].kind == RQ_COMMAND) return;
+    solver_last_ms = now;
+    mgs_model models[MGS_PROCS];
+    for (int i = 0; i < s->n; ++i) models[i] = mgs_fit(&s->procs[i]);
+    mgs_result r = mgs_optimize(&s->obs, models, s->n, now + 50);
+    logj("solver", "\"engine\":\"c-grid\",\"candidates\":%u,\"elapsed_ms\":%llu,\"timed_out\":%s,\"current_cost\":%.6f,\"best_cost\":%.6f,\"applied\":false",
+         r.candidates, (unsigned long long)(mgu_now_ms() - now), r.timed_out ? "true" : "false", r.before.cost, r.after.cost);
+    if (!mgs_improves(&r) || !mgs_valid(&s->obs, models, s->n, &r.best)) return;
+    char fields[384];
+    fields[0] = 0;
+    /* Contain growth first; recomputing after acknowledgement prevents a later
+     * relaxation from relying on a cap that was refused or a process that exited. */
+    for (int k = 0; k < r.best.ncap && !fields[0]; ++k) {
+        for (int i = 0; i < s->n; ++i) if (models[i].pid == r.best.caps[k].pid && models[i].cap != r.best.caps[k].cap) {
+            snprintf(fields, sizeof fields, "\"op\":\"set_cap\",\"pid\":%d,\"cls\":\"%s\",\"name_crc\":%u,\"start_ns\":%llu,\"expected_cap\":%llu,\"cap\":%llu",
+                     models[i].pid, mg_class_names[models[i].cls], mg_crc32(models[i].name,strlen(models[i].name)), (unsigned long long)models[i].start,
+                     (unsigned long long)models[i].cap, (unsigned long long)r.best.caps[k].cap);
+        }
+    }
+    if (!fields[0]) {
+        int pick = -1, delta = INT_MAX;
+        for (int k = 0; k < 2; ++k) {
+            int change = (int)r.best.tier[k] - (int)r.current.tier[k];
+            if (change && change < delta) { pick = k; delta = change; }
+        }
+        if (pick >= 0) snprintf(fields, sizeof fields, "\"op\":\"set_tier\",\"cls\":\"%s\",\"tier\":%u", mg_class_names[pick+1], r.best.tier[pick]);
+    }
+    if (!fields[0]) return;
+    send_req(RQ_COMMAND, 0, "\"type\":\"command\",\"epoch\":%llu,%s,\"basis_t_ns\":%llu,\"ttl_ms\":2000,\"reason\":\"c-grid predicted cost %.1f -> %.1f\"",
+             (unsigned long long)S.epoch, fields, (unsigned long long)s->obs.t, r.before.cost, r.after.cost);
+    solver_changed_ms = now;
+    S.commands_sent++;
+    logj("solver_command", "%s,\"basis_t_ns\":%llu", fields, (unsigned long long)s->obs.t);
 }
 
 /* ================= knowledge (supervisor side) ================= */
@@ -1758,6 +1809,7 @@ static void ai_probe_result(const char *raw, size_t n) {
 static mj_tok toks[16384];
 
 static void on_sample(const mj_doc *d, int rec) {
+    if (cfg.solver) mgs_sample(&solver_state, d, rec, (unsigned)cfg.solver_reserve_mib);
     uint64_t t = (uint64_t)mj_u64(d, mj_get(d, rec, "t_ns"), 0);
     char lv[16];
     mj_str(d, mj_get(d, rec, "level"), lv, sizeof lv);
@@ -1806,6 +1858,9 @@ static void on_tel(const mj_doc *d) {
     if (strcmp(type, "event")) return;
     char kind[32];
     mj_str(d, mj_get(d, rec, "kind"), kind, sizeof kind);
+    if (!strcmp(kind, "start")) memset(&solver_state, 0, sizeof solver_state);
+    if (!strcmp(kind, "process_exec") || !strcmp(kind, "process_exit") || !strcmp(kind, "process_death"))
+        mgs_forget(&solver_state, (int)mj_int(d, mj_get(d, rec, "pid"), 0));
     if (!strcmp(kind, "rule_demoted")) {
         char id[MGR_ID];
         mj_str(d, mj_get(d, rec, "rule"), id, sizeof id);
@@ -2000,6 +2055,7 @@ static void on_line(char *line) {
         char kind[24];
         mj_str(&d, mj_get(&d, 0, "kind"), kind, sizeof kind);
         logj("agent", "\"kind\":\"%s\"", kind);
+        if (!strcmp(kind, "memgov_up") || !strcmp(kind, "memgov_down")) memset(&solver_state, 0, sizeof solver_state);
         if (!strcmp(kind, "memgov_up")) send_req(RQ_PROBE_RULESET, 0, "\"type\":\"probe\",\"probe\":\"ruleset\"");
     } else if (!strcmp(type, "error")) {
         char code[24], msg[160];
@@ -2101,6 +2157,7 @@ int main(int argc, char **argv) {
             memset(&S.connected, 0, sizeof S.connected);
             S.connected = 0; S.holds = 0; S.lease_pending = 0; S.deploy_pending = 0; S.lease_holder_known = 0; S.lease_free_since_ms = 0;
             memset(reqs, 0, sizeof reqs);
+            memset(&solver_state, 0, sizeof solver_state);
             if (link_open() != 0) {
                 logj("link_failed", "\"command\":\"%s\"", cfg.link);
                 S.link_retry_ms = now + (uint64_t)S.link_backoff_ms;
@@ -2140,6 +2197,7 @@ int main(int argc, char **argv) {
                 reqs[i].used = 0;
             }
         lease_step();
+        solver_step();
         deploy_step();
         if (AJ.state == AJ_DONE) ai_finish();
         if (now - last_save > 60000) { kb_save(); last_save = now; }

@@ -114,11 +114,19 @@ Controller to agent (requests):
 |---|---|---|
 | `hello` | `controller`, `role` (primary/standby/observer), `priority`, `telemetry` (all/events/none) | capability negotiation; must come first |
 | `lease` | `op` (acquire/renew/release), `ms`, `mode` | relayed to `DCMD_MEMGOV_LEASE2` with the session's token (the token stays on the target) |
-| `command` | `epoch`, `op` (ping/set_tier/reclaim), `cls`, `tier`, `glob`, `mib`, `basis_t_ns`, `ttl_ms`, `reason` | relayed to `DCMD_MEMGOV_COMMAND`. The agent refuses an epoch that is not the session's own (fencing at the agent too). memgov refuses stale or out-of-bounds commands. |
+| `command` | `epoch`, `op` (ping/set_tier/set_cap/reclaim), `cls`, `tier`, `glob`, `mib`, `basis_t_ns`, `ttl_ms`, `reason` | relayed to `DCMD_MEMGOV_COMMAND`. The agent refuses an epoch that is not the session's own (fencing at the agent too). memgov refuses stale or out-of-bounds commands. |
 | `rules` | `text` (a whole ruleset, at most 10 KiB) | parsed by the agent, then by memgov (`DCMD_MEMGOV_RULES`). On success the agent persists it to the target's knowledge base atomically with a CRC. |
 | `probe` | `probe` (accounting/shm/vmstat/history/incidents/profiles/rules/ruleset/heap), `glob`, `seconds`, `n` | typed, bounded diagnostics; rate-limited |
 | `ping` | | `pong` |
 | `bye` | | releases the lease if held, then closes |
+
+`set_cap` additionally requires `pid`, `start_ns`, `name_crc` (CRC-32 of the
+telemetry process name), `expected_cap`, `cls` (expected class) and `cap` in bytes.
+The governor rechecks identity, current usage and policy; critical/protected/unmanaged
+processes and configured/leak/pressure budgets cannot be changed. A positive cap
+must be at least current usage and `cap.min`; zero removes a remote cap. The native
+command keeps its original size by sharing the reclaim-pattern storage with cap
+identity fields. Deploy matching governor/agent/supervisor binaries for this new op.
 
 Agent to controller:
 
@@ -136,6 +144,8 @@ Agent to controller:
 
 * Telemetry is memgov's own record stream, wrapped in `tel` and forwarded without being reinterpreted.
   `telemetry: events` sends only decisions and events, for low-bandwidth links.
+  Samples include configured tier bounds, critical exit percentage and minimum cap,
+  so a planner connecting after startup can use the actual target configuration.
 * A snapshot of the target's state is available at any time:
   * `hello` ack: memgov status, lease, ruleset version, knowledge-base counts;
   * the `rules` and `ruleset` probes: what memgov runs and what is persisted;

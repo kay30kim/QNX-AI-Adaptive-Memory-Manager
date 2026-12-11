@@ -557,6 +557,10 @@ static void emit_sample(uint64_t now) {
        mg_level_names[st.level], dry_run ? "true" : "false");
     jb(&j, ",\"tiers\":{\"normal\":%u,\"background\":%u}", cfg.tier[MG_NORMAL], cfg.tier[MG_BACKGROUND]);
     jb(&j, ",\"governor_start_ns\":%llu", (unsigned long long)governor_start_ns);
+    /* A controller joining after startup still needs the actual configured bounds. */
+    jb(&j, ",\"config\":{\"tier_bounds\":{\"normal\":[%u,%u],\"background\":[%u,%u]},\"levels_pct_free\":{\"critical_exit\":%u},\"cap_min\":%llu}",
+       cfg.tier_min[MG_NORMAL], cfg.tier_max[MG_NORMAL], cfg.tier_min[MG_BACKGROUND], cfg.tier_max[MG_BACKGROUND],
+       cfg.crit_exit_pct, (unsigned long long)cfg.cap_min);
     {
         /* totals over every process, so that a reader can account for memory even when the list
          * below is cut short (procs_listed < procs_total) */
@@ -904,6 +908,12 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
     donor_t *d = NULL;
     for (int k = 0; k < MAX_GRANTS && !d; ++k) {
         if (!grants[k].used || !grants[k].waiting || grants[k].id != a->id) continue;
+        /* The periodic tick may not have run yet. The deadline applies to ACKs
+         * too, otherwise event ordering could credit an already expired request. */
+        if (now >= grants[k].deadline) {
+            grant_finish_held(&grants[k], now);
+            break;
+        }
         for (int m = 0; m < grants[k].ndonors; ++m)
             if (grants[k].d[m].pid == pid && !grants[k].d[m].done) { g = &grants[k]; d = &grants[k].d[m]; break; }
     }
@@ -915,8 +925,9 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
         return;
     }
     long long v = value_now(qs[i].read_id);
-    uint64_t after = v >= 0 ? (uint64_t)v : procs[i].priv;
-    mg_hist_push(&procs[i], now, after);
+    /* A cached sample is not evidence of release for this acknowledgement. */
+    uint64_t after = v >= 0 ? (uint64_t)v : d->before;
+    if (v >= 0) mg_hist_push(&procs[i], now, after);
     d->acked = a->refused ? 0 : a->released_bytes;
     d->observed = d->before > after ? d->before - after : 0;
     d->credited = mg_credit(d->acked, d->before, after);
@@ -928,10 +939,10 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
     qs[i].rc_id = 0;
     qs[i].rc_bytes = 0;
     qs[i].reclaimable = qs[i].reclaimable > d->credited ? qs[i].reclaimable - d->credited : 0;
-    char extra[256];
-    snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"acked\":%llu,\"observed\":%llu,\"credited\":%llu,\"refused\":%s,\"ms\":%.3f",
+    char extra[320];
+    snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"acked\":%llu,\"observed\":%llu,\"credited\":%llu,\"refused\":%s,\"measurement_valid\":%s,\"ms\":%.3f",
              g->id, g->pid, (unsigned long long)d->asked, (unsigned long long)d->acked, (unsigned long long)d->observed,
-             (unsigned long long)d->credited, d->refused ? "true" : "false", (double)(now - g->t_req) / 1e6);
+             (unsigned long long)d->credited, d->refused ? "true" : "false", v >= 0 ? "true" : "false", (double)(now - g->t_req) / 1e6);
     emit_proc_event("reclaim_ack", &procs[i], pid, extra);
     for (int m = 0; m < g->ndonors; ++m) if (!g->d[m].done) return;
     grant_finish_held(g, now);
@@ -1657,6 +1668,27 @@ static int mg_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *o) {
                 run_rules(now, "command", now);
                 applied = 1;
             }
+        } else if (req.op == MEMGOV_OP_SET_CAP) {
+            int i = find_proc(req.cap.pid);
+            if (i < 0 || !req.cap.start_ns || mg_read_start_ns(req.cap.pid) != req.cap.start_ns) err = ESTALE;
+            else {
+                recheck_name(i);
+                mg_proc *p = &procs[i];
+                long long used = value_now(qs[i].read_id);
+                if (p->protected_ || (p->cls != MG_NORMAL && p->cls != MG_BACKGROUND) || mg_budget(p) ||
+                    (p->cap && p->cap_reason != MG_CAP_REMOTE)) err = EPERM;
+                else if (p->cls != req.cls || p->cap != req.cap.expected_cap ||
+                         mg_crc32(p->name, strlen(p->name)) != req.cap.name_crc) err = ESTALE;
+                else if (used < 0 || req.bytes > st.total || (req.bytes &&
+                         (req.bytes < cfg.cap_min || req.bytes < (uint64_t)used))) err = EINVAL;
+                else {
+                    mg_action action;
+                    int has = 0;
+                    err = mg_remote_set_proc(&cfg, &st, p, -1, (int64_t)req.bytes, 0, now, &action, &has, msgtxt, sizeof msgtxt);
+                    if (!err && has) { apply_action(&action, source, "command", now, reason); applied = 1; }
+                }
+            }
+            if (err && !msgtxt[0]) snprintf(msgtxt, sizeof msgtxt, "cap preflight rejected: %s", strerror(err));
         } else if (req.op == MEMGOV_OP_RECLAIM) {
             int okglob = glob[0] && !mgr_only_wildcards(glob);
             for (const char *q = glob; *q && okglob; ++q) okglob = strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-*?+", *q) != NULL;

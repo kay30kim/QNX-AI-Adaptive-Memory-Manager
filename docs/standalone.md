@@ -56,13 +56,35 @@ From another QNX console, inspect status or run a managed workload:
 
 Apps start separately. Each service writes `runtime/<program>.log`.
 
+## Local C solver
+
+`solver=1` (default) runs the port of Studio's trend/peak model, 30-second
+simulation and tier/freeze grid search inside the supervisor. `solver.reserve_mib`
+sets the reserve floor (128 MiB by default); the critical exit threshold plus
+16 MiB is also respected. Use `solver=0` to keep only the existing reclaim/rule path.
+
+It keeps bounded history for at most 256 processes, waits for six samples spanning
+five seconds, and discards incomplete, stale or dry-run telemetry. Searches run
+at most once per five seconds with a 50 ms deadline. A timeout discards the result
+and keeps the existing policy. Changes require at least 5% and 10 predicted cost
+units of improvement, with at most one command per 15 seconds. Caps precede tier
+relaxations; each subsequent decision uses fresh telemetry. The governor checks
+the lease token, sample age, process identity and current policy before enforcing.
+
+This ports the fast Rust grid planner, not HiGHS MILP: it considers tier pairs and
+freezing up to three growing background processes. It does not search all normal
+process budgets or remove old remote caps. Lease loss/release restores those caps.
+Rust Studio, its MILP experiments, screen, recorder and tests remain PC tools;
+they are not needed by this standalone runtime. Predicted scores are not measured
+memory savings. Inspect `solver`, `solver_command` and `command_ack` in the supervisor log.
+
 ## Optional AI advisor
 
 Set `ai.provider` in `memgov-supervisor.conf` (or your `-s` configuration):
 
 | `ai.provider` | Required setup |
 | --- | --- |
-| `none` | Local forecasting and rule-based control; no AI calls (default). |
+| `none` | Local C solver, forecasting and rule-based control; no AI calls (default). |
 | `openai` | QNX `curl` on `PATH`, its shared libraries, trusted CA certificates, DNS/network access and `OPENAI_API_KEY` in the target environment. Set `ai.model` if needed. |
 | `command` | Set `ai.command` to a local executable that reads one request from stdin, returns one JSON answer and exits; an on-device model is not bundled. |
 | `replay` | Set `ai.replay` to recorded test answers; records are labelled replay, not live AI. |
@@ -76,7 +98,8 @@ limits. AI runs separately; errors and timeouts leave local control running.
 
 Answers are validated before use. Proposed rules pass grammar, target-safety
 and incident replay checks, then shadow observation before promotion. This C
-rule advisor is separate from the Python Studio tier/cap and Rust solver path.
+rule advisor is separate from the Python Studio tier/cap advisor; porting that
+advisor contract is not part of the local solver.
 
 Events: `runtime/memgov-supervisor.log`; answers/errors:
 `runtime/supervisor-kb/sup-ai.kb`.
@@ -101,8 +124,10 @@ This launcher runs in the foreground; boot-time installation is separate.
 scripts\advisor\test-cache-memgov.ps1
 ```
 
-This command uses Python to run the cache, lifecycle and C advisor tests in one
+This command uses Python to run the cache, lifecycle, C advisor and solver tests in one
 isolated x86-64 QNX guest with a private disk. It uses labelled fixtures and mock
 curl, with no network or real API calls; it does not measure AI quality or savings.
 Results: `measurements/cache-memgov/<run>/report.json` and `guest.log`; add `-Live`
 for serial progress. Arm and physical-laptop execution need separate validation.
+Solver tests retain Rust reference scores and check real QNX cap enforcement,
+identity/staleness rejection, preemption and restoration of the original limits.

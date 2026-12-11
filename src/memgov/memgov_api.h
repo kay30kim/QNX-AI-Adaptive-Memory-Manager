@@ -226,16 +226,19 @@ typedef union { memgov_lease2_t in; memgov_lease2_reply_t out; } memgov_lease2_m
 /* DCMD_MEMGOV_COMMAND: one control decision from the lease holder. basis_t_ns is the memgov time
  * (a sample's t_ns) the decision was based on: older than ttl_ms when it arrives -> ESTALE, so a
  * decision delayed by the network is never applied to a state it was not made for. */
-enum { MEMGOV_OP_PING = 0, MEMGOV_OP_SET_TIER = 1, MEMGOV_OP_RECLAIM = 2 };
+enum { MEMGOV_OP_PING = 0, MEMGOV_OP_SET_TIER = 1, MEMGOV_OP_RECLAIM = 2, MEMGOV_OP_SET_CAP = 3 };
 typedef struct {
     uint64_t epoch, nonce;
     uint64_t basis_t_ns;
     uint32_t ttl_ms;        /* 100..10000 */
     uint32_t op;
-    int32_t cls;            /* SET_TIER: normal or background */
+    int32_t cls;            /* SET_TIER: class; SET_CAP: expected process class */
     uint32_t tier;          /* SET_TIER: clamped to the configured bounds */
-    uint64_t bytes;         /* RECLAIM: how much to ask donors for */
-    char glob[48];          /* RECLAIM: which cooperative processes may be asked */
+    uint64_t bytes;         /* RECLAIM: amount; SET_CAP: new cap (0 removes remote cap) */
+    union {                /* Same size/layout as the original glob field. */
+        char glob[48];      /* RECLAIM: cooperative process pattern */
+        struct { int32_t pid; uint32_t name_crc; uint64_t start_ns, expected_cap; } cap;
+    };
     char source[16];
     char reason[96];
 } memgov_command_t;
