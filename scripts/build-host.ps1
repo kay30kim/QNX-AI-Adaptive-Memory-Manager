@@ -36,6 +36,10 @@ foreach ($name in $programs.Keys) {
     if ($code -ne 0) { $failed = $true }
 }
 if ($failed) { throw 'host build failed' }
+$web = New-Item -ItemType Directory -Force (Join-Path $Out 'web')
+foreach ($name in @('index.html', 'benchmark.js')) {
+    Copy-Item -LiteralPath (Join-Path $Root "host/memgov-studio/web/$name") -Destination $web.FullName -Force
+}
 if (-not $NoTest) {
     $fixtures = Join-Path $Root 'tests\fixtures\platform'
     foreach ($t in @('memgov_rules_test', 'memgov_agent_test', 'memgov_platform_test')) {

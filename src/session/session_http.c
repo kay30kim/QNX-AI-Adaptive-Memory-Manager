@@ -35,8 +35,8 @@ typedef struct {
     mgs_store *store;
     mgs_recorder *recorder;
     document *doc;
-    const char *base, *runtime, *offline, *token;
-    char error[MGS_ERROR_MAX];
+    const char *base, *runtime, *offline, *token, *web;
+    char error[MGS_ERROR_MAX], instance[64];
     unsigned port;
     int connected, remote, network_ready;
     uint64_t sample_at;
@@ -116,6 +116,8 @@ static int web_open(web_server *s, const char *endpoint, const char *base, const
     s->base = base;
     s->runtime = runtime;
     s->offline = offline;
+    s->web = "web";
+    snprintf(s->instance, sizeof s->instance, "%d-%" PRIu64, (int)process_id(), web_now());
     s->token = getenv("MEMGOV_WEB_TOKEN");
     if (s->token && !*s->token)
         s->token = NULL;
@@ -200,7 +202,9 @@ static void web_status(web_server *s, mw_buf *w, int sample) {
         json_string(w, mgs_record_dir(s->recorder));
     else
         mw(w, "null");
-    mw(w, ",\"optimizer\":false,\"replay_done\":%s,\"last_error\":", s->offline ? "true" : "false");
+    mw(w,
+       ",\"instance\":\"%s\",\"optimizer\":false,\"replay_done\":%s,\"last_error\":", s->instance,
+       s->offline ? "true" : "false");
     if (s->error[0])
         json_string(w, s->error);
     else
@@ -212,7 +216,7 @@ static void web_status(web_server *s, mw_buf *w, int sample) {
         mw(w, "null");
     mw(w,
        ",\"control\":{\"owner\":\"local-supervisor\"},\"capabilities\":{\"recording\":%s,"
-       "\"policy_write\":false,\"studio_ui\":false}",
+       "\"policy_write\":false,\"studio_ui\":true}",
        !s->offline && s->token ? "true" : "false");
     if (sample) {
         size_t n = mgs_store_samples(s->store);
@@ -235,7 +239,7 @@ static void web_records(web_server *s, mw_buf *w, uint64_t after) {
             mw(w, ",");
         mw(w, "%s", p);
     }
-    mw(w, "],\"next\":%" PRIu64 ",\"status\":", next);
+    mw(w, "],\"next\":%" PRIu64 ",\"more\":%s,\"status\":", next, next < end ? "true" : "false");
     web_status(s, w, 0);
     mw(w, "}");
 }
@@ -303,6 +307,10 @@ static int web_sessions(web_server *s, mw_buf *w) {
     return 200;
 }
 static int web_supervisor(web_server *s, mw_buf *w) {
+    if (s->offline) {
+        mw(w, "{\"available\":false,\"events\":[]}");
+        return 200; /* current supervisor activity does not belong to a saved replay */
+    }
     char path[PATH_CAP];
     if (!join(path, s->runtime, "memgov-supervisor.log"))
         return 500;
@@ -436,7 +444,20 @@ static int web_host(web_server *s, const char *value) {
     struct in_addr ip;
     return inet_pton(AF_INET, host, &ip) == 1 && (s->remote || (ntohl(ip.s_addr) >> 24) == 127);
 }
-static int web_route(web_server *s, char *head, const char *body, mw_buf *w) {
+/* Only these two public assets are served. API data still requires authentication
+ * on a remote listener; the page can open first so the user can enter the token. */
+static int web_asset(web_server *s, const char *name, mw_buf *w) {
+    char path[PATH_CAP];
+    if (!join(path, s->web, name))
+        return 500;
+    char *text = small_file(path);
+    if (!text)
+        return 404;
+    mw(w, "%s", text);
+    free(text);
+    return 200;
+}
+static int web_route(web_server *s, char *head, const char *body, mw_buf *w, const char **type) {
     char *line = strstr(head, "\r\n");
     if (!line)
         return 400;
@@ -485,20 +506,26 @@ static int web_route(web_server *s, char *head, const char *body, mw_buf *w) {
             return 403;
     }
     int post = !strcmp(method, "POST");
-    if (s->remote || post)
-        if (!web_authorized(s, auth))
-            return 401;
     char *query = strchr(target, '?');
     if (query)
         *query++ = 0;
     if (!strcmp(method, "GET")) {
-        if (!strcmp(target, "/") && !query) {
-            mw(w, "{\"service\":\"memgov-session C "
-                  "server\",\"routes\":[\"/api/status\",\"/api/records?after=0\","
-                  "\"/api/sessions\",\"/api/report?id=SESSION_ID\",\"/api/"
-                  "supervisor\"],\"studio_ui\":false}");
-            return 200;
+        const char *name = NULL;
+        if (!strcmp(target, "/") || !strcmp(target, "/index.html"))
+            name = "index.html";
+        else if (!strcmp(target, "/benchmark.js"))
+            name = "benchmark.js";
+        if (name) {
+            int code = web_asset(s, name, w);
+            if (code == 200)
+                *type = !strcmp(name, "index.html") ? "text/html" : "text/javascript";
+            return code;
         }
+    }
+    if (s->remote || post)
+        if (!web_authorized(s, auth))
+            return 401;
+    if (!strcmp(method, "GET")) {
         if (!strcmp(target, "/api/status") && !query) {
             web_status(s, w, 1);
             return 200;
@@ -551,7 +578,7 @@ static int web_route(web_server *s, char *head, const char *body, mw_buf *w) {
     mw(w, "}");
     return 200;
 }
-static void web_reply(web_client *c, int status, const char *body) {
+static void web_send(web_client *c, int status, const char *type, const char *body) {
     const char *reason = status == 200 ? "OK" : "Request Failed";
     size_t n = strlen(body);
     c->response = malloc(n + 320);
@@ -561,13 +588,16 @@ static void web_reply(web_client *c, int status, const char *body) {
     }
     int head = snprintf(
         c->response, n + 320,
-        "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+        "HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\n"
         "Content-Length: %zu\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-        "Connection: close\r\n\r\n",
-        status, reason, n);
+        "X-Memgov-Backend: c\r\nConnection: close\r\n\r\n",
+        status, reason, type, n);
     memcpy(c->response + head, body, n);
     c->length = (size_t)head + n;
     c->deadline = web_now() + 5000;
+}
+static void web_reply(web_client *c, int status, const char *body) {
+    web_send(c, status, "application/json", body);
 }
 /* Parse framing before routing: no chunking, duplicate lengths or request bodies > 64 bytes. */
 static void web_request(web_server *s, web_client *c) {
@@ -623,13 +653,15 @@ static void web_request(web_server *s, web_client *c) {
     }
     mw_buf w;
     mw_init(&w, json, WEB_BODY);
-    int status = web_route(s, c->request, body, &w);
+    const char *type = "application/json";
+    int status = web_route(s, c->request, body, &w, &type);
     if (w.overflow) {
         status = 500;
+        type = "application/json";
         strcpy(json, "{\"error\":\"response too large\"}");
     } else if (status != 200 && (w.len == 0 || json[w.len - 1] != '}'))
         snprintf(json, WEB_BODY, "{\"error\":\"request failed\",\"status\":%d}", status);
-    web_reply(c, status, json);
+    web_send(c, status, type, json);
     free(json);
 }
 static int web_tick(void *context, char *error) {

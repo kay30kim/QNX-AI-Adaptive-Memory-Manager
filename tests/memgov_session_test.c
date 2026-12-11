@@ -249,8 +249,11 @@ static char *http_call(web_server *s, const char *method, const char *path, cons
     check(start && length && sscanf(length, "Content-Length: %llu", &bytes) == 1 &&
               bytes == strlen(start + 4),
           "HTTP content length is exact");
+    int json = strstr(reply, "Content-Type: application/json;") != NULL;
+    check(strstr(reply, "X-Memgov-Backend: c\r\n") != NULL, "screen can identify the C backend");
     memmove(reply, start + 4, strlen(start + 4) + 1);
-    check(!parse(s->doc, reply, 0, error), "HTTP response is valid JSON");
+    if (json)
+        check(!parse(s->doc, reply, 0, error), "HTTP response is valid JSON");
     return reply;
 }
 static void http_token(const char *value) {
@@ -272,6 +275,15 @@ static void http_test(const char *base) {
           "remote listener needs a token");
     check(!web_open(&server, "127.0.0.1:0", base, fixture, NULL, error),
           "open read-only C HTTP server");
+    server.web = fixture;
+    write_file("index.html", "<!doctype html><title>Studio fixture</title>");
+    write_file("benchmark.js", "/* shared Studio asset */");
+    char *page = http_call(&server, "GET", "/?theme=light", "", "", 200);
+    check(strstr(page, "Studio fixture") != NULL, "serve the shared Studio page");
+    free(page);
+    free(http_call(&server, "GET", "/benchmark.js", "", "", 200));
+    free(http_call(&server, "GET", "/../memgov-supervisor.conf", "", "", 404));
+    free(http_call(&server, "GET", "/%2e%2e/secret", "", "", 404));
     free(http_call(&server, "GET", "/api/status", "", "", 200));
     free(http_call(&server, "POST", "/api/recording", "", "start", 401));
     free(http_call(&server, "GET", "/api/records?after=-1", "", "", 400));
@@ -326,6 +338,8 @@ static void http_test(const char *base) {
     free(records);
     free(http_call(&server, "POST", "/api/command", auth, "set-tier normal 900", 404));
     server.remote = 1;
+    server.web = fixture;
+    free(http_call(&server, "GET", "/index.html", "", "", 200));
     free(http_call(&server, "GET", "/api/status", "", "", 401));
     free(http_call(&server, "GET", "/api/status", auth, "", 200));
     server.remote = 0;
@@ -407,6 +421,8 @@ static void live_http_test(const char *base, const char *runtime_dir, const char
                     (char *)base,
                     "--runtime",
                     (char *)runtime_dir,
+                    "--web",
+                    "/proc/boot",
                     NULL};
     pid_t server = spawn_test(args, output);
     http_token(NULL);
@@ -425,6 +441,10 @@ static void live_http_test(const char *base, const char *runtime_dir, const char
     client.port = port;
     client.doc = malloc(sizeof *client.doc);
     check(client.doc != NULL, "allocate live HTTP parser");
+    char *page = http_call(&client, "GET", "/", "", "", 200);
+    check(strstr(page, "memgov studio") && strstr(page, "session-panel"),
+          "QNX serves the shared Studio screen");
+    free(page);
     char *json = NULL;
     until = test_ms() + 5000;
     do {

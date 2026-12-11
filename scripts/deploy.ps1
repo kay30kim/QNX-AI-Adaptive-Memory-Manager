@@ -28,7 +28,8 @@ if ($Standalone) {
     $bundle = Join-Path $Root ".build/standalone-$Arch"
     $programs = @('memgov-run', 'memgov-session', 'memgov', 'memgovctl', 'memgov-identify', 'memgov-guard', 'memgov-agent', 'memgov-supervisor', 'memory_workload')
     $configs = @('memgov-standalone.conf', 'memgov-supervisor.conf')
-    foreach ($name in ($programs + $configs)) {
+    $assets = @('web/index.html', 'web/benchmark.js')
+    foreach ($name in ($programs + $configs + $assets)) {
         if (-not (Test-Path -LiteralPath (Join-Path $bundle $name) -PathType Leaf)) {
             throw "Missing bundle file: $bundle/$name. Run build-qnx.ps1 -Standalone -Arch $Arch."
         }
@@ -36,10 +37,11 @@ if ($Standalone) {
     $dir = '/data/home/root/memgov'
     $prepare = 'set -e; if test -e /dev/memgov || test -e /dev/name/local/memgov-run; then ' +
         'echo Stop the existing memgov runtime before deploying.; exit 1; fi; ' +
-        "mkdir -p $dir; chmod 700 $dir"
+        "mkdir -p $dir/web; chmod 700 $dir"
     $result = Invoke-Vm $HostAddress 'root' $prepare
     if ($LASTEXITCODE -ne 0) { throw "Cannot prepare standalone deployment: $result" }
     Copy-ToVm $HostAddress 'root' @($programs | ForEach-Object { Join-Path $bundle $_ }) "$dir/"
+    Copy-ToVm $HostAddress 'root' @($assets | ForEach-Object { Join-Path $bundle $_ }) "$dir/web/"
     foreach ($name in $configs) {
         Copy-ToVm $HostAddress 'root' @((Join-Path $bundle $name)) "$dir/$name.dist"
     }

@@ -100,5 +100,9 @@ if ($Standalone) {
     foreach ($name in @('memgov-standalone.conf', 'memgov-supervisor.conf')) {
         Copy-Item -LiteralPath (Join-Path $Root "config\$name") -Destination $bundle -Force
     }
+    $web = New-Item -ItemType Directory -Force (Join-Path $bundle 'web')
+    foreach ($name in @('index.html', 'benchmark.js')) {
+        Copy-Item -LiteralPath (Join-Path $Root "host/memgov-studio/web/$name") -Destination $web.FullName -Force
+    }
     Write-Output "Standalone bundle: $bundle (on QNX: chmod +x memgov* memory_workload; ./memgov-run)"
 }

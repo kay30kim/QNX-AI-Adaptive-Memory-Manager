@@ -99,6 +99,7 @@ def main():
                   'ifconfig':sdk.parent/'target/qnx/x86_64/sbin/ifconfig',
                   'libexpat.so.2':sdk.parent/'target/qnx/x86_64/usr/lib/libexpat.so.2'})
     files.update({n: ROOT/'config'/n for n in ('memgov-cache-test.conf', 'memgov-standalone.conf', 'memgov-supervisor.conf')})
+    files.update({n: ROOT/'host/memgov-studio/web'/n for n in ('index.html', 'benchmark.js')})
     qnx_ifs.build(out, 'test', files, entry='cases.sh', sdk=sdk)
     log_path = out / 'guest.log'
     qemu = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'qemu/qemu-system-x86_64.exe'

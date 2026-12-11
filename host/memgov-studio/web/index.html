@@ -107,6 +107,20 @@ tr.chosen td { background: var(--wash); }
     <button id="theme-btn" title="Light / dark">Theme</button>
   </header>
 
+  <section class="card" id="session-panel" hidden style="margin-bottom:12px">
+    <div class="card-head"><h2>Sessions</h2><span class="sub">This screen follows the QNX memory manager. Closing it leaves memory management running.</span></div>
+    <form id="token-form" class="controls">
+      <label for="web-token">Access token</label><input id="web-token" type="password" autocomplete="off" style="width:260px" maxlength="128">
+      <button>Use token</button><span class="sub">Kept only in this page until it closes.</span>
+    </form>
+    <div class="controls">
+      <button id="record-start" disabled>Start recording</button><button id="record-stop" disabled>Stop recording</button>
+      <label for="saved-session">Report</label><select id="saved-session"><option value="">Current recording / replay</option></select>
+      <button id="session-report">Show report</button><span id="session-msg" class="sub" role="status"></span>
+    </div>
+    <div id="session-report-body" class="scroll" style="margin-top:8px"></div>
+  </section>
+
   <div class="tiles">
     <div class="tile"><div class="label">Pressure level</div><div class="value" id="t-level">-</div><div class="note" id="t-level-note">&nbsp;</div></div>
     <div class="tile"><div class="label">Free RAM</div><div class="value" id="t-free">-</div><div class="note" id="t-free-note">&nbsp;</div></div>
@@ -212,6 +226,8 @@ const fresh = () => ({
   decisionCount: 0, rejected: 0, lastLatency: [], events: [], marks: [], lanes: [], memgovFallbacks: 0, lastFallback: null, guard: null, linkDown: null,
 });
 const state = Object.assign({ next: 0, status: {}, start: null, scenario: null, battery: null }, fresh());
+let cBackend = false, webToken = "", connectionError = "", recordingBusy = false, extrasAt = 0, scenariosRequested = false;
+let supervisor = { events: [] };
 const css = (v) => getComputedStyle($("root")).getPropertyValue(v).trim();
 const fmtMiB = (b) => b == null ? "-" : (b / MIB >= 100 ? (b / MIB).toFixed(0) : (b / MIB).toFixed(1)) + " MiB";
 const secs = (t) => state.t0 == null ? 0 : (t - state.t0) / 1e9;
@@ -224,6 +240,91 @@ const LEVELS = [
   { key: "plain", label: "plain QNX", color: "--critical" },
 ];
 const levelOf = (k) => LEVELS.find((l) => l.key === k) || LEVELS[2];
+
+function useCBackend() {
+  if (cBackend) return;
+  cBackend = true;
+  $("session-panel").hidden = false;
+  $("opt-btn").hidden = true;
+  for (const id of ["adv-btn", "ai-once-btn", "apply-tiers"]) $(id).closest(".controls").hidden = true;
+  $("sc-select").closest(".grid2").hidden = true;
+  LEVELS[0].label = "AI advisor"; LEVELS[1].label = "Local solver";
+  $("t-milp").parentElement.querySelector(".label").textContent = "Local solver";
+  const head = $("ladder").closest(".card").querySelector(".card-head");
+  head.querySelector("h2").textContent = "Control and AI";
+  head.querySelector(".sub").textContent = "Observed policy owner and recent local supervisor activity";
+}
+async function request(path, options = {}) {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const headers = { ...options.headers };
+    if (cBackend && webToken) headers.Authorization = "Bearer " + webToken;
+    const r = await fetch(path, { ...options, headers, cache: "no-store", signal: controller.signal });
+    if (r.headers.get("X-Memgov-Backend") === "c") useCBackend();
+    const j = await r.json();
+    if (!r.ok) throw Error(r.status === 401 ? "Enter a valid access token" : j.error || "Request failed (" + r.status + ")");
+    return j;
+  } finally { clearTimeout(timer); }
+}
+async function sessionExtras() {
+  extrasAt = Date.now();
+  try {
+    const [logs, saved] = await Promise.all([request("/api/supervisor"), request("/api/sessions")]);
+    supervisor = logs;
+    const select = $("saved-session"), selected = select.value;
+    select.innerHTML = '<option value="">Current recording / replay</option>' + saved.sessions.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join("");
+    if (saved.sessions.includes(selected)) select.value = selected;
+    select.title = saved.truncated ? "Showing the first 256 sessions" : "Saved sessions on this server";
+  } catch (e) { supervisor = { events: [], error: e.message }; }
+}
+function cPanels() {
+  const st = state.status, sample = state.samples[state.samples.length - 1], events = supervisor.events || [];
+  const solver = [...events].reverse().find(e => e.ev === "solver");
+  const ai = [...events].reverse().find(e => e.ev?.startsWith("ai_"));
+  const active = !connectionError && st.connected;
+  const canRecord = st.capabilities?.recording && webToken && !connectionError && !recordingBusy;
+  $("record-start").disabled = !canRecord || !active || !!st.recording;
+  $("record-stop").disabled = !canRecord || !st.recording;
+  $("session-panel").title = st.mode === "replay" ? "Read-only saved replay" : !st.capabilities?.recording ? "Set MEMGOV_WEB_TOKEN on the server to enable recording" : "";
+  const owner = sample?.control;
+  $("ctl-label").textContent = !active && st.mode !== "replay" ? "not observed" : owner?.lease ? owner.holder || owner.mode : "memgov rules";
+  $("t-milp").textContent = solver ? solver.elapsed_ms + " ms" : "-";
+  $("t-milp-note").textContent = solver ? `${solver.engine} · ${solver.candidates} plans${solver.timed_out ? " · time limit" : ""}` : "No solver result in recent log";
+  const detail = e => Object.entries(e).filter(([k]) => !["ev", "wall", "t_ms"].includes(k)).map(([k, v]) => k + ": " + (typeof v === "object" ? JSON.stringify(v) : v)).join(" · ");
+  $("ladder").innerHTML = [["Policy owner", $("ctl-label").textContent, "From the latest memory sample"],
+    ["Local solver", solver ? solver.timed_out ? "time limit" : "result available" : "not observed", solver ? solver.engine : "No result in recent log"],
+    ["AI advisor", ai ? ai.ev.slice(3).replaceAll("_", " ") : "not observed", ai ? detail(ai) : "No AI event in recent log"]]
+    .map(row => "<tr>" + row.map(v => `<td>${esc(v)}</td>`).join("") + "</tr>").join("");
+  $("events").innerHTML = events.slice(-30).reverse().map(e => `<tr><td>${esc(e.wall || "")}</td><td>${esc(e.ev)}</td><td>${esc(detail(e))}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">${esc(supervisor.error || "No supervisor events available.")}</td></tr>`;
+  $("opt-sub").textContent = "Local C solver · recent result; policy decisions below show applied changes";
+  $("opt-body").className = "";
+  $("opt-body").innerHTML = solver ? `<table><tr><th>Current cost</th><th>Best cost</th><th>Time limit</th></tr><tr><td>${esc(solver.current_cost)}</td><td>${esc(solver.best_cost)}</td><td>${solver.timed_out ? "reached" : "within limit"}</td></tr></table>` : '<div class="empty">No solver result in recent log.</div>';
+}
+$("token-form").addEventListener("submit", e => {
+  e.preventDefault(); webToken = $("web-token").value.trim(); $("web-token").value = "";
+  $("session-msg").textContent = webToken ? "Token set for this page" : "Token cleared"; extrasAt = 0;
+});
+for (const action of ["start", "stop"]) $("record-" + action).addEventListener("click", async () => {
+  recordingBusy = true; cPanels();
+  try {
+    const j = await request("/api/recording", { method: "POST", body: action });
+    state.status = j.status; extrasAt = 0;
+    $("session-msg").textContent = action === "start" ? "Recording started" : "Recording saved";
+  } catch (e) { $("session-msg").textContent = e.message; }
+  finally { recordingBusy = false; render(); }
+});
+$("session-report").addEventListener("click", async () => {
+  $("session-report").disabled = true;
+  try {
+    const id = $("saved-session").value, report = await request("/api/report" + (id ? "?id=" + encodeURIComponent(id) : ""));
+    const rows = [["Samples", report.samples], ["Duration", (report.duration_ns / 1e9).toFixed(1) + " s"],
+      ["Minimum free RAM", fmtMiB(report.min_free_bytes)], ["Peak used RAM", fmtMiB(report.peak_used_bytes)],
+      ["Decisions", report.decisions], ["Applied decisions", report.decisions_applied]];
+    $("session-report-body").innerHTML = '<table>' + rows.map(([k,v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("") + '</table>';
+    $("session-msg").textContent = id || "Current recording / replay";
+  } catch (e) { $("session-report-body").textContent = ""; $("session-msg").textContent = e.message; }
+  finally { $("session-report").disabled = false; }
+});
 
 // One color per process, in fixed order of first appearance; a fifth or later one folds into "other".
 function colorOf(name) {
@@ -260,6 +361,7 @@ function ingest(rec) {
   }
   switch (rec.type) {
     case "sample": {
+      rec.procs ||= [];
       state.samples.push(rec);
       if (state.samples.length > 20000) state.samples.shift();
       const rank = { critical: 0, normal: 1, background: 2 };
@@ -287,7 +389,7 @@ function ingest(rec) {
       if (rec.state === "plain" || rec.state === "gave_up") { event(rec.t_ns, "memgov-guard", `${rec.last_reason}; cleared ${rec.last_cleared} limits in ${rec.last_recovery_ms} ms`, "plain QNX"); lane(rec.t_ns, "plain"); }
       break;
     case "link":
-      if (rec.state === "down") { state.linkDown = rec.t_ns; event(rec.t_ns, "link down", "the SSH stream to memgov ended"); }
+      if (rec.state === "down") { state.linkDown = rec.t_ns; event(rec.t_ns, "link down", "the telemetry stream ended"); }
       break;
     case "scenario":
       if (rec.state === "done" || rec.state === "error") state.scenario = { ...(state.scenario || {}), ...rec, finished: rec.t_ns };
@@ -319,18 +421,30 @@ function ingest(rec) {
 }
 
 async function poll() {
+  let delay = 500;
   try {
-    const r = await fetch("/api/records?after=" + state.next, { cache: "no-store" });
-    const j = await r.json();
+    const j = await request("/api/records?after=" + state.next);
+    connectionError = "";
+    if (j.reset || (state.status.instance && j.status.instance !== state.status.instance)) {
+      Object.assign(state, fresh(), { start: null, next: 0 });
+      $("plat").textContent = "not recorded";
+      if (!j.reset) { state.status = j.status; setTimeout(poll, 0); return; }
+    }
     for (const rec of j.records) ingest(rec);
     state.next = j.next;
     state.status = j.status;
+    if (cBackend && Date.now() - extrasAt > 3000) await sessionExtras();
+    if (!cBackend && !scenariosRequested) {
+      scenariosRequested = true;
+      request("/api/scenarios").then(b => { state.battery = b; render(); }).catch(() => {});
+    }
     render();
-    setTimeout(poll, j.records.length >= 4000 ? 0 : 500);
+    delay = j.more || j.records.length >= 4000 ? 0 : 500;
   } catch (e) {
-    $("mode").textContent = "studio unreachable";
-    setTimeout(poll, 1500);
+    connectionError = e.message; state.status.connected = false;
+    render(); delay = 1500;
   }
+  setTimeout(poll, delay);
 }
 
 function windowed() {
@@ -600,6 +714,11 @@ function tiles() {
   $("rec-pill").hidden = !st.recording; $("rec-path").textContent = st.recording || "";
   $("opt-btn").classList.toggle("on", !!st.optimizer); $("opt-btn").textContent = "Planning " + (st.optimizer ? "on" : "off");
   $("footer").textContent = st.last_error ? "last message from the link: " + st.last_error : "";
+  if (connectionError) {
+    $("mode").textContent = "connection unavailable";
+    $("link-dot").style.background = "var(--critical)";
+    $("footer").textContent = connectionError + " · showing the last observation";
+  }
   const eff = effectiveLevel();
   $("ctl-label").textContent = levelOf(eff).label; $("ctl-dot").style.background = `var(${levelOf(eff).color})`;
   const sc = state.scenario;
@@ -649,7 +768,7 @@ function tiles() {
 function effectiveLevel() {
   const st = state.status, s = state.samples[state.samples.length - 1];
   if (st.mode === "live" && !st.connected) return "plain";
-  if (st.mode !== "live") return s?.control?.lease ? (s.control.mode === "advisor" ? "advisor" : "solver") : "rules";
+  if (cBackend || st.mode !== "live") return s?.control?.lease ? (s.control.mode === "advisor" ? "advisor" : "solver") : "rules";
   const ladder = st.control?.ladder?.active;
   if (s && s.control && !s.control.lease) return "rules";
   return ladder || "rules";
@@ -705,7 +824,7 @@ function procsTable() {
   $("procs").innerHTML = list.map((p) => {
     const color = managed(p) ? colorOf(p.name) : null;
     const flags = [p.leak ? "leak" : "", p.cap ? (s.dry_run ? "would cap (dry-run)" : "capped") : "", p.protected ? "protected" : ""].filter(Boolean).map((f) => `<span class="tag">${f}</span>`).join(" ");
-    const action = state.status.mode === "live" && managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
+    const action = !cBackend && state.status.mode === "live" && managed(p) && p.class !== "critical" ? `<button data-pid="${p.pid}" data-cap="${p.private + MIB}" class="freeze" title="set-proc ${p.pid} cap=current+1MiB">Freeze</button>` : "";
     return `<tr><td>${color ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${color})"></i> ` : ""}${esc(p.name)}</td><td class="num">${p.pid}</td><td>${esc(p.protected ? "protected" : p.class)}</td>` +
       `<td class="num" title="${p.private.toLocaleString()} bytes">${fmtMiB(p.private)}</td><td class="num" title="${p.cap ? p.cap.toLocaleString() + " bytes" : ""}">${p.cap ? fmtMiB(p.cap) : "-"}</td>` +
       `<td>${p.cap ? esc(p.cap_reason || "") : ""}</td><td class="num">${p.tier ? (p.tier / 10).toFixed(1) + "%" : "-"}</td><td>${flags}</td><td>${action}</td></tr>`;
@@ -771,11 +890,14 @@ function showScenarioDesc() {
   $("sc-desc").textContent = s ? `${s.description} (${s.seconds} s${s.faults ? ", faults: " + s.faults.map((f) => f.at_s + " s " + f.fault).join(", ") : ""})` : "";
 }
 function render() {
-  if (render.paused) { tiles(); return; }
-  tiles(); drawSystem(); drawProcs(); drawLanes(); drawCluster(); ladderPanel(); decisionsTable(); procsTable(); optimizerPanel(); scenarioPanel();
+  if (render.paused) { tiles(); if (cBackend) cPanels(); return; }
+  tiles(); drawSystem(); drawProcs(); drawLanes(); drawCluster(); decisionsTable(); procsTable();
+  if (cBackend) cPanels();
+  else { ladderPanel(); optimizerPanel(); scenarioPanel(); }
 }
 
 async function post(path, body) {
+  if (cBackend) return { ok: false, error: "Use the local supervisor for policy control" };
   const options = path === "/api/advisor" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: body }) } : { body };
   const r = await fetch(path, { method: "POST", ...options });
   return r.json().catch(() => ({ ok: r.ok }));
@@ -834,7 +956,6 @@ const themeParam = new URLSearchParams(location.search).get("theme");
 if (themeParam === "light" || themeParam === "dark") document.documentElement.dataset.theme = themeParam;
 $("window").addEventListener("change", render);
 window.addEventListener("resize", render);
-fetch("/api/scenarios").then((r) => r.json()).then((b) => { state.battery = b; render(); }).catch(() => {});
 poll();
 }
 </script>

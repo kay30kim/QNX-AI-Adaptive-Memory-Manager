@@ -12,7 +12,8 @@ From the development PC, with root SSH access already configured:
 scripts\deploy.ps1 -Standalone -HostAddress <target>
 ```
 
-This builds and copies nine QNX ELF executables and two default configs to
+This builds and copies nine QNX ELF executables, two default configs and the shared
+Studio files (`web/index.html`, `web/benchmark.js`) to
 `/data/home/root/memgov`. It needs the QNX SDK and SSH, not Rust or Python.
 Stop an existing runtime first; deployment refuses an active governor/launcher.
 Existing configs, logs and knowledge are kept. New defaults are saved as
@@ -56,8 +57,8 @@ and the standard target libraries. Default local operation needs no network.
 
 | Location | Programs and tools |
 | --- | --- |
-| QNX laptop | C runtime bundle, configs and persistent `runtime/` data. |
-| Development PC (optional) | Rust Studio/viewer, Python experiments/tests, PowerShell build/deploy launchers. Studio is built by `run-battery.ps1`, `demo.ps1` or the manual Studio launcher. |
+| QNX laptop | C runtime bundle, Studio web files, configs and persistent `runtime/` data. A supported local browser can display Studio. |
+| Development PC (optional) | Browser and SSH for the C-hosted Studio. Rust Studio and Python experiments remain separate development tools; PowerShell builds/deploys the bundle. |
 
 PC tools are not copied by standalone deployment. Its launcher starts local
 control; it does not start a viewer or install a local model.
@@ -138,26 +139,35 @@ The viewer keeps at most 16 MiB of raw records and 8 MiB of recent samples
 replay reads one line at a time. Reports stop with an error above one million
 samples/values per metric, or a 256 KiB record/report, rather than truncate data.
 
-## C HTTP server (data API)
+## Studio on QNX and an external PC
 
-The same `memgov-session` executable now serves the data needed by a screen.
+The same C `memgov-session` executable serves the existing Studio HTML/JavaScript
+and its data API. No Rust or Python process is needed to view it.
 After starting the manager, run it from the installed directory on QNX:
 
 ```sh
 ./memgov-session serve
 ```
 
-It listens on `127.0.0.1:8765`. On a development PC with SSH access, forward
+It listens on `127.0.0.1:8765`. On the **QNX laptop**, open
+`http://127.0.0.1:8765/` in its browser. On an **external PC** with SSH access, forward
 that port and keep this SSH connection open:
 
 ```sh
 ssh -N -L 8765:127.0.0.1:8765 root@QNX_IP
 ```
 
-Open `http://127.0.0.1:8765/api/status` on the PC to see live JSON. The same
-address works in a QNX browser if one is available. This step supplies the API;
-connecting the Studio page is the next step. There is no new executable or Rust
-code. `serve` stays in the foreground: Ctrl+C/SIGTERM stops the server and finishes
+Open `http://127.0.0.1:8765/` in the PC browser too. Both screens read the same
+QNX server; each has its own chart window and report selection. Recording is shared:
+start/stop in one screen is visible in the other. The page shows memory graphs,
+processes, policy decisions, recent solver/AI activity, saved sessions and reports.
+PC-only experiment and policy controls are hidden; the local supervisor keeps control.
+
+The QNX image must already provide working graphics and a modern JavaScript/canvas
+browser. These files do not install either. Local browsing has not yet been verified
+on the physical QNX laptop; external viewing works without target graphics.
+
+`serve` stays in the foreground: Ctrl+C/SIGTERM stops the server and finishes
 its recording. Closing its terminal stops this server; the detached manager keeps
 running. Start it from a persistent QNX console when the viewing SSH link may close.
 
@@ -172,24 +182,33 @@ running. Start it from a persistent QNX console when the viewing SSH link may cl
 
 The default is read-only. To enable recording commands, set `MEMGOV_WEB_TOKEN`
 before starting the server: 32–128 random ASCII letters/digits, `-` or `_`.
-Send `Authorization: Bearer TOKEN` with each POST. Cross-origin browser requests
+Enter the same token in Studio's **Access token** field to enable recording.
+It stays in page memory, not a cookie, browser storage or URL. API clients send
+`Authorization: Bearer TOKEN` with each POST. Cross-origin browser requests
 are rejected. No token is printed or accepted in a URL. Memory-policy commands,
 AI calls and runtime start/stop are not HTTP routes; the existing C supervisor
 and `memgov-run` remain responsible for them.
 
 Use `--sessions DIRECTORY` and `--runtime DIRECTORY` for nondefault paths.
+The default screen directory is `web` relative to the current directory;
+`--web DIRECTORY` selects another copy of the same Studio files.
 The default session base is `runtime/sessions`; its parent must already exist.
 `--listen IPv4:port` changes the address (port `0` picks and prints a free port).
-Listening outside loopback requires the token on **every** request. This small
-server uses HTTP; use the SSH tunnel for encrypted remote access.
+For a trusted network without an SSH tunnel, set the token and use
+`--listen 0.0.0.0:8765`; browse to `http://QNX_IP:8765/` from the external PC.
+Listening outside loopback requires the token on **every API** request. Only the
+two public screen files load before login. This small server uses HTTP; use the
+SSH tunnel for encrypted remote access, including the token.
 
 On the development PC, copied records can exercise the same server:
 
 ```powershell
-.build\host\memgov-session.exe serve --replay PATH_TO_SESSION
+.build\host\memgov-session.exe serve --replay PATH_TO_SESSION --web host/memgov-studio/web
 ```
 
 Replay serving loads a bounded history and never controls QNX or records again.
+The same graphs and report button work for a copied session; current supervisor
+logs are excluded from replay. Reloading a screen never restarts the manager.
 HTTP requests, responses and clients are bounded; one slow client does not block
 other clients. Reporting a stream over 16 MiB returns HTTP 413; use the existing
 `report` command for those files. Write errors stop recording and appear in `last_error`
@@ -279,6 +298,7 @@ failed startup/restart cleanup, retained knowledge and restored memory limits.
 Session tests cover exact CSV/NDJSON, invalid files, bounded history, report
 metrics and local QNX collection/reconnection/replay, including signal shutdown.
 The same C test also covers HTTP framing/authentication, two clients, recording,
-reports, solver/AI log reads and live HTTP recovery after a governor restart.
+reports, solver/AI log reads, shared screen files and live HTTP recovery after a
+governor restart. Deployment tests check that both screen files are included.
 Solver tests retain Rust reference scores and check real QNX cap enforcement,
 identity/staleness rejection, preemption and restoration of the original limits.

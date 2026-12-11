@@ -32,7 +32,8 @@ static void usage(void) {
          "       memgov-session replay <session-or-stream> [--speed <factor>]\n"
          "       memgov-session report <session-or-stream>... [--json]\n"
          "       memgov-session serve [--listen IPv4:port] [--sessions directory]\n"
-         "                            [--runtime directory] [--replay session-or-stream]\n"
+         "                            [--runtime directory] [--replay session-or-stream] [--web "
+         "directory]\n"
          "Record reads local QNX telemetry unless --stdin is set. Ctrl+C finishes the files.\n"
          "Replay writes NDJSON to stdout; speed 0 reads without waiting. No commands are applied.");
 }
@@ -371,7 +372,7 @@ static int run_report(int argc, char **argv, char *error) {
 }
 static int run_serve(int argc, char **argv, char *error) {
     const char *endpoint = "127.0.0.1:8765", *base = "runtime/sessions", *runtime = "runtime",
-               *offline = NULL;
+               *offline = NULL, *web = "web";
     for (int i = 2; i < argc; ++i) {
         if (i + 1 == argc)
             return 2;
@@ -383,6 +384,8 @@ static int run_serve(int argc, char **argv, char *error) {
             runtime = argv[++i];
         else if (!strcmp(argv[i], "--replay"))
             offline = argv[++i];
+        else if (!strcmp(argv[i], "--web"))
+            web = argv[++i];
         else
             return 2;
     }
@@ -393,6 +396,7 @@ static int run_serve(int argc, char **argv, char *error) {
     web_server server;
     if (web_open(&server, endpoint, base, runtime, offline, error))
         return -1;
+    server.web = web;
     int result = 0;
     if (offline) {
         mgs_reader *reader = mgs_read_open(offline, error);
