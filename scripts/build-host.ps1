@@ -15,8 +15,8 @@ $flags = @('-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-format-trun
 $programs = [ordered]@{
     'memgov-supervisor'   = @('src\supervisor\memgov_supervisor.c', '-lpthread', '-lm')
     'memgov-learn-report' = @('src\tools\memgov_learn_report.c')
-    'memgov-session'      = @('src\tools\memgov_session_main.c')
-    'memgov_session_test' = @('tests\memgov_session_test.c')
+    'memgov-session'      = @('src\tools\memgov_session_main.c', '-lws2_32')
+    'memgov_session_test' = @('tests\memgov_session_test.c', '-lws2_32')
     'memgov_rules_test'   = @('tests\memgov_rules_test.c')
     'memgov_agent_test'   = @('tests\memgov_agent_test.c', '-lm')
     'memgov-identify'     = @('src\memgov\memgov_identify.c')

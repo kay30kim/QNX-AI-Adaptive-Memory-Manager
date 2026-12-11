@@ -61,7 +61,8 @@ def main():
               'mount -t qnx6 /dev/hd0 /testdata || return 1',
               '/proc/boot/pipe &', 'waitfor /dev/pipe 5 || return 1',
               '/proc/boot/random -s /testdata/random-seed', 'waitfor /dev/random 5 || return 1',
-              '/proc/boot/io-sock || { slog2info; return 1; }', 'sleep 1', '}',
+              '/proc/boot/io-sock || { slog2info; return 1; }', 'sleep 1',
+              '/proc/boot/ifconfig lo0 127.0.0.1 up || return 1', '}',
               'setup_runtime && /proc/boot/memgov_session_test /testdata/session-tests --live', 'echo SESSION_EXIT=$?',
               '/proc/boot/memgov-run-test', 'echo STANDALONE_EXIT=$?',
               '/proc/boot/memgov-advisor-test', 'echo ADVISOR_EXIT=$?',
@@ -94,7 +95,9 @@ def main():
                   'memgov-solver-test':out/'memgov-solver-test',
                   'pipe':sdk.parent/'target/qnx/x86_64/sbin/pipe',
                   'random':sdk.parent/'target/qnx/x86_64/usr/sbin/random',
-                  'io-sock':sdk.parent/'target/qnx/x86_64/sbin/io-sock'})
+                  'io-sock':sdk.parent/'target/qnx/x86_64/sbin/io-sock',
+                  'ifconfig':sdk.parent/'target/qnx/x86_64/sbin/ifconfig',
+                  'libexpat.so.2':sdk.parent/'target/qnx/x86_64/usr/lib/libexpat.so.2'})
     files.update({n: ROOT/'config'/n for n in ('memgov-cache-test.conf', 'memgov-standalone.conf', 'memgov-supervisor.conf')})
     qnx_ifs.build(out, 'test', files, entry='cases.sh', sdk=sdk)
     log_path = out / 'guest.log'

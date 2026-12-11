@@ -1,6 +1,6 @@
-/* One executable for local QNX telemetry and portable session files.
- * The included implementation is also compiled directly into PC Studio. */
-#include "../session/memgov_session.c"
+/* One executable for local QNX telemetry, session files and the HTTP data API.
+ * The underlying session core is shared with PC Studio. */
+#include "../session/session_http.c"
 #include "../session/session_main.h"
 #include <signal.h>
 #ifdef _WIN32
@@ -31,6 +31,8 @@ static void usage(void) {
          "       memgov-session record <base> [--name <name>] [--duration <seconds>] [--stdin]\n"
          "       memgov-session replay <session-or-stream> [--speed <factor>]\n"
          "       memgov-session report <session-or-stream>... [--json]\n"
+         "       memgov-session serve [--listen IPv4:port] [--sessions directory]\n"
+         "                            [--runtime directory] [--replay session-or-stream]\n"
          "Record reads local QNX telemetry unless --stdin is set. Ctrl+C finishes the files.\n"
          "Replay writes NDJSON to stdout; speed 0 reads without waiting. No commands are applied.");
 }
@@ -86,13 +88,18 @@ static void stop_collector(pid_t pid) {
         sleep_ms(20);
     }
 }
-static int collect(mgs_recorder *r, unsigned duration, char *error) {
+static int collect(void *context, int (*ingest)(void *, const char *, char *),
+                   int (*idle)(void *, char *), unsigned duration, char *error) {
     char ctl[PATH_CAP];
     if (!ctl_path(ctl))
         return fail(error, "memgovctl must be next to memgov-session");
     char *line = malloc(MGS_LINE_MAX + 1);
-    if (!line)
+    document *doc = malloc(sizeof *doc);
+    if (!line || !doc) {
+        free(line);
+        free(doc);
         return fail(error, "out of memory");
+    }
     uint64_t deadline = duration ? now_ms() + (uint64_t)duration * 1000 : UINT64_MAX, last_pid = 0,
              last_seq = 0;
     int result = 0, connected = 0;
@@ -121,6 +128,10 @@ static int collect(mgs_recorder *r, unsigned duration, char *error) {
         size_t len = 0;
         int ended = 0;
         while (!stopping && now_ms() < deadline && !ended) {
+            if (idle && idle(context, error)) {
+                result = -1;
+                break;
+            }
             struct pollfd ready = {.fd = p[0], .events = POLLIN};
             int polled = poll(&ready, 1, 200);
             if (polled < 0 && errno != EINTR) {
@@ -152,11 +163,11 @@ static int collect(mgs_recorder *r, unsigned duration, char *error) {
                 len = 0;
                 if (!line[0])
                     continue;
-                if (parse(r->doc, line, 1, error)) {
+                if (parse(doc, line, 1, error)) {
                     result = -1;
                     break;
                 }
-                mj_doc *d = &r->doc->d;
+                mj_doc *d = &doc->d;
                 if (eq(d, 0, "type", "hello")) {
                     uint64_t current = num(d, 0, "memgov_pid");
                     if (current != last_pid) {
@@ -172,7 +183,7 @@ static int collect(mgs_recorder *r, unsigned duration, char *error) {
                         last_seq = seq;
                     }
                 }
-                if (mgs_record_write(r, line, error)) {
+                if (ingest(context, line, error)) {
                     result = -1;
                     break;
                 }
@@ -189,17 +200,29 @@ static int collect(mgs_recorder *r, unsigned duration, char *error) {
             snprintf(event, sizeof event,
                      "{\"type\":\"link\",\"state\":\"down\",\"t_ns\":%" PRIu64 "}",
                      now_ms() * 1000000);
-            if (mgs_record_write(r, event, error)) {
+            if (ingest(context, event, error)) {
                 result = -1;
                 break;
             }
-            sleep_ms(500);
+            for (unsigned i = 0; i < 10 && !stopping; ++i) {
+                if (idle && idle(context, error)) {
+                    result = -1;
+                    break;
+                }
+                sleep_ms(50);
+            }
+            if (result)
+                break;
         }
     }
     if (!connected && !result)
         result = fail(error, "no QNX telemetry connection was established");
     free(line);
+    free(doc);
     return result;
+}
+static int record_line(void *context, const char *line, char *error) {
+    return mgs_record_write(context, line, error);
 }
 #endif
 static int run_record(int argc, char **argv, char *error) {
@@ -243,7 +266,7 @@ static int run_record(int argc, char **argv, char *error) {
         code = record_stdin(r, error);
 #ifdef __QNXNTO__
     else
-        code = collect(r, duration, error);
+        code = collect(r, record_line, NULL, duration, error);
 #else
     else
         code = -1;
@@ -346,6 +369,65 @@ static int run_report(int argc, char **argv, char *error) {
         puts("]");
     return ferror(stdout) ? fail(error, "cannot write report") : result;
 }
+static int run_serve(int argc, char **argv, char *error) {
+    const char *endpoint = "127.0.0.1:8765", *base = "runtime/sessions", *runtime = "runtime",
+               *offline = NULL;
+    for (int i = 2; i < argc; ++i) {
+        if (i + 1 == argc)
+            return 2;
+        if (!strcmp(argv[i], "--listen"))
+            endpoint = argv[++i];
+        else if (!strcmp(argv[i], "--sessions"))
+            base = argv[++i];
+        else if (!strcmp(argv[i], "--runtime"))
+            runtime = argv[++i];
+        else if (!strcmp(argv[i], "--replay"))
+            offline = argv[++i];
+        else
+            return 2;
+    }
+#ifndef __QNXNTO__
+    if (!offline)
+        return fail(error, "use --replay on the development PC; live serving requires QNX");
+#endif
+    web_server server;
+    if (web_open(&server, endpoint, base, runtime, offline, error))
+        return -1;
+    int result = 0;
+    if (offline) {
+        mgs_reader *reader = mgs_read_open(offline, error);
+        if (!reader)
+            result = -1;
+        else {
+            const char *line;
+            int code;
+            while ((code = mgs_read_next(reader, &line, NULL, error)) > 0)
+                if (web_ingest(&server, line, error)) {
+                    code = -1;
+                    break;
+                }
+            mgs_read_close(reader);
+            result = code < 0 ? -1 : 0;
+        }
+    }
+    if (!result) {
+        printf("memgov-session: HTTP port=%u; %s; %s\n", server.port,
+               offline ? "saved recording" : "local QNX telemetry",
+               server.token ? "Bearer token enabled" : "read-only loopback");
+        fflush(stdout);
+        if (offline)
+            while (!stopping) {
+                web_tick(&server, error);
+                sleep_ms(20);
+            }
+#ifdef __QNXNTO__
+        else
+            result = collect(&server, web_ingest, web_tick, 0, error);
+#endif
+    }
+    web_shutdown(&server);
+    return result;
+}
 static int run_cli(int argc, char **argv) {
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
         usage();
@@ -360,7 +442,7 @@ static int run_cli(int argc, char **argv) {
         return 1;
     }
 #endif
-    if (argc < 3) {
+    if (argc < 2 || (argc < 3 && strcmp(argv[1], "serve"))) {
         usage();
         return 2;
     }
@@ -377,6 +459,8 @@ static int run_cli(int argc, char **argv) {
         code = run_replay(argc, argv, error);
     else if (!strcmp(argv[1], "report"))
         code = run_report(argc, argv, error);
+    else if (!strcmp(argv[1], "serve"))
+        code = run_serve(argc, argv, error);
     else
         code = 2;
     if (code == 2)

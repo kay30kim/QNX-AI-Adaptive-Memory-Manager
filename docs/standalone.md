@@ -138,6 +138,64 @@ The viewer keeps at most 16 MiB of raw records and 8 MiB of recent samples
 replay reads one line at a time. Reports stop with an error above one million
 samples/values per metric, or a 256 KiB record/report, rather than truncate data.
 
+## C HTTP server (data API)
+
+The same `memgov-session` executable now serves the data needed by a screen.
+After starting the manager, run it from the installed directory on QNX:
+
+```sh
+./memgov-session serve
+```
+
+It listens on `127.0.0.1:8765`. On a development PC with SSH access, forward
+that port and keep this SSH connection open:
+
+```sh
+ssh -N -L 8765:127.0.0.1:8765 root@QNX_IP
+```
+
+Open `http://127.0.0.1:8765/api/status` on the PC to see live JSON. The same
+address works in a QNX browser if one is available. This step supplies the API;
+connecting the Studio page is the next step. There is no new executable or Rust
+code. `serve` stays in the foreground: Ctrl+C/SIGTERM stops the server and finishes
+its recording. Closing its terminal stops this server; the detached manager keeps
+running. Start it from a persistent QNX console when the viewing SSH link may close.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/status` | Connection state, latest sample, sample age, recording path and capabilities. |
+| `GET /api/records?after=0` | Raw events, a `next` cursor and status. At most 64 records per page; `reset` marks an expired/future cursor. |
+| `GET /api/sessions` | Up to 256 saved session directory names; `truncated` indicates the limit. |
+| `GET /api/report?id=SESSION_ID` | The common C report for a listed session. Without `id`, reports the active recording or the loaded replay. |
+| `GET /api/supervisor` | Complete JSON events from the last 64 KiB of `runtime/memgov-supervisor.log`, including solver and AI activity. |
+| `POST /api/recording` | Body `start` or `stop`; start requires a live connection. |
+
+The default is read-only. To enable recording commands, set `MEMGOV_WEB_TOKEN`
+before starting the server: 32–128 random ASCII letters/digits, `-` or `_`.
+Send `Authorization: Bearer TOKEN` with each POST. Cross-origin browser requests
+are rejected. No token is printed or accepted in a URL. Memory-policy commands,
+AI calls and runtime start/stop are not HTTP routes; the existing C supervisor
+and `memgov-run` remain responsible for them.
+
+Use `--sessions DIRECTORY` and `--runtime DIRECTORY` for nondefault paths.
+The default session base is `runtime/sessions`; its parent must already exist.
+`--listen IPv4:port` changes the address (port `0` picks and prints a free port).
+Listening outside loopback requires the token on **every** request. This small
+server uses HTTP; use the SSH tunnel for encrypted remote access.
+
+On the development PC, copied records can exercise the same server:
+
+```powershell
+.build\host\memgov-session.exe serve --replay PATH_TO_SESSION
+```
+
+Replay serving loads a bounded history and never controls QNX or records again.
+HTTP requests, responses and clients are bounded; one slow client does not block
+other clients. Reporting a stream over 16 MiB returns HTTP 413; use the existing
+`report` command for those files. Write errors stop recording and appear in `last_error`
+while viewing continues. The QNX build now links `memgov-session` to `libsocket`,
+which is already used by the agent and must be present on the target.
+
 ## Local C solver
 
 `solver=1` (default) runs the port of Studio's trend/peak model, 30-second
@@ -220,5 +278,7 @@ Lifecycle tests cover detached startup, terminal hangup, status/stop/restart,
 failed startup/restart cleanup, retained knowledge and restored memory limits.
 Session tests cover exact CSV/NDJSON, invalid files, bounded history, report
 metrics and local QNX collection/reconnection/replay, including signal shutdown.
+The same C test also covers HTTP framing/authentication, two clients, recording,
+reports, solver/AI log reads and live HTTP recovery after a governor restart.
 Solver tests retain Rust reference scores and check real QNX cap enforcement,
 identity/staleness rejection, preemption and restoration of the original limits.

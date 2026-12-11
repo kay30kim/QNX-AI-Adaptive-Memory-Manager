@@ -53,10 +53,10 @@ $Programs = [ordered]@{
 # Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
 # it only as a shared library (every target image has /lib/libsocket.so.4 for sshd), so those
 # programs are linked dynamically; everything else stays static.
-$Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_agent_test' = '-lm'; 'memgov-identify' = '-lpci' }
+$Libs = @{ 'memgov-agent' = '-lsocket'; 'memgov-session' = '-lsocket'; 'memgov_session_test' = '-lsocket'; 'memgov-supervisor' = '-lm'; 'memgov_agent_test' = '-lm'; 'memgov-identify' = '-lpci' }
 # libpci (the QNX PCI server's client library) is also shared-only; memgov itself stays static and
 # runs memgov-identify once at start.
-$Dynamic = @('memgov-agent', 'memgov-identify')
+$Dynamic = @('memgov-agent', 'memgov-identify', 'memgov-session', 'memgov_session_test')
 $selected = @($Target | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($Standalone) {
     if ($selected) { throw '-Standalone builds the complete runtime; do not combine it with -Target.' }
