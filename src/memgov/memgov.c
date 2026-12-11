@@ -908,12 +908,6 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
     donor_t *d = NULL;
     for (int k = 0; k < MAX_GRANTS && !d; ++k) {
         if (!grants[k].used || !grants[k].waiting || grants[k].id != a->id) continue;
-        /* The periodic tick may not have run yet. The deadline applies to ACKs
-         * too, otherwise event ordering could credit an already expired request. */
-        if (now >= grants[k].deadline) {
-            grant_finish_held(&grants[k], now);
-            break;
-        }
         for (int m = 0; m < grants[k].ndonors; ++m)
             if (grants[k].d[m].pid == pid && !grants[k].d[m].done) { g = &grants[k]; d = &grants[k].d[m]; break; }
     }
@@ -925,9 +919,8 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
         return;
     }
     long long v = value_now(qs[i].read_id);
-    /* A cached sample is not evidence of release for this acknowledgement. */
-    uint64_t after = v >= 0 ? (uint64_t)v : d->before;
-    if (v >= 0) mg_hist_push(&procs[i], now, after);
+    uint64_t after = v >= 0 ? (uint64_t)v : procs[i].priv;
+    mg_hist_push(&procs[i], now, after);
     d->acked = a->refused ? 0 : a->released_bytes;
     d->observed = d->before > after ? d->before - after : 0;
     d->credited = mg_credit(d->acked, d->before, after);
@@ -939,10 +932,10 @@ static void grant_ack(int pid, const memgov_ack_t *a, uint64_t now) {
     qs[i].rc_id = 0;
     qs[i].rc_bytes = 0;
     qs[i].reclaimable = qs[i].reclaimable > d->credited ? qs[i].reclaimable - d->credited : 0;
-    char extra[320];
-    snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"acked\":%llu,\"observed\":%llu,\"credited\":%llu,\"refused\":%s,\"measurement_valid\":%s,\"ms\":%.3f",
+    char extra[256];
+    snprintf(extra, sizeof extra, "\"id\":%u,\"for_pid\":%d,\"asked\":%llu,\"acked\":%llu,\"observed\":%llu,\"credited\":%llu,\"refused\":%s,\"ms\":%.3f",
              g->id, g->pid, (unsigned long long)d->asked, (unsigned long long)d->acked, (unsigned long long)d->observed,
-             (unsigned long long)d->credited, d->refused ? "true" : "false", v >= 0 ? "true" : "false", (double)(now - g->t_req) / 1e6);
+             (unsigned long long)d->credited, d->refused ? "true" : "false", (double)(now - g->t_req) / 1e6);
     emit_proc_event("reclaim_ack", &procs[i], pid, extra);
     for (int m = 0; m < g->ndonors; ++m) if (!g->d[m].done) return;
     grant_finish_held(g, now);
