@@ -180,7 +180,7 @@ static void usage(void) {
          "Run on QNX as root. Binaries and default configs are next to memgov-run.\n"
          "Relative option paths use the invoking directory; default data is ./runtime next to the binary.\n"
          "Runs in the foreground; Ctrl+C stops services and restores memory limits.\n"
-         "This standalone profile uses a local agent and ai.provider=none.");
+         "AI settings come from supervisor.conf; the default provider is none.");
 }
 
 int main(int argc, char **argv) {
@@ -244,12 +244,12 @@ int main(int argc, char **argv) {
     snprintf(kb_arg, sizeof kb_arg, "kb_dir=%s", sup_kb);
     char *guard_args[] = {"./memgov-guard", "-s", state, "-o", guard_status, "--", "./memgov", "-c", policy, "-s", state, "-r", rules, NULL};
     char *agent_args[] = {"./memgov-agent", "-k", kb, "-s", socket_path, NULL};
-    char *sup_args[] = {"./memgov-supervisor", "-c", sup_config, link, kb_arg, "name=local", "role=primary",
-                       "ai.provider=none", "log=", "stop_file=", "run_s=0", NULL};
+    char *sup_args[] = {"./memgov-supervisor", "-c", sup_config, "-v", link, kb_arg, "name=local", "role=primary",
+                       "log=", "stop_file=", "run_s=0", NULL};
     printf("memgov-run: data=%s\n", data);
     if (!start_service(&guard, guard_args, data) || !wait_ready(false) ||
         !start_service(&agent, agent_args, data) || !start_service(&supervisor, sup_args, data) || !wait_ready(true)) goto cleanup;
-    printf("memgov-run: ready; local supervisor holds the lease; AI=none; Ctrl+C to stop\n");
+    printf("memgov-run: ready; local supervisor holds the lease; AI settings: %s; Ctrl+C to stop\n", sup_config);
     result = 0;
     bool degraded = false;
     uint64_t unavailable_since = 0;
