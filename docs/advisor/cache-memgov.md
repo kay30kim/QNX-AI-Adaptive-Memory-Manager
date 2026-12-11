@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\advisor\test-cache
 ```
 
 No manual VM startup is needed. The launcher builds the
-programs, starts a diskless QNX/QEMU guest, runs the cases and stops that guest.
+programs, starts an isolated QNX/QEMU guest, runs the cases and stops that guest.
 It uses the same Python/SDP/QEMU and sibling boot-template prerequisites as
 [memory-control-verification.md](memory-control-verification.md). Open the printed
 `report.json` to see individual PASS/FAIL checks; `guest.log` has the full output.

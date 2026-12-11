@@ -426,6 +426,8 @@ needs the VM sweep.
 
 **Step by step**
 
+For local C control without Studio, see the [standalone QNX guide](docs/standalone.md).
+
 ```powershell
 scripts\build-qnx.ps1                                     # memgov, memgov-guard, memgovctl, workloads, target tests -> .build\qnx
 cd host\memgov-studio; $env:LIBCLANG_PATH='C:\Program Files\LLVM\bin'; cargo build --release; cd ..\..
@@ -563,6 +565,7 @@ src/memgov/        memgov (resource manager), memgov-guard, memgovctl, memgov-id
 src/libmemgov/     client library (header-only C)
 src/agent/         memgov-agent (evidence, incidents, knowledge base, protocol endpoint) and its investigator
 src/supervisor/    memgov-supervisor (portable C11: QNX and Windows)
+src/runtime/       memgov-run (QNX C launcher for the standalone stack)
 src/common/        bounded JSON, atomic CRC files, platform classification
 src/tools/         memgov-learn-report
 src/demo/          scenario workloads: cluster, tile-service, nav-cache, mem-hog, memload, ota-verify
