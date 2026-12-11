@@ -394,7 +394,7 @@ scripts\demo.ps1                                         # everything, on a priv
 scripts\target.ps1 start                            # just a QEMU guest; prints how to reach it
 scripts\deploy.ps1 -HostAddress <target> -Standalone     # build/install the C runtime; no PC Studio required
 scripts\deploy.ps1 -HostAddress <target>                 # build/install QNX demo workloads and tests (qcc only)
-scripts\test-memgov.ps1 -HostAddress <target>            # 48 integration checks over SSH
+scripts\test-memgov.ps1 -HostAddress <target>            # build/copy/run the 48-check C integration test
 scripts\run-battery.ps1 -HostAddress <target> -Open      # all 10 scenarios, checked; summary in sessions\<UTC>-battery\
 tools\experiments\ram-sweep.ps1 -Capacities 1024,768,640,512       # minimum guest RAM per strategy (reboots the VirtualBox VM per size)
 scripts\build-host.ps1                                   # host programs and portable unit tests (MinGW gcc)
@@ -405,6 +405,19 @@ image\qemu-aarch64\build.ps1; image\qemu-aarch64\run.ps1 start; image\qemu-aarch
 ```
 
 `deploy.ps1` and `test-memgov.ps1` take `-Arch aarch64le` for an Arm target.
+
+The integration checks run in the QNX executable `memgov_integration_test`, not in PowerShell.
+The command above builds the test and its workloads on the development PC, copies them over SSH,
+and streams the result. QNX must already be running; rebuilding its OS image is unnecessary.
+Stop the existing memgov runtime first and use a test target with a `qnxuser` account and `sshd`.
+The test creates its own workloads, checks their memory limits, and stops them afterward.
+Logs remain in `integration-<pid>/`; a nonzero exit status means failure or incomplete setup.
+After the initial copy, rerun directly on the QNX laptop as root (no PC connection required):
+
+```sh
+cd /data/home/root/memgov
+./memgov_integration_test
+```
 
 The target comes from `-HostAddress`, `$env:MEMGOV_TARGET` or `Host` in `qnx.local.json`. A QEMU guest
 started by `target.ps1` gets its own ssh config (port, pinned host key, identity), which the
@@ -477,7 +490,7 @@ shows and how to run it is in [docs/advisor/](docs/advisor/).
 | `gcc -std=gnu11 tests\memgov_policy_test.c -o t.exe; .\t.exe` (and `.build\qnx\memgov_policy_test` on the target) | Policy engine: config, classes, levels, leak vs spike vs jump, freezes, backoff, termination, every guard, lease and fallback, budgets and grants, verified credit and headroom, the journal (torn slots, old format, restore rule) | `MEMGOV_POLICY_TEST_PASS` |
 | `scripts\build-host.ps1` (and the same tests on the target) | Rule language (grammar, evaluation, shadow vs active, activation guard, demotion, ruleset CRC); agent (strict JSON, knowledge-base CRC, investigator); target identification on probes recorded on the laptop and in QEMU | `MEMGOV_RULES_TEST_PASS`, `MEMGOV_AGENT_TEST_PASS`, `MEMGOV_PLATFORM_TEST_PASS` |
 | `cd host\memgov-studio; cargo test --release` | Simulation and grid, MILP (never worse than the grid, keeps a budget on a pinned leak, never caps critical or memgov-capped processes, objective vs simulation, 40 processes in time), ladder, deadlines and the hung-thread limit, advisor validation and the manual advisor, scenario expectations, paired scheduling, footprint parsing, elastic services and the reclaim ledger, capacity analysis, reaction latency, forecast error, archived-session verification, bench, recorder exactness; the shadow evaluator used by the AI advisor | 87 passed (61 studio, 26 shadow evaluator), 2 diagnostics ignored |
-| `scripts\test-memgov.ps1 -HostAddress <target>` | On QNX over SSH: start, leak freeze of another user's process, each guard, host disconnect, limits restored, lease expiry and release, crash recovery, memgov-guard on hang and kill, budgets and `DCMD_MEMGOV_POLICY`, original limits kept and restored (clean stop, crash, guard), PID reuse, torn journal, admission with verified reclaim between two real processes | 48 passed, 0 failed (VM, QEMU, laptop) |
+| `scripts\test-memgov.ps1 -HostAddress <target>` | Builds/copies/runs `tests/memgov_integration_test.c` on QNX: the same 48 checks for start, leak freeze, guards, host disconnect, limits restored, leases, crash recovery, budgets, original limits, PID reuse, torn journal, and verified reclaim | C runner: 48 passed, 0 failed (x86-64 QEMU); x86-64 and Arm builds pass. Earlier PowerShell results on VM/laptop/Arm remain historical evidence. |
 | `scripts\test-host.ps1` | Python host tests: advisor contract, shadow comparison, guarded trials and rollback, benchmark analysis, power handling, manual Studio and QNX guest setup. Add `-Rust` for PC Studio tests. | 158 Python tests passed |
 | `scripts\run-battery.ps1` | 10 scenarios end to end | table above |
 | `tools\experiments\ram-sweep.ps1` | `ram-contract` at several guest RAM sizes, then `memgov-studio capacity` | capacity table above |

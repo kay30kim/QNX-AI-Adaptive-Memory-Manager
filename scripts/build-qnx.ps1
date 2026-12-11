@@ -45,6 +45,7 @@ $Programs = [ordered]@{
     'tile-service'       = 'src\demo\tile_service.c'
     'mem-hog'            = 'src\demo\mem_hog.c'
     'memgov_policy_test' = 'tests\memgov_policy_test.c'
+    'memgov_integration_test' = 'tests\memgov_integration_test.c'
     'memory_workload'    = 'src\workloads\memory_workload.c'
 }
 # Extra libraries some programs link. The BSD socket API lives in libsocket on QNX and the SDP ships
